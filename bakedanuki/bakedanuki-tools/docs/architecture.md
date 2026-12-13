@@ -143,6 +143,13 @@ Mode先頭・初期選択は値編集で、値編集には選択数上限を設�
 bdChannelBoxは `MayaDockableWindowController` を使い、固定workspaceControl IDと
 `bd_tools.bd_channel_box.ui.restore` を維持します。初回は右ドック、close時は完全破棄とし、
 workspace配置の復元・resetはutil、入力と選択監視の終了はtoolsが所有します。
+ドック用の`ChannelBoxWidget`は`monitor_scene_when_visible=True`で作成し、
+Qtの`showEvent`／`hideEvent`で監視を切り替えます。Mayaの`workspaceControl`の`visible`照会は
+背面タブでも真を返す場合があるため、復元時も子Widgetが実際に表示された時点で監視を開始します。
+前面タブはビューポートにフォーカスを移しても選択に追従します。
+休止状態を先に反映し、保留タイマーを止めてシーン・ノードのコールバックを解除します。
+編集中の操作を終了し、属性行と名前欄のBindingを解放します。復帰時は現在の選択・時刻・
+属性構成を一度読み直し、再利用できる行Widgetを新しいBindingへ接続します。
 `bd_child_compensated_set`は移動・回転の共通2タブWindow、
 `bd_rotation_preserving_pose`は姿勢維持の回転Windowを所有します。どちらも独立した
 `MayaDockableWindowController`と公開`show()`を持ち、bdChannelBoxは右クリックから
@@ -162,10 +169,15 @@ step設定はuser preferencesへ保存し、sceneの値・Undo履歴へ含めま
 属性行のどこを右クリックしても同じツール用メニューを開きます。
 一覧は`QTableView`へ1属性1セルを置き、delegateが既存の属性行Widgetをpersistent editorとして
 常時表示します。modelは行と選択を管理し、値は既存Bindingから同期します。
+表は行Widgetの`sizeHint()`から行高を確定してからpersistent editorを開きます。
+表示密度の変更は`maya_standard_control_height()`と`apply_standard_control_style()`を使い、
+数値・Step・Sliderや表示・ロックの操作部品を行内で同じ高さに揃えます。共通ヘッダーの
+3行も同じAPIを使い、列幅や行間、プリセット操作ボタンの配置はtoolsが決めます。
 Maya本体がviewportを交換する場合に備え、行の親は構築時に`viewport()`から取得し、
 以前のviewportを永続的な参照として保持しません。
 既存の数値・Step・Slider・bool・enum・string・状態Viewを維持し、値をmodelへ複製しません。
-複数選択時の数値文字入力・貼付けだけを一時的な文字欄で受け付け、入力開始時の属性集合へ確定します。
+数値の直接入力・貼付けは元の値欄と同じ位置・寸法の一時的な文字欄で受け付け、
+入力開始時の属性集合へ確定します。一時的な文字欄にも共通の入力スタイルを適用します。
 既存の数値・Slider・bool・enum・string Viewは任意入力handlerを使い、選択中の互換属性へ操作を委譲します。
 ノードの識別子と属性path・型区分を用いて、同じノードの再表示では残存行の選択を維持し、
 対象ノードが変わる場合は選択を解除します。属性選択自体はsceneや設定ファイルへ保存しません。
