@@ -118,6 +118,23 @@ _Params = ParamSpec("_Params")
 _Result = TypeVar("_Result")
 
 
+def _is_playing_back() -> bool:
+    """Mayaがアニメーションを再生しているか返す。"""
+    return bool(om.MConditionMessage.getConditionState("playingBack"))
+
+
+def _add_playback_callback(callback: Callable[[bool], None]) -> int:
+    """Mayaの再生開始・停止だけを受け取るコールバックを登録する。"""
+
+    def notify(playing: bool, _client_data: object) -> None:
+        """Mayaの通知から再生状態を渡す。"""
+        callback(playing)
+
+    return int(
+        om.MConditionMessage.addConditionCallback("playingBack", notify)
+    )
+
+
 def _bulk_operation(
     method: Callable[Concatenate[ChannelBoxController, _Params], _Result],
 ) -> Callable[Concatenate[ChannelBoxController, _Params], _Result]:
@@ -249,6 +266,7 @@ class ChannelBoxController(qt.QObject):
     filter_changed = qt.Signal()
     time_changed = qt.Signal(bool)
     history_changed = qt.Signal()
+    playback_suspended_changed = qt.Signal(bool)
 
     def __init__(
         self, parent: qt.QObject, *, monitor_scene: bool = True
@@ -298,26 +316,109 @@ class ChannelBoxController(qt.QObject):
         self._filter_refresh_pending = False
         self._events: MayaCallbackRegistry | None = None
         self._nodes: MayaCallbackRegistry | None = None
+        self._playback_events: MayaCallbackRegistry | None = None
+        self._playback_suspended = False
+        self._resume_timer = qt.QTimer(self)
+        self._resume_timer.setSingleShot(True)
+        self._resume_timer.timeout.connect(self._resume_after_playback)
         self._timer = qt.QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._refresh_pending)
         if monitor_scene:
-            self._start_scene_monitoring()
+            self._watch_playback(refresh=False)
 
     @property
     def is_scene_monitoring(self) -> bool:
         """Mayaの選択やシーンを監視しているか返す。"""
         return self._events is not None
 
+    @property
+    def is_playback_suspended(self) -> bool:
+        """再生開始以降、画面が最新のシーンへ未同期か返す。"""
+        return self._playback_suspended
+
     def set_scene_monitoring(self, active: bool) -> None:
-        """休止時に編集と監視を解放し、復帰時に現在のシーンを同期する。"""
-        if self._disposed or active == self.is_scene_monitoring:
+        """表示状態に合わせ、停止中の前面に限ってシーンを監視する。"""
+        if self._disposed or active == (self._playback_events is not None):
             return
         if active:
-            self._start_scene_monitoring()
-            self.refresh()
+            self._watch_playback(refresh=True)
         else:
+            self._unwatch_playback()
             self._stop_scene_monitoring()
+
+    def _watch_playback(self, *, refresh: bool) -> None:
+        """再生の状態変更を購読し、前面にした時点の状態を反映する。"""
+        events = self._playback_events = MayaCallbackRegistry(self)
+        try:
+            events.register(_add_playback_callback(self._on_playback_changed))
+            if _is_playing_back():
+                self._on_playback_changed(True)
+            else:
+                self._resume_scene_monitoring(refresh=refresh)
+        except Exception:
+            self._unwatch_playback()
+            self._stop_scene_monitoring()
+            raise
+
+    def _unwatch_playback(self) -> None:
+        """背面化または終了時に再生通知と保留中の復帰を解放する。"""
+        self._resume_timer.stop()
+        events, self._playback_events = self._playback_events, None
+        if events is not None:
+            events.dispose()
+            events.deleteLater()
+
+    def _on_playback_changed(self, playing: bool) -> None:
+        """再生開始で編集と監視を解放し、停止で一度だけ復帰を予約する。"""
+        events = self._playback_events
+        if events is None:
+            return
+        if playing:
+            self._resume_timer.stop()
+            if self._playback_suspended:
+                return
+            # 名前欄の古い入力を破棄してから、Widgetを入力不可にする
+            self._playback_suspended = True
+            self._stop_scene_monitoring()
+            if self._playback_events is events and self._playback_suspended:
+                self.playback_suspended_changed.emit(True)
+        elif self._playback_suspended:
+            self._resume_timer.start(0)
+
+    def _resume_after_playback(self) -> None:
+        """停止直後のイベントを抜け、現在の再生状態を確認してから復帰する。"""
+        if (
+            self._playback_events is None
+            or not self._playback_suspended
+            or _is_playing_back()
+        ):
+            return
+        try:
+            self._resume_scene_monitoring(refresh=True)
+        except Exception as error:
+            self.error_occurred.emit(str(error))
+
+    def _resume_scene_monitoring(self, *, refresh: bool) -> None:
+        """監視登録と現在のシーンの読み取りを済ませてから復帰を通知する。"""
+        self._start_scene_monitoring()
+        events = self._events
+        was_suspended = self._playback_suspended
+        self._playback_suspended = False
+        try:
+            if refresh:
+                self.refresh()
+        except Exception:
+            if self._events is events:
+                self._playback_suspended = was_suspended
+                self._stop_scene_monitoring()
+            raise
+        if (
+            was_suspended
+            and self._events is events
+            and not self._playback_suspended
+        ):
+            self.playback_suspended_changed.emit(False)
 
     def _start_scene_monitoring(self) -> None:
         """現在時刻を基準にし、シーン全体の通知を購読する。"""
@@ -712,15 +813,23 @@ class ChannelBoxController(qt.QObject):
                 if self._mode == "values"
                 else nullcontext()
             ):
-                self.rows = self._create_rows(
-                    attributes, representative_only=True
-                )
-            self._row_structure = self._read_row_structure(attributes)
+                rows = self._create_rows(attributes, representative_only=True)
+            # Bindingの初回取得中に休止した場合も監視を残さない
+            if self._events is not events:
+                for row in rows:
+                    self._dispose_row(row)
+                return
+            self.rows = rows
+            structure = self._read_row_structure(attributes)
+            if self._events is events:
+                self._row_structure = structure
         except Exception as error:
-            self._dispose_rows()
-            self.selection_limit_exceeded = False
-            self.error_occurred.emit(str(error))
-        self.rows_changed.emit()
+            if self._events is events:
+                self._dispose_rows()
+                self.selection_limit_exceeded = False
+                self.error_occurred.emit(str(error))
+        if self._events is events:
+            self.rows_changed.emit()
 
     def _read_row_structure(
         self, attributes: tuple[tuple[ScalarAttributeInfo, ...], ...]
@@ -1206,6 +1315,8 @@ class ChannelBoxController(qt.QObject):
         numeric_keys: Sequence[tuple[str, str]] | None = None,
     ) -> Generator[None, None, None]:
         """実体を確認し、連続する数値入力だけ対象準備を引き継ぐ。"""
+        if self._playback_suspended:
+            raise RuntimeError("アニメーション再生中は属性を編集できません")
         if self._mode not in ("values", "states"):
             yield
             return
@@ -3151,6 +3262,7 @@ class ChannelBoxController(qt.QObject):
         if self._disposed:
             return
         self._disposed = True
+        self._unwatch_playback()
         self._stop_scene_monitoring()
         self.state_edit_session.dispose()
         self.value_edit_session.dispose()

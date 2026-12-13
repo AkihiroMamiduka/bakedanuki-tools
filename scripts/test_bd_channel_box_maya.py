@@ -35,6 +35,7 @@ _PREPARE_RESTART_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_PREPARE_RESTART"
 _NAME_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_NAME_ONLY"
 _HELP_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_HELP_ONLY"
 _INACTIVE_TAB_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_INACTIVE_TAB_ONLY"
+_PLAYBACK_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_PLAYBACK_ONLY"
 _CONNECTIONS_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_CONNECTIONS_ONLY"
 _CUSTOM_FILTERS_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_CUSTOM_FILTERS_ONLY"
 _ORDER_DRAG_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_ORDER_DRAG_ONLY"
@@ -232,6 +233,12 @@ class _MayaSmokeSession:
             self._stages = (
                 self._setup_scene,
                 self._inspect_inactive_tab,
+                self._finish,
+            )
+        elif os.environ.get(_PLAYBACK_ONLY_VARIABLE) == "1":
+            self._stages = (
+                self._setup_scene,
+                self._inspect_playback,
                 self._finish,
             )
         elif os.environ.get(_NAME_ONLY_VARIABLE) == "1":
@@ -1540,6 +1547,226 @@ class _MayaSmokeSession:
                     "floating_and_inactive_close_release_monitoring"
                 )
         finally:
+            if cmds.workspaceControl(sibling, query=True, exists=True):
+                cmds.deleteUI(sibling, control=True)
+
+    def _inspect_playback(self) -> None:
+        """実再生中の監視休止と、停止・タブ切替時の最新値を確認する。"""
+        from unittest.mock import patch
+
+        from maya import cmds
+        from maya.api import OpenMaya as om
+
+        from bd_tools import bd_channel_box
+        from bd_util.maya.ui.binding._plugs_store import PlugsStore
+        from bd_util.ui import FloatSliderSpinBox, qt
+
+        name = bd_channel_box.WORKSPACE_CONTROL_NAME
+        sibling = "bdChannelBoxPlaybackQAWorkspaceControl"
+        first, second = self.nodes
+        first_frame, last_frame = 1, 36
+        cmds.currentUnit(time="film")
+        cmds.playbackOptions(
+            minTime=first_frame,
+            maxTime=last_frame,
+            loop="once",
+            by=1,
+            playbackSpeed=1,
+        )
+        for node, initial, final in (
+            (first, 0.0, 1.0),
+            (second, 0.25, 0.75),
+        ):
+            for frame, value in ((first_frame, initial), (last_frame, final)):
+                cmds.setKeyframe(
+                    node, attribute="weight", time=frame, value=value
+                )
+        cmds.currentTime(first_frame)
+        cmds.select(first, replace=True)
+
+        self.window = window = bd_channel_box.show()
+        controller = window.widget.controller
+        counts: Counter[str] = Counter()
+        during_playback: Counter[str] = Counter()
+        frames: set[float] = set()
+        suspension: set[bool] = set()
+        read_state = PlugsStore._read_state
+
+        def count(event: str) -> None:
+            """監視の通知回数を数え、再生中の通知を別に記録する。"""
+            counts[event] += 1
+            # 再生開始時の名前欄Bindingの解放は毎フレームの監視に含めない
+            if om.MConditionMessage.getConditionState("playingBack") and (
+                event != "selection" or frames
+            ):
+                during_playback[event] += 1
+
+        def record_frame(maya_time: om.MTime, _data: object) -> None:
+            """Mayaが再生したフレームと、フレーム処理時の監視状態を残す。"""
+            if om.MConditionMessage.getConditionState("playingBack"):
+                frames.add(maya_time.value)
+                suspension.add(controller.is_playback_suspended)
+                if controller.is_scene_monitoring:
+                    during_playback["scene_monitoring"] += 1
+
+        def count_plug_read(store: PlugsStore) -> bool:
+            """実際にBindingが値と状態を読み直した回数を記録する。"""
+            count("plug_reads")
+            return read_state(store)
+
+        def weight_editor() -> FloatSliderSpinBox:
+            """weightの表示を検証するための入力欄を返す。"""
+            editor = self._row("weight").editor
+            if not isinstance(editor, FloatSliderSpinBox):
+                raise AssertionError("weightのスライダーがありません")
+            return editor
+
+        def activate(control: str) -> None:
+            """指定されたMayaのドックタブを前面に出す。"""
+            cmds.workspaceControl(control, edit=True, restore=True)
+            self._flush_gui()
+            if window.widget.isVisible() != (control == name):
+                raise AssertionError(f"ドックの表示状態が不正です: {control}")
+
+        def play_to_end() -> float:
+            """Qtの処理を進めながら再生し、フレームと処理件数を確認する。"""
+            editor = weight_editor() if window.widget.isVisible() else None
+            before = editor.spin_box.value() if editor is not None else None
+            loop = qt.QtCore.QEventLoop()
+            probe_timer = qt.QTimer(loop)
+            deadline_timer = qt.QTimer(loop)
+            deadline_timer.setSingleShot(True)
+            qt_ticks = 0
+
+            def inspect_tick() -> None:
+                """Qtが再生中も進み、表示済みの値を保持することを確認する。"""
+                nonlocal qt_ticks
+                if not om.MConditionMessage.getConditionState("playingBack"):
+                    if frames:
+                        loop.quit()
+                    return
+                qt_ticks += 1
+                if editor is not None and (
+                    not qt.isValid(editor) or editor.spin_box.value() != before
+                ):
+                    during_playback["value_display_changes"] += 1
+
+            probe_timer.timeout.connect(inspect_tick)
+            deadline_timer.timeout.connect(loop.quit)
+            counts.clear()
+            during_playback.clear()
+            frames.clear()
+            suspension.clear()
+            started = time.perf_counter()
+            with patch.object(PlugsStore, "_read_state", count_plug_read):
+                try:
+                    cmds.play(forward=True, wait=False)
+                    probe_timer.start(50)
+                    deadline_timer.start(10000)
+                    loop.exec()
+                finally:
+                    probe_timer.stop()
+                    deadline_timer.stop()
+            elapsed = time.perf_counter() - started
+            still_playing = om.MConditionMessage.getConditionState(
+                "playingBack"
+            )
+            if still_playing:
+                cmds.play(state=False)
+            self._flush_gui()
+            if (
+                still_playing
+                or cmds.currentTime(query=True) != last_frame
+                or len(frames) < 2
+                or qt_ticks == 0
+            ):
+                raise AssertionError(
+                    f"Mayaの再生が完了しません: {sorted(frames)}"
+                )
+            if during_playback:
+                raise AssertionError(
+                    f"再生中に監視が動きました: {during_playback}"
+                )
+            return elapsed
+
+        controller.rows_changed.connect(lambda: count("rows"))
+        controller.time_changed.connect(lambda _editing: count("time"))
+        controller.selection_invalidated.connect(lambda: count("selection"))
+        callback = om.MDGMessage.addTimeChangeCallback(record_frame)
+        try:
+            cmds.workspaceControl(
+                sibling, label="Playback QA", uiScript="columnLayout;"
+            )
+            cmds.workspaceControl(sibling, edit=True, tabToControl=(name, -1))
+            activate(name)
+            if (
+                not controller.is_scene_monitoring
+                or weight_editor().spin_box.value() != 0.0
+            ):
+                raise AssertionError("再生前の値と監視状態が不正です")
+
+            # 表示中は監視を休止し、停止したフレームを一度だけ同期する
+            visible_elapsed = play_to_end()
+            if (
+                suspension != {True}
+                or not controller.is_scene_monitoring
+                or controller.is_playback_suspended
+                or counts["rows"] != 1
+                or counts["selection"] != 1
+                or weight_editor().spin_box.value() != 1.0
+            ):
+                raise AssertionError(
+                    f"前面タブでの再生・停止後の同期が不正です: {counts}"
+                )
+            self.measurements["visible_playback_observed_frames"] = len(frames)
+            self.measurements["visible_playback_elapsed_seconds"] = (
+                visible_elapsed
+            )
+            self.measurements["visible_playback_plug_reads"] = during_playback[
+                "plug_reads"
+            ]
+            self.measurements["visible_playback_stop_row_updates"] = counts[
+                "rows"
+            ]
+            self.steps.append(
+                "visible_playback_pauses_and_refreshes_once_on_stop"
+            )
+
+            cmds.currentTime(first_frame)
+            self._flush_gui()
+            if not counts["time"] or weight_editor().spin_box.value() != 0.0:
+                raise AssertionError(
+                    "停止中のタイムライン変更が反映されません"
+                )
+            self.steps.append("manual_time_change_after_playback_refreshes")
+
+            # 背面タブは停止後も休止し、前面に戻る時点の選択と値を反映する
+            activate(sibling)
+            cmds.select(second, replace=True)
+            self._flush_gui()
+            hidden_elapsed = play_to_end()
+            if controller.is_scene_monitoring or counts:
+                raise AssertionError(
+                    f"背面タブで再生停止後に更新が起きました: {counts}"
+                )
+            self.measurements["hidden_playback_observed_frames"] = len(frames)
+            self.measurements["hidden_playback_elapsed_seconds"] = (
+                hidden_elapsed
+            )
+            activate(name)
+            if (
+                not controller.is_scene_monitoring
+                or controller.is_playback_suspended
+                or counts["rows"] != 1
+                or controller.node_names != (f"|{second}",)
+                or weight_editor().spin_box.value() != 0.75
+            ):
+                raise AssertionError(
+                    f"前面へ戻った時点の内容が不正です: {counts}"
+                )
+            self.steps.append("hidden_playback_defers_refresh_until_shown")
+        finally:
+            om.MMessage.removeCallback(callback)
             if cmds.workspaceControl(sibling, query=True, exists=True):
                 cmds.deleteUI(sibling, control=True)
 
@@ -8874,6 +9101,7 @@ def _launch(
     name_only: bool = False,
     help_only: bool = False,
     inactive_tab_only: bool = False,
+    playback_only: bool = False,
     connections_only: bool = False,
     custom_filters_only: bool = False,
     order_drag_only: bool = False,
@@ -8933,6 +9161,7 @@ def _launch(
     environment[_INACTIVE_TAB_ONLY_VARIABLE] = (
         "1" if inactive_tab_only else "0"
     )
+    environment[_PLAYBACK_ONLY_VARIABLE] = "1" if playback_only else "0"
     environment[_CONNECTIONS_ONLY_VARIABLE] = "1" if connections_only else "0"
     environment[_CUSTOM_FILTERS_ONLY_VARIABLE] = (
         "1" if custom_filters_only else "0"
@@ -9045,6 +9274,7 @@ def main() -> int:
     restart_group.add_argument("--name-only", action="store_true")
     restart_group.add_argument("--help-only", action="store_true")
     restart_group.add_argument("--inactive-tab-only", action="store_true")
+    restart_group.add_argument("--playback-only", action="store_true")
     restart_group.add_argument("--connections-only", action="store_true")
     restart_group.add_argument("--custom-filters-only", action="store_true")
     restart_group.add_argument("--order-drag-only", action="store_true")
@@ -9070,6 +9300,7 @@ def main() -> int:
         name_only=arguments.name_only,
         help_only=arguments.help_only,
         inactive_tab_only=arguments.inactive_tab_only,
+        playback_only=arguments.playback_only,
         connections_only=arguments.connections_only,
         custom_filters_only=arguments.custom_filters_only,
         order_drag_only=arguments.order_drag_only,

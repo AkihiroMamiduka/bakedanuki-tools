@@ -84,6 +84,7 @@ _NAME_FIELD_PREFERRED_WIDTH = 92
 _NAME_FIELD_RIGHT_MARGIN = 4
 _INPUT_STATE_WIDTH = 6
 _INPUT_STATE_VERTICAL_INSET = 1
+_PLAYBACK_PAUSED_MESSAGE = "再生中は更新を休止しています"
 _NAME_CONFLICT_MESSAGE = (
     "ノード名が外部で変更されました。"
     "Enterで入力名を適用するか、Escapeで取り消してください。"
@@ -1658,10 +1659,13 @@ class ChannelBoxWidget(qt.QWidget):
             self.controller.state_edit_session.finished.connect(sweep.finish)
         self.controller.rows_changed.connect(self._rebuild_rows)
         self.controller.selection_invalidated.connect(
-            self._dispose_node_name_editor
+            self._invalidate_node_name_editor
         )
         self.controller.rows_about_to_change.connect(
             self._cancel_transient_input
+        )
+        self.controller.playback_suspended_changed.connect(
+            self._sync_playback_suspension
         )
         self.controller.error_occurred.connect(self._show_error)
         self.controller.operation_reported.connect(self._warn)
@@ -1721,6 +1725,8 @@ class ChannelBoxWidget(qt.QWidget):
             self.controller.refresh()
         else:
             self.controller.set_attribute_filter(initial_filter)
+        if self.controller.is_playback_suspended:
+            self._sync_playback_suspension(True)
 
     def _populate_filter_combo(self) -> None:
         """既定の5件に続き、有効で正常な共有フィルターを登録順に並べる。"""
@@ -2066,7 +2072,10 @@ class ChannelBoxWidget(qt.QWidget):
 
     def contextMenuEvent(self, event: qt.QtGui.QContextMenuEvent) -> None:
         """設定モード以外の余白からStep設定を開き、設定中は親への伝播も止める。"""
-        if self.controller.mode != "custom_filter_setup":
+        if (
+            self.controller.mode != "custom_filter_setup"
+            and not self.controller.is_playback_suspended
+        ):
             self.context_menu.popup(event.globalPos())
         event.accept()
 
@@ -2100,15 +2109,25 @@ class ChannelBoxWidget(qt.QWidget):
         """ツール名を付けて、Mayaのスクリプトエディタ履歴に警告を残す。"""
         om.MGlobal.displayWarning(f"[bdChannelBox] {message}")
 
-    def _dispose_node_name_editor(self) -> None:
+    def _invalidate_node_name_editor(self) -> None:
+        """再生休止だけは改名前の入力を破棄し、確定した名前の表示を残す。"""
+        self._dispose_node_name_editor(
+            keep_display=self.controller.is_playback_suspended
+        )
+
+    def _dispose_node_name_editor(self, *, keep_display: bool = False) -> None:
         """旧ノードへフォーカス移動で書き込む前に名前入力を停止する。"""
-        editor, self.node_name_edit = self.node_name_edit, None
+        editor = self.node_name_edit
+        if not keep_display:
+            self.node_name_edit = None
         binding, self._node_name_binding = self._node_name_binding, None
         self._node_name_id = None
         if editor is not None and qt.isValid(editor):
             editor.setInputEnabled(False)
         if binding is not None:
             binding.dispose()
+        if keep_display:
+            return
         if editor is not None and qt.isValid(editor):
             self.header_layout.removeWidget(editor)
             editor.hide()
@@ -2202,6 +2221,11 @@ class ChannelBoxWidget(qt.QWidget):
                 widget.editor, (FloatSliderSpinBox, IntSliderSpinBox)
             ):
                 widget.editor.slider.finish_edit()
+        if self.controller.is_playback_suspended:
+            self._discard_row_drafts()
+            self.edit_menu.close()
+            self.setup_panel.order_list.cancel_reorder()
+            self.setup_panel.order_context_menu.close()
 
     def _cancel_history_input(self) -> None:
         """Undo前の下書きやドラッグを、保持する入力行から書き戻さずに除く。"""
@@ -2211,6 +2235,10 @@ class ChannelBoxWidget(qt.QWidget):
             self._search_timer.start(0)
         self.state_sweep.finish()
         self.lock_sweep.finish()
+        self._discard_row_drafts()
+
+    def _discard_row_drafts(self) -> None:
+        """キャッシュ済みの値で数値・文字列・Stepの未確定入力を取り消す。"""
         focused = cast(
             Callable[[], qt.QWidget | None],
             getattr(qt.QApplication, "focusWidget"),
@@ -2242,7 +2270,7 @@ class ChannelBoxWidget(qt.QWidget):
                     editor.slider.finish_edit()
                 if focused is None or not editor.isAncestorOf(focused):
                     continue
-                # 未確定文字の取消だけを行い、最終値は遅延Binding同期で表示する
+                # 値の読取りや書込みを行わず、入力欄を最後の確定値へ戻す
                 spin_box = editor.spin_box
                 blocker = qt.QtCore.QSignalBlocker(spin_box)
                 try:
@@ -2903,7 +2931,10 @@ class ChannelBoxWidget(qt.QWidget):
 
     def _sync_edit_menu_actions(self) -> None:
         """clipboardの全量解析を行わず、非表示時も操作の有効性だけを更新する。"""
-        if self.controller.mode == "custom_filter_setup":
+        if (
+            not self.controller.is_scene_monitoring
+            or self.controller.mode == "custom_filter_setup"
+        ):
             self.copy_all_values_action.setEnabled(False)
             self.copy_selected_values_action.setEnabled(False)
             self.paste_selected_values_action.setEnabled(False)
@@ -3635,6 +3666,28 @@ class ChannelBoxWidget(qt.QWidget):
         self._prepare_step_settings_menu()
         if excluded:
             self._warn("対象外: " + " / ".join(excluded))
+
+    def _sync_playback_suspension(self, suspended: bool) -> None:
+        """再生前の表示を残し、監視の復帰に合わせて編集を再開する。"""
+        for control in (
+            self.table_view,
+            self.mode_combo,
+            self.filter_combo,
+            self.search_edit,
+            self.setup_panel,
+            self.setup_panel.global_controls,
+            self.setup_panel.preset_controls,
+            self.edit_menu,
+        ):
+            control.setEnabled(not suspended)
+        if suspended:
+            self._scroll_timer.stop()
+            editor = self.node_name_edit
+            if editor is not None:
+                editor.setToolTip(_PLAYBACK_PAUSED_MESSAGE)
+            else:
+                self.header_label.setText(_PLAYBACK_PAUSED_MESSAGE)
+        self._sync_edit_menu_actions()
 
     def showEvent(self, event: qt.QtGui.QShowEvent) -> None:
         """ドックの内容が表示された時点で最新のシーンと同期する。"""

@@ -45,6 +45,65 @@ class _WorkspaceHost:
         self.state_removed = True
 
 
+class _PlaybackCondition:
+    """standaloneでは変わらない再生状態を、登録済みの通知先へ渡す。"""
+
+    def __init__(self) -> None:
+        """再生状態とMayaに登録した通知先を初期化する。"""
+        self.playing = False
+        self.callbacks: dict[int, Callable[[bool], None]] = {}
+
+    def is_playing(self) -> bool:
+        """現在の再生状態を返す。"""
+        return self.playing
+
+    def add_callback(self, callback: Callable[[bool], None]) -> int:
+        """実Maya callbackのIDを使い、通知先を記録する。"""
+        callback_id = int(
+            om.MConditionMessage.addConditionCallback(
+                "playingBack", self._ignore_native_transition
+            )
+        )
+        self.callbacks[callback_id] = callback
+        return callback_id
+
+    @staticmethod
+    def _ignore_native_transition(_playing: bool, _data: object) -> None:
+        """実IDの登録に使い、状態遷移はテスト側で明示的に渡す。"""
+
+    def remove_callback(self, callback_id: int) -> None:
+        """Registryから解除された通知先を除き、Mayaの登録も解除する。"""
+        om.MMessage.removeCallback(callback_id)
+        self.callbacks.pop(callback_id, None)
+
+    def set_playing(self, playing: bool) -> None:
+        """再生状態が変化した場合だけ、登録済みの通知先を呼ぶ。"""
+        if playing == self.playing:
+            return
+        self.playing = playing
+        for callback in tuple(self.callbacks.values()):
+            callback(playing)
+
+
+@pytest.fixture
+def playback_condition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> _PlaybackCondition:
+    """再生の開始と停止だけを差し替え、シーン監視と解除は実Mayaを通す。"""
+    from bd_tools.bd_channel_box import controller
+    from bd_util.maya.ui import callback
+
+    condition = _PlaybackCondition()
+    monkeypatch.setattr(controller, "_is_playing_back", condition.is_playing)
+    monkeypatch.setattr(
+        controller, "_add_playback_callback", condition.add_callback
+    )
+    monkeypatch.setattr(
+        callback, "_remove_callback", condition.remove_callback
+    )
+    return condition
+
+
 def _events() -> None:
     """遅延削除と選択通知を処理する。"""
     for _ in range(3):
@@ -448,6 +507,163 @@ def test_inactive_dock_tab_releases_scene_watches_and_refreshes_once(
         tabs.deleteLater()
         cmds.currentTime(original_time)
         cmds.undoInfo(stateWithoutFlush=undo_enabled)
+        _events()
+
+
+def test_playback_freezes_visible_rows_and_syncs_the_stopped_frame(
+    dock_host: _WorkspaceHost, playback_condition: _PlaybackCondition
+) -> None:
+    """再生中のscene監視と入力を休止し、停止時の値と選択を一度だけ読む。"""
+    from bd_tools import bd_channel_box
+
+    first = cmds.createNode("transform", name="playbackBefore")
+    second = cmds.createNode("transform", name="playbackAfter")
+    original_time = cmds.currentTime(query=True)
+    try:
+        cmds.setKeyframe(first, attribute="translateX", time=1, value=1.5)
+        cmds.setKeyframe(first, attribute="translateX", time=8, value=8.5)
+        cmds.setKeyframe(second, attribute="translateX", time=1, value=2.5)
+        cmds.setKeyframe(second, attribute="translateX", time=8, value=28.5)
+        cmds.currentTime(1)
+        cmds.select(first, replace=True)
+        baseline = _node_callback_count(first)
+        window = bd_channel_box.show()
+        assert window is dock_host.window
+        _events()
+        widget = window.widget
+        controller = widget.controller
+        name_editor = widget.node_name_edit
+        assert name_editor is not None and name_editor.text() == first
+        value_editor = _step_view(window, "translate.translateX")
+        assert value_editor.spin_box.value() == 1.5
+        assert _node_callback_count(first) > baseline
+        rebuilds: list[tuple[str, ...]] = []
+        times: list[bool] = []
+        controller.rows_changed.connect(
+            lambda: rebuilds.append(controller.node_names)
+        )
+        controller.time_changed.connect(times.append)
+
+        # 値編集を終了し、未確定名をsceneへ書き込まずに表示を固定する
+        controller.begin_value_edit()
+        assert controller.value_edit_session.is_editing
+        name_editor.setText("playbackDraftName")
+        name_editor.textEdited.emit("playbackDraftName")
+        playback_condition.set_playing(True)
+        _events()
+        assert controller.is_playback_suspended
+        assert not controller.is_scene_monitoring
+        assert not controller.value_edit_session.is_editing
+        assert widget.node_name_edit is name_editor
+        assert name_editor.text() == first
+        assert not name_editor.isInputEnabled()
+        assert cmds.objExists(first)
+        assert not cmds.objExists("playbackDraftName")
+        assert not value_editor.isEnabled()
+        assert _node_callback_count(first) == baseline
+        assert len(playback_condition.callbacks) == 1
+
+        cmds.currentTime(4)
+        cmds.select(second, replace=True)
+        cmds.currentTime(8)
+        _events()
+        assert not rebuilds
+        assert not times
+        assert _step_view(window, "translate.translateX") is value_editor
+        assert value_editor.spin_box.value() == 1.5
+
+        playback_condition.set_playing(False)
+        _events()
+        assert controller.is_scene_monitoring
+        assert not controller.is_playback_suspended
+        assert rebuilds == [(f"|{second}",)]
+        assert widget.node_name_edit is not None
+        assert widget.node_name_edit.text() == second
+        resumed = _step_view(window, "translate.translateX")
+        assert resumed.isEnabled()
+        assert resumed.spin_box.value() == 28.5
+
+        # 停止後の手動フレーム移動は表示に追従する
+        cmds.currentTime(1)
+        _events()
+        assert times == [False]
+        assert resumed.spin_box.value() == 2.5
+    finally:
+        bd_channel_box.close()
+        cmds.currentTime(original_time)
+        cmds.delete(first, second)
+        _events()
+    assert not playback_condition.callbacks
+
+
+def test_playback_tab_visibility_cancels_pending_resume(
+    dock_host: _WorkspaceHost, playback_condition: _PlaybackCondition
+) -> None:
+    """背面では開始・停止を購読せず、前面でも再開時に同期を繰り越す。"""
+    import bd_tools
+    from bd_tools import bd_channel_box
+
+    node = cmds.createNode("transform", name="playbackVisibility")
+    cmds.select(node, replace=True)
+    baseline = _node_callback_count(node)
+    playback_condition.set_playing(True)
+    try:
+        window = bd_channel_box.show()
+        assert window is dock_host.window
+        _events()
+        widget = window.widget
+        controller = widget.controller
+        assert controller.is_playback_suspended
+        assert not controller.is_scene_monitoring
+        assert not widget.row_widgets
+        assert _node_callback_count(node) == baseline
+        assert len(playback_condition.callbacks) == 1
+        rebuilds: list[tuple[str, ...]] = []
+        controller.rows_changed.connect(
+            lambda: rebuilds.append(controller.node_names)
+        )
+
+        # 停止通知の直後に隠すと、予約した同期と再生監視を解除する
+        playback_condition.set_playing(False)
+        widget.hide()
+        _events()
+        assert not playback_condition.callbacks
+        assert not rebuilds
+        assert not controller.is_scene_monitoring
+
+        playback_condition.set_playing(True)
+        widget.show()
+        _events()
+        assert controller.is_playback_suspended
+        assert not rebuilds
+        assert not controller.is_scene_monitoring
+        assert len(playback_condition.callbacks) == 1
+
+        # 前面で停止から再開した場合も、以前の停止通知で復帰しない
+        playback_condition.set_playing(False)
+        playback_condition.set_playing(True)
+        _events()
+        assert controller.is_playback_suspended
+        assert not rebuilds
+        assert not controller.is_scene_monitoring
+
+        playback_condition.set_playing(False)
+        _events()
+        assert controller.is_scene_monitoring
+        assert not controller.is_playback_suspended
+        assert rebuilds == [(f"|{node}",)]
+        assert _node_callback_count(node) > baseline
+
+        playback_condition.set_playing(True)
+        bd_tools.reload_package()
+        _events()
+        assert controller.is_disposed
+        assert not playback_condition.callbacks
+    finally:
+        from bd_tools import bd_channel_box as current
+
+        current.close()
+        cmds.delete(node)
         _events()
 
 

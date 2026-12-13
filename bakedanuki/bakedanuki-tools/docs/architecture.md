@@ -154,6 +154,10 @@ Qtの`showEvent`／`hideEvent`で監視を切り替えます。Mayaの`workspace
 休止状態を先に反映し、保留タイマーを止めてシーン・ノードのコールバックを解除します。
 編集中の操作を終了し、属性行と名前欄のBindingを解放します。復帰時は現在の選択・時刻・
 属性構成を一度読み直し、再利用できる行Widgetを新しいBindingへ接続します。
+前面にある間は、シーン監視とは別にMayaの`playingBack`の状態変更を購読します。
+再生開始時は上記の休止経路で監視・Bindingを解放し、直前の名前欄と属性行を読み取り専用で残します。
+停止通知の次のQtイベントで表示と再生状態を確認し、前面にある場合に現在の表示を同期します。
+背面化や終了時は再生通知と保留中の復帰を解放し、前面に戻ったときに再生状態を取得します。
 `bd_child_compensated_set`は移動・回転の共通2タブWindow、
 `bd_rotation_preserving_pose`は姿勢維持の回転Windowを所有します。どちらも独立した
 `MayaDockableWindowController`と公開`show()`を持ち、bdChannelBoxは右クリックから
