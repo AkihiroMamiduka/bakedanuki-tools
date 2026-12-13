@@ -159,6 +159,7 @@ callback や UI など Maya 外部状態の終了処理については
 
 - [Development](docs/development.md)
 - [Architecture](docs/architecture.md)
+- [bdCtrlShpEditorの設計（実装前）](docs/bd_ctrl_shp_editor.md)
 - [ヘルプ連携仕様](docs/help_integration.md)
 - [Testing](docs/testing.md)
 - [Reloading](docs/reloading.md)

@@ -370,6 +370,16 @@ controllerの`values_attribute_filter`を正本とし、ほかのモードの表
 空の directory は作りません。個別ツール同士の
 暗黙の import は避け、共有処理は責務に応じた場所へ抽出します。
 
+### bdCtrlShpEditorの設計方針
+
+[bdCtrlShpEditor](bd_ctrl_shp_editor.md)は、シェイプの編集・管理とJSONの適用を
+Python単体で実行できるように設計します。編集インスタンスがコントローラーごとの状態を持ち、
+UIは入力を同じ公開APIへ渡して結果を表示します。リグ構築側からもウィンドウを開かずに
+JSONを適用できる構成にします。
+
+ツール固有の登録・置換・継承の規則は`bd_tools`、汎用のMaya操作と属性入力基盤は
+`bd_util`が担当します。実装は[開発計画](roadmap.md#bdctrlshpeditorの開発計画)に沿って進めます。
+
 ## UI Lifecycle
 
 UI 基盤は `bd_util.ui` と `bd_util.maya.ui` を利用します。
