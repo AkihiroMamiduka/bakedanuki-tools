@@ -11,6 +11,7 @@ from typing import Literal, Protocol, TypeAlias, cast
 from webbrowser import Error as BrowserError
 
 from maya import cmds
+from maya.api import OpenMaya as om
 
 from bd_util import Nodes
 from bd_util.maya.ui import (
@@ -1255,12 +1256,43 @@ class _NodeNameLineEdit(StringLineEdit):
     def __init__(
         self, binding: MayaNodeNameBinding, parent: qt.QWidget
     ) -> None:
-        """通常の入力外観の高さを保ち、状態変化に応じて背景を切り替える。"""
+        """行高を保ったまま、入力外観と競合の警告アイコンを切り替える。"""
         super().__init__(binding, parent)
         self.setMinimumHeight(self.sizeHint().height())
+        self._selection_tooltip = ""
+        self._conflict_action = qt.QAction(
+            self.style().standardIcon(
+                qt.QtWidgets.QStyle.StandardPixmap.SP_MessageBoxWarning
+            ),
+            "外部改名との競合",
+            self,
+        )
+        self._conflict_action.setObjectName("nodeNameConflictAction")
+        self._conflict_action.setToolTip(_NAME_CONFLICT_MESSAGE)
+        self.addAction(
+            self._conflict_action, qt.QLineEdit.ActionPosition.TrailingPosition
+        )
+        self._sync_conflict_notice(self.hasConflict())
+        self.conflict_changed.connect(self._sync_conflict_notice)
         self._appearance_ready = True
         self.conflict_changed.connect(self._sync_appearance)
         self._sync_appearance()
+
+    def set_selection_tooltip(self, tooltip: str) -> None:
+        """最新の選択情報を、競合の案内と同じツールチップへ反映する。"""
+        self._selection_tooltip = tooltip
+        self._sync_conflict_notice(self.hasConflict())
+
+    def _sync_conflict_notice(self, conflicted: bool) -> None:
+        """競合中だけアイコンを表示し、入力の確定と取消の方法を案内する。"""
+        self._conflict_action.setVisible(conflicted)
+        notice = _NAME_CONFLICT_MESSAGE if conflicted else ""
+        self.setAccessibleDescription(notice)
+        self.setToolTip(
+            f"{notice}\n{self._selection_tooltip}"
+            if conflicted
+            else self._selection_tooltip
+        )
 
     def focusInEvent(self, arg__1: qt.QtGui.QFocusEvent) -> None:
         """フォーカス時の正本更新後に、既定の入力外観を復元する。"""
@@ -1531,9 +1563,6 @@ class ChannelBoxWidget(qt.QWidget):
         step_actions.addAction(self.reset_selected_steps_action)
         step_actions.addAction(self.reset_all_steps_action)
         self.context_menu.addMenu(self.step_settings_menu)
-        self.message_label = qt.QLabel(self)
-        self.message_label.setWordWrap(True)
-        self.message_label.hide()
         self.table_view = ChannelTableView(self)
         self.scroll_area = self.table_view
         self.setup_panel = CustomFilterSetupPanel(
@@ -1609,7 +1638,6 @@ class ChannelBoxWidget(qt.QWidget):
         layout.addWidget(self.empty_label)
         layout.addWidget(self.scroll_area, 1)
         layout.addWidget(self.setup_panel, 1)
-        layout.addWidget(self.message_label)
 
         # 選択・表示更新と、ユーザーによる値変更の経路を分離する
         self.controller = ChannelBoxController(
@@ -1636,7 +1664,7 @@ class ChannelBoxWidget(qt.QWidget):
             self._cancel_transient_input
         )
         self.controller.error_occurred.connect(self._show_error)
-        self.controller.operation_reported.connect(self._show_operation_report)
+        self.controller.operation_reported.connect(self._warn)
         self.controller.mode_changed.connect(self._sync_mode)
         self.controller.filter_changed.connect(self._sync_filter)
         self.custom_filter_registry.path_changed.connect(
@@ -2046,49 +2074,31 @@ class ChannelBoxWidget(qt.QWidget):
         """値を変更せず、現在のノードと属性を再取得する。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self.message_label.hide()
         self.controller.refresh()
 
     def _open_help(self) -> None:
-        """明示操作時だけヘルプを開き、起動失敗を既存の通知欄へ表示する。"""
+        """明示操作時だけヘルプを開き、起動失敗をMayaの警告に送る。"""
         try:
             # ページ情報とブラウザーAPIは利用者がヘルプを開く時に読み込む
             from .. import help as tool_help
 
             if not tool_help.open_page("bd_channel_box"):
-                self._show_operation_report(
+                self._warn(
                     "オンラインヘルプを開けませんでした。"
                     "既定のブラウザーの設定をご確認ください。"
                 )
         except (OSError, ValueError, KeyError, BrowserError) as error:
-            self._show_operation_report(
-                f"オンラインヘルプを開けませんでした: {error}"
-            )
+            self._warn(f"オンラインヘルプを開けませんでした: {error}")
 
     def _show_error(self, message: str) -> None:
-        """入力拒否や再構築失敗を、操作対象の画面へ表示する。"""
+        """なぞり入力を終了し、入力拒否や再構築失敗をMayaの警告に送る。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self.message_label.setText(f"変更できませんでした: {message}")
-        self.message_label.show()
+        self._warn(f"変更できませんでした: {message}")
 
-    def _show_operation_report(self, message: str) -> None:
-        """一括操作で対象外にした属性を通知し、理由がなければ表示を閉じる。"""
-        self.message_label.setText(message)
-        self.message_label.setVisible(bool(message))
-
-    def _clear_message(self) -> None:
-        """以前の操作通知を消して、現在の操作結果と混同させない。"""
-        self.message_label.clear()
-        self.message_label.hide()
-
-    def _show_name_conflict(self, conflicted: bool) -> None:
-        """外部改名と未確定入力の競合を、既存の通知欄へ示す。"""
-        if conflicted:
-            self.message_label.setText(_NAME_CONFLICT_MESSAGE)
-            self.message_label.show()
-        elif self.message_label.text() == _NAME_CONFLICT_MESSAGE:
-            self._clear_message()
+    def _warn(self, message: str) -> None:
+        """ツール名を付けて、Mayaのスクリプトエディタ履歴に警告を残す。"""
+        om.MGlobal.displayWarning(f"[bdChannelBox] {message}")
 
     def _dispose_node_name_editor(self) -> None:
         """旧ノードへフォーカス移動で書き込む前に名前入力を停止する。"""
@@ -2137,13 +2147,15 @@ class ChannelBoxWidget(qt.QWidget):
                 editor.setObjectName("nodeNameEdit")
                 editor.setAccessibleName("基準ノード名")
                 editor.edit_failed.connect(self._show_error)
-                editor.conflict_changed.connect(self._show_name_conflict)
                 self.header_layout.insertWidget(1, editor, 1)
                 self.node_name_edit = editor
                 self._node_name_binding = binding
                 self._node_name_id = node_id
                 self.header_label.hide()
-        if representative is not None and self.node_name_edit is not None:
+        editor = self.node_name_edit
+        if representative is not None and isinstance(
+            editor, _NodeNameLineEdit
+        ):
             selection_tooltip = (
                 f"選択: {len(names)} ノード（末尾が基準）\n" + "\n".join(names)
             )
@@ -2152,7 +2164,7 @@ class ChannelBoxWidget(qt.QWidget):
                     "表示は基準ノードのみ。操作対象は各メニューの規則に従います\n"
                     + selection_tooltip
                 )
-            self.node_name_edit.setToolTip(selection_tooltip)
+            editor.set_selection_tooltip(selection_tooltip)
             if len(names) > 1:
                 self.selection_count_label.setText(f"{len(names)} ノード")
                 self.selection_count_label.setAccessibleName(
@@ -2568,42 +2580,33 @@ class ChannelBoxWidget(qt.QWidget):
         selected = self._action_keys(key)
         try:
             if action == "align":
-                self._clear_message()
                 self.controller.align_selected_values(selected)
             elif action in ("key_selected", "breakdown_selected"):
-                self._clear_message()
                 self.controller.set_keyframes_selected(
                     selected, breakdown=action == "breakdown_selected"
                 )
             elif action in ("mute_selected", "unmute_selected"):
-                self._clear_message()
                 self.controller.set_muted_selected(
                     selected, muted=action == "mute_selected"
                 )
             elif action == "animation_copy_selected":
-                self._clear_message()
                 self.controller.copy_animation_curves_selected(selected)
             elif action == "animation_paste_selected":
-                self._clear_message()
                 self.controller.paste_animation_curves_to_selected(selected)
             elif action == "animation_cut_selected":
-                self._clear_message()
                 self.controller.cut_animation_curves_selected(selected)
             elif action == "animation_delete_selected":
-                self._clear_message()
                 self.controller.delete_animation_curves_selected(selected)
             elif action in (
                 "animation_layer_add_selected",
                 "animation_layer_remove_selected",
             ):
-                self._clear_message()
                 self.controller.edit_animation_layers_selected(
                     selected, add=action == "animation_layer_add_selected"
                 )
             elif action == "copy_selected":
                 self.controller.copy_selected_values(selected)
             elif action == "paste_selected":
-                self._clear_message()
                 self.controller.paste_copied_values_to_selected(selected)
             elif action in ("lock", "unlock"):
                 self.controller.set_selected_locked(selected, action == "lock")
@@ -2618,7 +2621,6 @@ class ChannelBoxWidget(qt.QWidget):
         """選択ノードの全Keyable属性に現在時刻の指定種別のキーを設定する。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.set_keyframes_all_keyable(breakdown=breakdown)
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2628,7 +2630,6 @@ class ChannelBoxWidget(qt.QWidget):
         """選択ノードの全Keyable属性を選択レイヤへ追加・除去する。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.edit_animation_layers_all_keyable(add=add)
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2638,7 +2639,6 @@ class ChannelBoxWidget(qt.QWidget):
         """各選択ノードのChannel Box表示属性を一括ミュート・解除する。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.set_muted_all_visible(muted=muted)
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2648,7 +2648,6 @@ class ChannelBoxWidget(qt.QWidget):
         """各選択ノードのChannel Box表示属性の全時間の曲線をコピーする。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.copy_animation_curves_all_visible()
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2658,7 +2657,6 @@ class ChannelBoxWidget(qt.QWidget):
         """コピー元と同じ正式属性パスへ曲線を貼り付ける。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.paste_animation_curves_same_attributes()
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2668,7 +2666,6 @@ class ChannelBoxWidget(qt.QWidget):
         """各選択ノードのChannel Box表示属性の全時間のキーをカットする。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.cut_animation_curves_all_visible()
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2678,7 +2675,6 @@ class ChannelBoxWidget(qt.QWidget):
         """各選択ノードのChannel Box表示属性の全時間のキーを削除する。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.delete_animation_curves_all_visible()
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2710,7 +2706,6 @@ class ChannelBoxWidget(qt.QWidget):
         """OS clipboardの値を、表示条件で絞った同pathへ貼り付ける。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.paste_copied_values(display_filter)
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2722,7 +2717,6 @@ class ChannelBoxWidget(qt.QWidget):
         """表示ノードの属性状態に合う全属性を同ノードの値へ揃える。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.align_filtered_values(display_filter)
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2758,7 +2752,6 @@ class ChannelBoxWidget(qt.QWidget):
         """選択範囲内の各数値属性を現在値から個別に四捨五入する。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             if scope == "selected":
                 key = (widget.row.attribute.path, widget.row.attribute.kind)
@@ -2822,7 +2815,6 @@ class ChannelBoxWidget(qt.QWidget):
         """選択中の各Transform／Jointの指定XYZを子補償付きで丸める。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.round_transform_xyz(
                 kind,
@@ -2837,7 +2829,6 @@ class ChannelBoxWidget(qt.QWidget):
         """OS clipboardの項目数に応じた規則で選択属性へ貼り付ける。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.paste_copied_values_to_selected(
                 self.table_view.selected_keys()
@@ -2851,7 +2842,6 @@ class ChannelBoxWidget(qt.QWidget):
         """選択中のtransform系ノードへ指定成分のフリーズを適用する。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.freeze_transforms(component)
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2861,7 +2851,6 @@ class ChannelBoxWidget(qt.QWidget):
         """選択中の各ノードの現在回転を指定属性へ集約する。"""
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         try:
             self.controller.consolidate_rotation(destination)
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
@@ -2876,7 +2865,6 @@ class ChannelBoxWidget(qt.QWidget):
         click_position = qt.QCursor.pos()
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         self.controller.state_edit_session.finish()
         self.controller.finish_value_edit()
         try:
@@ -2893,7 +2881,6 @@ class ChannelBoxWidget(qt.QWidget):
         click_position = qt.QCursor.pos()
         self.state_sweep.finish()
         self.lock_sweep.finish()
-        self._clear_message()
         self.controller.state_edit_session.finish()
         self.controller.finish_value_edit()
         try:
@@ -3021,14 +3008,12 @@ class ChannelBoxWidget(qt.QWidget):
 
     def _reset_all_steps(self) -> None:
         """画面外を含む全ての保存済みStepを削除し、表示行を初期値へ戻す。"""
-        self._clear_message()
         self.step_profile.clear()
         self.int_step_profile.clear()
 
     def _reset_selected_steps(self) -> None:
         """選択中でStep欄を持つ属性だけ、保存済みStepを削除する。"""
         identities = self._selected_step_identities()
-        self._clear_message()
         self.step_profile.replace_entries(
             entry
             for entry in self.step_profile.entries
@@ -3648,9 +3633,8 @@ class ChannelBoxWidget(qt.QWidget):
             self._changing_steps = False
 
         self._prepare_step_settings_menu()
-        self._show_operation_report(
-            "対象外: " + " / ".join(excluded) if excluded else ""
-        )
+        if excluded:
+            self._warn("対象外: " + " / ".join(excluded))
 
     def showEvent(self, event: qt.QtGui.QShowEvent) -> None:
         """ドックの内容が表示された時点で最新のシーンと同期する。"""

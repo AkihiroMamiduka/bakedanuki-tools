@@ -15,7 +15,8 @@ import tempfile
 import time
 import traceback
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, cast
@@ -59,6 +60,28 @@ def _write_json(path: Path, value: object) -> None:
     )
 
 
+@contextmanager
+def _capture_tool_warnings() -> Iterator[list[str]]:
+    """スクリプトエディタに届くbdChannelBoxの警告を採取する。"""
+    from maya.api import OpenMaya as om
+
+    warnings: list[str] = []
+
+    def record(text: str, message_type: int, _data: object) -> None:
+        """ツール名付きのMaya警告だけを記録する。"""
+        if (
+            message_type == om.MCommandMessage.kWarning
+            and "[bdChannelBox]" in text
+        ):
+            warnings.append(text)
+
+    callback = om.MCommandMessage.addCommandOutputCallback(record)
+    try:
+        yield warnings
+    finally:
+        om.MMessage.removeCallback(callback)
+
+
 class _MayaSmokeSession:
     """Qt event loopを進めながら独立sceneでUI lifecycleを確認する。"""
 
@@ -98,6 +121,7 @@ class _MayaSmokeSession:
             self._show,
             self._inspect,
             self._inspect_node_name_enter,
+            self._inspect_operation_feedback,
             self._inspect_last_selected_representative,
             self._inspect_native_reference_after_idle,
             self._inspect_native_reference_after_idle,
@@ -216,6 +240,7 @@ class _MayaSmokeSession:
                 self._show,
                 self._inspect,
                 self._inspect_node_name_enter,
+                self._inspect_operation_feedback,
                 self._finish,
             )
         elif os.environ.get(_ORDER_DRAG_ONLY_VARIABLE) == "1":
@@ -657,6 +682,92 @@ class _MayaSmokeSession:
         if editor.height() != idle_height:
             raise AssertionError("名前欄のフォーカス移動で高さが変わりました")
         self.steps.append("inspect_node_name_enter")
+
+    def _inspect_operation_feedback(self) -> None:
+        """改名競合と操作警告が属性一覧の高さを変えないことを確認する。"""
+        from maya import cmds
+
+        from bd_util.ui import qt
+
+        widget = self._require_window().widget
+        editor = widget.node_name_edit
+        if editor is None:
+            raise AssertionError("基準ノードの名前入力欄がありません")
+        notice = editor.findChild(qt.QAction, "nodeNameConflictAction")
+        if notice is None or notice.isVisible():
+            raise AssertionError("名前欄の競合表示の初期状態が不正です")
+
+        representative, secondary = self.nodes
+        external_name = "bdChannelBoxExternalRenameQA"
+        editor.setFocus()
+        self._flush_gui()
+        viewport_height = widget.table_view.viewport().height()
+        editor.setText("bdChannelBoxDraftNameQA")
+        editor.textEdited.emit(editor.text())
+        cmds.rename(representative, external_name)
+        try:
+            self._flush_gui()
+            if not notice.isVisible() or "Escape" not in editor.toolTip():
+                raise AssertionError(
+                    "外部改名との競合が名前欄に表示されません"
+                )
+            if widget.table_view.viewport().height() != viewport_height:
+                raise AssertionError(
+                    "名前の競合で属性一覧の高さが変わりました"
+                )
+            self._capture("02-node-name-conflict.png")
+            self._key(editor, qt.Qt.Key.Key_Escape)
+            self._flush_gui()
+            if notice.isVisible() or editor.text() != external_name:
+                raise AssertionError("競合の取消が名前欄に反映されません")
+        finally:
+            cmds.rename(external_name, representative)
+            widget.mode_combo.setFocus()
+            self._flush_gui()
+
+        weight = self._row("weight").row.attribute
+        keys = ((weight.path, weight.kind),)
+        previous_values = tuple(
+            cmds.getAttr(f"{node}.weight") for node in self.nodes
+        )
+        secondary_plug = f"{secondary}.weight"
+        try:
+            with _capture_tool_warnings() as warnings:
+                widget.table_view.numeric_input_requested.emit(keys, 0.5)
+                self._flush_gui()
+                self._assert_values("weight", (0.5, 0.5))
+                if warnings:
+                    raise AssertionError(
+                        f"正常な値変更で警告が出ました: {warnings}"
+                    )
+
+                cmds.setAttr(secondary_plug, lock=True)
+                widget.table_view.numeric_input_requested.emit(keys, 0.75)
+                self._flush_gui()
+                self._assert_values("weight", (0.75, 0.5))
+                if len(warnings) != 1 or secondary_plug not in warnings[0]:
+                    raise AssertionError(
+                        f"一括操作の除外警告が不正です: {warnings}"
+                    )
+
+                widget.table_view.numeric_input_requested.emit(keys, 2.0)
+                self._flush_gui()
+                self._assert_values("weight", (0.75, 0.5))
+                if (
+                    len(warnings) != 2
+                    or "変更できませんでした" not in warnings[1]
+                ):
+                    raise AssertionError(f"失敗時の警告が不正です: {warnings}")
+                if widget.table_view.viewport().height() != viewport_height:
+                    raise AssertionError(
+                        "操作警告で属性一覧の高さが変わりました"
+                    )
+        finally:
+            cmds.setAttr(secondary_plug, lock=False)
+            for node, value in zip(self.nodes, previous_values, strict=True):
+                cmds.setAttr(f"{node}.weight", value)
+            self._flush_gui()
+        self.steps.append("inspect_warning_history_and_node_name_conflict")
 
     def _assert_representative_selection(
         self, selected: tuple[str, ...], expected_weight: float
@@ -6968,17 +7079,20 @@ class _MayaSmokeSession:
                     "一値を選択属性へ貼るメニュー画像を保存できません"
                 )
             self.screenshots.append(str(menu_path))
-            selected_paste.trigger()
-            target.context_menu.paste_menu.close()
-            target.context_menu.close()
-            self._flush_gui()
+            with _capture_tool_warnings() as warnings:
+                selected_paste.trigger()
+                target.context_menu.paste_menu.close()
+                target.context_menu.close()
+                self._flush_gui()
             self._assert_values(
                 "translateX", (4.25, original_values["translateX"][1])
             )
             self._assert_values("translateY", (4.25, 4.25))
             self._assert_values("translateZ", (4.25, 4.25))
-            if widget.message_label.isVisible() or widget.message_label.text():
-                raise AssertionError("選択属性Paste後に操作通知が残っています")
+            if warnings:
+                raise AssertionError(
+                    f"選択属性Pasteで警告が出ました: {warnings}"
+                )
             cmds.undo()
             self._flush_gui()
             self._assert_values(
@@ -7040,14 +7154,17 @@ class _MayaSmokeSession:
             paste_action = target_row.context_menu.paste_copied_values_action
             if not paste_action.isEnabled():
                 raise AssertionError("対応clipboardのPasteが有効になりません")
-            paste_action.trigger()
-            target_row.context_menu.close()
-            self._flush_gui()
+            with _capture_tool_warnings() as warnings:
+                paste_action.trigger()
+                target_row.context_menu.close()
+                self._flush_gui()
             self._assert_values("weight", (0.25, 0.25))
             self._assert_values("enabled", (False, False))
             self._assert_values("mode", (5, 5))
-            if widget.message_label.isVisible() or widget.message_label.text():
-                raise AssertionError("同path Paste後に操作通知が残っています")
+            if warnings:
+                raise AssertionError(
+                    f"同path Pasteで警告が出ました: {warnings}"
+                )
 
             # 貼り付け後の全属性CopyをMaya再起動後のOS clipboard検証へ残す
             widget.edit_menu.aboutToShow.emit()
@@ -7117,17 +7234,20 @@ class _MayaSmokeSession:
                 )
             self.screenshots.append(str(filter_menu_path))
             cmds.flushUndo()
-            target_row.context_menu.paste_copied_values_actions[
-                "channel_box"
-            ].trigger()
-            target_row.context_menu.paste_menu.close()
-            target_row.context_menu.close()
-            self._flush_gui()
+            with _capture_tool_warnings() as warnings:
+                target_row.context_menu.paste_copied_values_actions[
+                    "channel_box"
+                ].trigger()
+                target_row.context_menu.paste_menu.close()
+                target_row.context_menu.close()
+                self._flush_gui()
             self._assert_values("weight", (0.9, 0.9))
             self._assert_values("enabled", (False, False))
             self._assert_values("mode", (10, 10))
-            if widget.message_label.isVisible() or widget.message_label.text():
-                raise AssertionError("表示状態Paste後に操作通知が残っています")
+            if warnings:
+                raise AssertionError(
+                    f"表示状態Pasteで警告が出ました: {warnings}"
+                )
             cmds.undo()
             self._flush_gui()
             self._assert_values("enabled", (True, True))
@@ -8323,8 +8443,7 @@ class _MayaSmokeSession:
             f"状態行が見つかりません: {attribute_name}; "
             f"mode={window.widget.controller.mode}, "
             f"filter={window.widget.controller.attribute_filter}, "
-            f"rows={len(window.widget.row_widgets)}, "
-            f"error={window.widget.message_label.text()}"
+            f"rows={len(window.widget.row_widgets)}"
         )
 
     def _row_layout(

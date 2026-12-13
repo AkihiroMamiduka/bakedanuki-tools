@@ -761,6 +761,7 @@ def test_selected_state_click_rolls_back_all_rows_after_later_failure(
     state_editor: ChannelBoxWidget,
     monkeypatch: pytest.MonkeyPatch,
     operation: str,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """単クリックの後続行で失敗すると、選択属性全体の先行変更も復旧する。"""
     editor = state_editor
@@ -798,7 +799,8 @@ def test_selected_state_click_rolls_back_all_rows_after_later_failure(
     _events()
     assert failed
     assert {path: _flags(path) for path in before} == before
-    assert "検証用エラー" in editor.message_label.text()
+    assert len(bd_channel_box_warnings) == 1
+    assert "状態一括入力の検証用エラー" in bd_channel_box_warnings[0]
     assert not editor.controller.state_edit_session.is_editing
     assert not editor.state_sweep.is_active
     assert not editor.lock_sweep.is_active

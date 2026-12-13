@@ -231,6 +231,7 @@ def test_integer_drag_aligns_selected_int_and_float_with_one_undo(
 
 def test_failed_update_keeps_prior_success_and_finishes_keyboard_gesture(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """後続の不正値ではその更新全体を拒否し、矢印操作のUndoも閉じる。"""
     editor.table_view.select_keys(
@@ -240,11 +241,13 @@ def test_failed_update_keeps_prior_success_and_finishes_keyboard_gesture(
     view.slider.setSliderDown(True)
     view.slider.setValue(10)
     assert values("longValue") == values("shortValue") == [10, 10]
+    assert not bd_channel_box_warnings
     view.slider.setValue(30)
     assert values("longValue") == values("shortValue") == [10, 10]
     assert not view.slider.isSliderDown()
     assert not editor.controller.value_edit_session.is_editing
-    assert editor.message_label.isVisible()
+    assert len(bd_channel_box_warnings) == 1
+    assert "上限を超えています" in bd_channel_box_warnings[0]
     cmds.undo()
     events()
     assert values("longValue") == [20, 21]

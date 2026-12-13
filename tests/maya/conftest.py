@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -54,6 +54,27 @@ def qt_application() -> qt.QApplication:
     if _qt_application is None:
         raise RuntimeError("Maya UI testのQApplicationが初期化されていません")
     return _qt_application
+
+
+@pytest.fixture
+def bd_channel_box_warnings() -> Iterator[list[str]]:
+    """Mayaのコマンド出力へ届いたbdChannelBoxの警告を記録する。"""
+    from maya.api import OpenMaya as om
+
+    recorded: list[str] = []
+
+    def record_warning(message: str, kind: int, _data: object) -> None:
+        """bdChannelBoxが送った警告だけを保持する。"""
+        if kind == om.MCommandMessage.kWarning and message.startswith(
+            "[bdChannelBox] "
+        ):
+            recorded.append(message)
+
+    callback = om.MCommandMessage.addCommandOutputCallback(record_warning)
+    try:
+        yield recorded
+    finally:
+        om.MMessage.removeCallback(callback)
 
 
 @pytest.fixture(autouse=True)

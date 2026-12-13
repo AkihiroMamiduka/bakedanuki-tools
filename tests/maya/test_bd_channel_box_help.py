@@ -135,6 +135,7 @@ def editor_factory(
 def test_help_menu_opens_the_registered_page_without_scene_changes(
     editor_factory: Callable[[], ChannelBoxWidget],
     help_launcher: _HelpLauncher,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """メニューバーの公開アクションから登録ページを1回だけ開く。"""
     editor = editor_factory()
@@ -151,7 +152,7 @@ def test_help_menu_opens_the_registered_page_without_scene_changes(
     _events()
 
     assert help_launcher.calls == ["bd_channel_box"]
-    assert editor.message_label.isHidden()
+    assert not bd_channel_box_warnings
     assert _scene_state() == before
     _assert_original_undo_remains()
 
@@ -159,20 +160,22 @@ def test_help_menu_opens_the_registered_page_without_scene_changes(
 def test_help_launch_failure_is_reported_without_scene_changes(
     editor_factory: Callable[[], ChannelBoxWidget],
     help_launcher: _HelpLauncher,
+    bd_channel_box_warnings: list[str],
 ) -> None:
-    """起動依頼がFalseの場合は既存の通知欄へ失敗を表示する。"""
+    """起動依頼がFalseの場合はMayaへ警告し、属性欄の高さを保つ。"""
     editor = editor_factory()
     help_launcher.outcome = False
     _prepare_undo()
     before = _scene_state()
+    table_height = editor.table_view.viewport().height()
 
     editor.open_help_action.trigger()
     _events()
 
     assert help_launcher.calls == ["bd_channel_box"]
-    assert not editor.message_label.isHidden()
-    assert "オンラインヘルプ" in editor.message_label.text()
-    assert "変更できませんでした" not in editor.message_label.text()
+    assert len(bd_channel_box_warnings) == 1
+    assert "オンラインヘルプを開けませんでした" in bd_channel_box_warnings[0]
+    assert editor.table_view.viewport().height() == table_height
     assert _scene_state() == before
     _assert_original_undo_remains()
 
@@ -189,6 +192,7 @@ def test_help_launch_failure_is_reported_without_scene_changes(
 def test_help_errors_are_reported_without_scene_changes(
     editor_factory: Callable[[], ChannelBoxWidget],
     help_launcher: _HelpLauncher,
+    bd_channel_box_warnings: list[str],
     error: Exception,
 ) -> None:
     """URL情報やブラウザーの例外をscene編集の失敗と混同せず通知する。"""
@@ -201,9 +205,9 @@ def test_help_errors_are_reported_without_scene_changes(
     _events()
 
     assert help_launcher.calls == ["bd_channel_box"]
-    assert not editor.message_label.isHidden()
-    assert str(error) in editor.message_label.text()
-    assert "変更できませんでした" not in editor.message_label.text()
+    assert bd_channel_box_warnings == [
+        f"[bdChannelBox] オンラインヘルプを開けませんでした: {error}"
+    ]
     assert _scene_state() == before
     _assert_original_undo_remains()
 

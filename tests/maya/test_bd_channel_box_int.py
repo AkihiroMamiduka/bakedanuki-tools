@@ -262,9 +262,13 @@ def test_compound_child_and_connected_integer(
     ],
 )
 def test_connected_integer_value_and_undo(
-    editor: ChannelBoxWidget, auto: bool, attribute: str, mode: str
+    editor: ChannelBoxWidget,
+    auto: bool,
+    attribute: str,
+    mode: str,
+    bd_channel_box_warnings: list[str],
 ) -> None:
-    """整数欄の確定と上下操作を接続先と通常属性へ一括適用する。"""
+    """整数の確定と上下操作を選択対象へ一括適用し、成功時は通知しない。"""
     path = "intA." + attribute
     if mode == "driven":
         for value in (2, 8):
@@ -296,7 +300,7 @@ def test_connected_integer_value_and_undo(
     _events()
     assert cmds.getAttr(path) == 12
     assert cmds.getAttr("intB." + attribute) == 12
-    assert editor.message_label.text().startswith("適用候補: 2属性")
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     assert cmds.getAttr(path) == initial
@@ -309,6 +313,7 @@ def test_connected_integer_value_and_undo(
     _events()
     assert cmds.getAttr(path) == initial + 1
     assert cmds.getAttr("intB." + attribute) == other + 1
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     assert cmds.getAttr(path) == initial
@@ -424,7 +429,9 @@ def test_step_modes_multi_selection_reset_and_wheel_policy(
 
 @pytest.mark.parametrize("invalid", [0.5, 2147483648.0])
 def test_mixed_step_validation_is_atomic(
-    step_editor: ChannelBoxWidget, invalid: float
+    step_editor: ChannelBoxWidget,
+    invalid: float,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """小数や上限超過の混在一括Stepを拒否し、操作元も元へ戻す。"""
     editor = step_editor
@@ -438,13 +445,15 @@ def test_mixed_step_validation_is_atomic(
     floating.step_spin_box.setValue(5.0)
     assert floating.singleStep() == integer.singleStep() == 5
     assert type(integer.singleStep()) is int
+    assert not bd_channel_box_warnings
     integer_before = editor.int_step_profile.entries
     float_before = editor.step_profile.entries
     floating.step_spin_box.setValue(invalid)
     assert floating.singleStep() == integer.singleStep() == 5
     assert editor.int_step_profile.entries == integer_before
     assert editor.step_profile.entries == float_before
-    assert editor.message_label.isVisible()
+    assert len(bd_channel_box_warnings) == 1
+    assert "32-bit整数" in bd_channel_box_warnings[0]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -476,6 +485,7 @@ def test_saved_step_is_shared_by_path_and_kind_but_not_changed_type(
 
 def test_step_offsets_keep_differences_and_refuse_whole_operation_on_limits(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """値の上下へ設定Stepを適用し、全ノードの差・Undo・範囲検証を維持する。"""
     value_editor = _row(editor, "shortValue").editor
@@ -486,12 +496,14 @@ def test_step_offsets_keep_differences_and_refuse_whole_operation_on_limits(
     assert [
         cmds.getAttr(node + ".shortValue") for node in ("intA", "intB")
     ] == [15, 16]
+    assert not bd_channel_box_warnings
     value_editor.spin_box.stepUp()
     _events()
     assert [
         cmds.getAttr(node + ".shortValue") for node in ("intA", "intB")
     ] == [15, 16]
-    assert editor.message_label.isVisible()
+    assert len(bd_channel_box_warnings) == 1
+    assert "上限を超えています" in bd_channel_box_warnings[0]
     cmds.undo()
     _events()
     assert [

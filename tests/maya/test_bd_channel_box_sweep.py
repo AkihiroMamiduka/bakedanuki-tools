@@ -340,7 +340,9 @@ def test_attribute_removal_interrupts_without_deferring_structure(
 
 
 def test_lock_failure_restores_current_row_and_stops_sweep(
-    editor: ChannelBoxWidget, monkeypatch: pytest.MonkeyPatch
+    editor: ChannelBoxWidget,
+    monkeypatch: pytest.MonkeyPatch,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """途中行の失敗ではその行を復旧し、先行行だけを一回Undoで戻す。"""
     original = cast(Callable[..., None], cmds.setAttr)
@@ -365,7 +367,8 @@ def test_lock_failure_restores_current_row_and_stops_sweep(
     assert failed
     assert not editor.lock_sweep.is_active
     assert not editor.controller.state_edit_session.is_editing
-    assert "検証用エラー" in editor.message_label.text()
+    assert len(bd_channel_box_warnings) == 1
+    assert "lockなぞりの検証用エラー" in bd_channel_box_warnings[0]
     for node in ("sweepA", "sweepB"):
         assert cmds.getAttr(node + ".translateX", lock=True)
         assert not cmds.getAttr(node + ".translateY", lock=True)

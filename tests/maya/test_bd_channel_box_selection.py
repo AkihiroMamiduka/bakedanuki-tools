@@ -916,6 +916,7 @@ def test_mode_change_commits_to_frozen_selection(
 def test_limits_reject_all_rows_without_clamping(
     editor: ChannelBoxWidget,
     origin: str,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """後の行の範囲外入力でも先の行を変更せず、値を黙って丸めない。"""
     editor.table_view.select_keys(_keys(editor, "translateX", "gain"))
@@ -925,15 +926,17 @@ def test_limits_reject_all_rows_without_clamping(
     assert cmds.getAttr("multiA.translateX") == 5.0
     assert cmds.getAttr("multiB.translateX") == 9.0
     assert cmds.getAttr("multiA.gain") == 0.0
-    assert editor.message_label.isVisible()
+    assert "変更できませんでした" in bd_channel_box_warnings[-1]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 @pytest.mark.parametrize("move_focus", [False, True])
 def test_mode_change_preserves_numeric_rejection(
-    editor: ChannelBoxWidget, move_focus: bool
+    editor: ChannelBoxWidget,
+    move_focus: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
-    """モード切替に伴う確定で入力を拒否した理由を画面に残す。"""
+    """モード切替に伴う確定で入力を拒否した理由を警告履歴に残す。"""
     editor.table_view.select_keys(_keys(editor, "translateX", "gain"))
     _begin_input(editor, "20")
     if move_focus:
@@ -943,8 +946,7 @@ def test_mode_change_preserves_numeric_rejection(
     _events()
     assert cmds.getAttr("multiA.translateX") == 5.0
     assert cmds.getAttr("multiA.gain") == 0.0
-    assert editor.message_label.isVisible()
-    assert "変更できませんでした" in editor.message_label.text()
+    assert "変更できませんでした" in bd_channel_box_warnings[-1]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -962,6 +964,7 @@ def test_display_units_are_converted_per_selected_row(
 
 def test_readonly_and_nonnumeric_rows_are_reported_and_skipped(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """編集不可の代表行とboolを除外し、編集可能な行だけを変更する。"""
     cmds.setAttr("multiA.translateY", lock=True)
@@ -976,11 +979,12 @@ def test_readonly_and_nonnumeric_rows_are_reported_and_skipped(
     assert cmds.getAttr("multiA.translateY") == 1.0
     assert cmds.getAttr("multiB.translateY") == 3.0
     assert cmds.getAttr("multiA.visibility") is True
-    assert "対象外" in editor.message_label.text()
+    assert "対象外" in bd_channel_box_warnings[-1]
 
 
 def test_step_setting_aligns_selected_rows_and_value_arrow_uses_common_step(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """同じ表示Stepを対応行へ反映し、その刻みで選択数値を増減する。"""
     editor.table_view.select_keys(
@@ -1008,8 +1012,7 @@ def test_step_setting_aligns_selected_rows_and_value_arrow_uses_common_step(
     assert rotate_y.singleStep() == 2.0
     assert translate_x.step_spin_box.stepMode() == "multiplicative"
     assert rotate_y.step_spin_box.stepMode() == "additive"
-    assert editor.message_label.isVisible()
-    assert "Step欄なし" in editor.message_label.text()
+    assert "Step欄なし" in bd_channel_box_warnings[-1]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
     # 再構築後も、同期した各属性のWindow内キャッシュを復元する
@@ -1036,6 +1039,7 @@ def test_step_setting_aligns_selected_rows_and_value_arrow_uses_common_step(
 
 def test_step_setting_on_unselected_row_stays_local(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """選択外のStep欄は、その属性だけの設定として変更する。"""
     editor.table_view.select_keys(_keys(editor, "translateX", "translateY"))
@@ -1050,12 +1054,13 @@ def test_step_setting_on_unselected_row_stays_local(
     assert rotate_z.singleStep() == 3.0
     assert translate_x.singleStep() == 1.0
     assert translate_y.singleStep() == 1.0
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_step_reset_context_menu_resets_selected_then_all(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """右クリックのStep設定から、選択属性と全属性を既定値へ戻す。"""
     translate_x_row = _row(editor, "translateX")
@@ -1097,7 +1102,7 @@ def test_step_reset_context_menu_resets_selected_then_all(
         "offscreenWeight",
         "rotate.rotateY",
     )
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
     editor.context_menu.aboutToShow.emit()
@@ -1109,7 +1114,7 @@ def test_step_reset_context_menu_resets_selected_then_all(
     assert editor.step_profile.entries == ()
     assert not editor.reset_all_steps_action.isEnabled()
     assert not editor.reset_selected_steps_action.isEnabled()
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -1257,6 +1262,7 @@ def test_value_arrows_add_source_step_to_each_selected_value(
 
 def test_value_arrow_range_error_rejects_every_selected_row(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """共通増減後に一行でも範囲を超える場合は全数値行を変更しない。"""
     _set_value("multiA.gain", 9.0)
@@ -1272,7 +1278,7 @@ def test_value_arrow_range_error_rejects_every_selected_row(
     assert cmds.getAttr("multiA.translateX") == 5.0
     assert cmds.getAttr("multiB.translateX") == 9.0
     assert cmds.getAttr("multiA.gain") == 9.0
-    assert editor.message_label.isVisible()
+    assert "変更できませんでした" in bd_channel_box_warnings[-1]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -1622,7 +1628,9 @@ def test_layer_input_uses_native_key_target_and_one_undo(
 
 @pytest.mark.parametrize("layered", [False, True])
 def test_constraint_driven_targets_stay_excluded_from_value_and_key_edits(
-    editor: ChannelBoxWidget, layered: bool
+    editor: ChannelBoxWidget,
+    layered: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """Layer内に隠れたconstraintも通常接続も対象外とし、基準だけを編集する。"""
     driver = cmds.createNode("transform", name="constraintDriver")
@@ -1642,7 +1650,7 @@ def test_constraint_driven_targets_stay_excluded_from_value_and_key_edits(
     cmds.autoKeyframe(state=True)
     cmds.flushUndo()
     editor.controller.apply_numeric_values(_keys(editor, "translateX"), 12)
-    assert "multiB" in editor.message_label.text()
+    assert "multiB" in bd_channel_box_warnings[-1]
     assert cmds.getAttr("multiB.translateX") == before
     assert cmds.getAttr("multiA.translateX") == 12
     cmds.undo()
@@ -1719,6 +1727,7 @@ def test_animated_paste_follows_auto_key_in_one_undo(
     monkeypatch: pytest.MonkeyPatch,
     operation: str,
     auto_key: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """各Paste経路もAuto Keyに従い、接続値と通常値を一Undoにまとめる。"""
     copied = (
@@ -1766,7 +1775,7 @@ def test_animated_paste_follows_auto_key_in_one_undo(
     )
     assert (values or []) == ([4.0] if auto_key else [])
     assert not cmds.listConnections("multiB.gain", source=True)
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     for node in ("multiA", "multiB"):
@@ -1778,6 +1787,7 @@ def test_animated_paste_follows_auto_key_in_one_undo(
 
 def test_slider_range_error_stops_continuous_edit_without_writing(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """選択数値の範囲違反ではSlider操作を終了し、全対象を変更しない。"""
     editor.table_view.select_keys(_keys(editor, "gain", "limited"))
@@ -1793,12 +1803,13 @@ def test_slider_range_error_stops_continuous_edit_without_writing(
     assert cmds.getAttr("multiB.limited") == 1.0
     assert not view.slider.isSliderDown()
     assert not editor.controller.value_edit_session.is_editing
-    assert editor.message_label.isVisible()
+    assert "変更できませんでした" in bd_channel_box_warnings[-1]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_bool_input_aligns_selected_bool_rows(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """CheckBox操作は選択中のbool属性だけを同じ状態へ揃える。"""
     editor.table_view.select_keys(
@@ -1813,7 +1824,7 @@ def test_bool_input_aligns_selected_bool_rows(
         assert cmds.getAttr(f"{node}.visibility") is False
         assert cmds.getAttr(f"{node}.enabled") is False
     assert cmds.getAttr("multiA.translateX") == 5.0
-    assert "対象外" in editor.message_label.text()
+    assert "対象外" in bd_channel_box_warnings[-1]
     cmds.undo()
     _events()
     assert cmds.getAttr("multiA.visibility") is True
@@ -1823,6 +1834,7 @@ def test_bool_input_aligns_selected_bool_rows(
 
 def test_enum_input_aligns_only_matching_definitions(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """ComboBox操作は操作元と定義が一致する選択enumだけへ適用する。"""
     editor.table_view.select_keys(_keys(editor, "mode", "quality", "variant"))
@@ -1835,7 +1847,7 @@ def test_enum_input_aligns_only_matching_definitions(
         assert cmds.getAttr(f"{node}.mode") == 2
         assert cmds.getAttr(f"{node}.quality") == 2
         assert cmds.getAttr(f"{node}.variant") == 0
-    assert "enum定義" in editor.message_label.text()
+    assert "enum定義" in bd_channel_box_warnings[-1]
     cmds.undo()
     _events()
     for node in ("multiA", "multiB"):
@@ -2732,6 +2744,7 @@ def test_rotation_menu_consolidates_transform_nodes_with_one_undo(
 
 def test_rotation_menu_joint_target_skips_transform_and_noop(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """Jointだけの集約先はTransformを除外し、再実行ではUndoを増やさない。"""
     cmds.createNode("joint", name="jointC")
@@ -2760,7 +2773,7 @@ def test_rotation_menu_joint_target_skips_transform_and_noop(
     assert _rotation_triplet("jointC.rotate") == (0.0,) * 3
     assert _rotation_triplet("jointC.rotateAxis") == (0.0,) * 3
     _assert_local_matrix_close(_local_matrix("jointC"), before_matrix)
-    assert "multiA" in editor.message_label.text()
+    assert "multiA" in bd_channel_box_warnings[-1]
     cmds.flushUndo()
     row.context_menu.rotation_actions["jointOrient"].trigger()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -2768,6 +2781,7 @@ def test_rotation_menu_joint_target_skips_transform_and_noop(
 
 def test_rotation_menu_rotate_axis_skips_locked_node_in_radian_unit(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """ロックしたノードを除外し、ラジアン表示でも集約とUndoを正しく行う。"""
     for node in ("multiA", "multiB"):
@@ -2790,7 +2804,7 @@ def test_rotation_menu_rotate_axis_skips_locked_node_in_radian_unit(
     assert _rotation_triplet("multiA.rotate") == (0.0,) * 3
     _assert_local_matrix_close(_local_matrix("multiA"), matrix)
     assert _rotation_triplet("multiB.rotateAxis") == blocked
-    assert "multiB" in editor.message_label.text()
+    assert "multiB" in bd_channel_box_warnings[-1]
     cmds.undo()
     _events()
     _assert_local_matrix_close(_local_matrix("multiA"), matrix)
@@ -2799,6 +2813,7 @@ def test_rotation_menu_rotate_axis_skips_locked_node_in_radian_unit(
 
 def test_animation_layer_selected_adds_to_all_selected_layers_and_undoes(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """非Keyable数値も含む選択属性を全選択ノード・レイヤへ追加する。"""
     for node in ("multiA", "multiB"):
@@ -2838,7 +2853,7 @@ def test_animation_layer_selected_adds_to_all_selected_layers_and_undoes(
     }
     for layer in (first, second):
         assert _animation_layer_attributes(layer) == expected
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     _row(
         editor, "gain"
     ).context_menu.animation_layer_add_selected_action.trigger()
@@ -2955,6 +2970,7 @@ def test_freeze_transforms_preserves_shape_and_undoes_once(
     editor: ChannelBoxWidget,
     component: Literal["translate", "rotate", "scale", "all"],
     expected: tuple[float, float, float],
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """指定成分だけフリーズし、形状の配置を保って一度のUndoで戻す。"""
     cube = cast(list[str], cmds.polyCube(name="freezeCube"))[0]
@@ -2985,7 +3001,7 @@ def test_freeze_transforms_preserves_shape_and_undoes_once(
         for value in cmds.pointPosition(f"{cube}.vtx[0]", world=True)
     )
     assert all(isclose(a, b, abs_tol=1e-5) for a, b in zip(after, before))
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
 
     cmds.undo()
     _events()
@@ -3152,6 +3168,7 @@ def test_freeze_joint_keeps_translation_and_disables_move(
 
 def test_freeze_reports_maya_error_without_removing_animation(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """キー付き成分はMayaの拒否を表示し、入力カーブを保持する。"""
     cmds.setKeyframe("multiA.translateX", time=1, value=5)
@@ -3162,13 +3179,14 @@ def test_freeze_reports_maya_error_without_removing_animation(
     _row(editor, "translateX").context_menu.freeze_translate_action.trigger()
     _events()
     assert cmds.keyframe("multiA.translateX", query=True, keyframeCount=True)
-    assert editor.message_label.isVisible()
-    assert "Freeze Transform" in editor.message_label.text()
+    assert "Freeze Transform" in bd_channel_box_warnings[-1]
 
 
 @pytest.mark.parametrize("breakdown", (False, True))
 def test_set_key_all_keyable_uses_each_selected_node(
-    editor: ChannelBoxWidget, breakdown: bool
+    editor: ChannelBoxWidget,
+    breakdown: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """全Keyableは画面の行選択に依存せず各ノード自身へ指定種別を打つ。"""
     for node in ("multiA", "multiB"):
@@ -3215,7 +3233,7 @@ def test_set_key_all_keyable_uses_each_selected_node(
             query=True,
             keyframeCount=True,
         )
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     assert not cmds.keyframe(
@@ -3226,7 +3244,9 @@ def test_set_key_all_keyable_uses_each_selected_node(
 
 @pytest.mark.parametrize("breakdown", (False, True))
 def test_set_key_selected_skips_unavailable_plugs_silently(
-    editor: ChannelBoxWidget, breakdown: bool
+    editor: ChannelBoxWidget,
+    breakdown: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """選択属性は指定種別で、非Keyableも対象にし不可属性は静かに除外する。"""
     for node in ("multiA", "multiB"):
@@ -3279,7 +3299,7 @@ def test_set_key_selected_skips_unavailable_plugs_silently(
     assert cmds.listConnections(
         "multiA.translateY", source=True, destination=False, plugs=True
     ) == ["driver.translateX"]
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     assert not cmds.keyframe(
@@ -3328,7 +3348,9 @@ def test_set_key_selected_uses_active_animation_layer(
 
 @pytest.mark.parametrize("breakdown", (False, True))
 def test_set_key_selected_with_no_keyable_targets_is_noop(
-    editor: ChannelBoxWidget, breakdown: bool
+    editor: ChannelBoxWidget,
+    breakdown: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """キー不可の選択属性だけなら両種別とも通知やUndo項目を作らない。"""
     for node in ("multiA", "multiB"):
@@ -3344,7 +3366,7 @@ def test_set_key_selected_with_no_keyable_targets_is_noop(
     )
     action.trigger()
     _events()
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     for node in ("multiA", "multiB"):
         assert not cmds.keyframe(
             f"{node}.translateX", query=True, keyframeCount=True
@@ -3389,7 +3411,9 @@ def test_set_key_and_breakdown_convert_existing_key(
 
 @pytest.mark.parametrize("muted", (True, False))
 def test_mute_selected_includes_hidden_attributes_and_undoes_together(
-    editor: ChannelBoxWidget, muted: bool
+    editor: ChannelBoxWidget,
+    muted: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """選択属性はHideでも全選択ノードへ適用し、未接続行を静かに除外する。"""
     for node in ("multiA", "multiB"):
@@ -3417,7 +3441,7 @@ def test_mute_selected_includes_hidden_attributes_and_undoes_together(
     assert (
         _row(editor, "translateX").input_indicator.input_state == "muted"
     ) is muted
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     for node in ("multiA", "multiB"):
@@ -3427,7 +3451,9 @@ def test_mute_selected_includes_hidden_attributes_and_undoes_together(
 
 @pytest.mark.parametrize("muted", (True, False))
 def test_mute_all_uses_visible_flags_independent_of_filter(
-    editor: ChannelBoxWidget, muted: bool
+    editor: ChannelBoxWidget,
+    muted: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """全アニメーション属性は各ノードの表示フラグで選び、Hideは残す。"""
     for node in ("multiA", "multiB"):
@@ -3462,7 +3488,7 @@ def test_mute_all_uses_visible_flags_independent_of_filter(
         assert cmds.mute(f"{node}.translateX", query=True) is muted
         assert cmds.mute(f"{node}.translateY", query=True) is muted
         assert cmds.mute(f"{node}.translateZ", query=True) is not muted
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     for node in ("multiA", "multiB"):
@@ -3474,18 +3500,20 @@ def test_mute_all_uses_visible_flags_independent_of_filter(
 
 def test_mute_all_without_connections_is_noop(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """未接続属性しかない全操作ではmuteノードもUndo項目も作らない。"""
     cmds.flushUndo()
     _row(editor, "translateX").context_menu.mute_all_animation_action.trigger()
     _events()
     assert not cmds.ls(type="mute")
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_mute_all_covers_visible_noncurve_inputs(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """Maya標準同様、表示中なら通常接続とExpressionもミュートする。"""
     driver = cmds.createNode("transform", name="muteDriver")
@@ -3499,7 +3527,7 @@ def test_mute_all_covers_visible_noncurve_inputs(
     _events()
     assert cmds.mute("multiA.rotateX", query=True) is True
     assert cmds.mute("multiB.rotateX", query=True) is True
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     assert cmds.listConnections(
@@ -3539,6 +3567,7 @@ def test_unmute_selected_preserves_animated_mute_node(
 
 def test_animation_curve_cut_selected_updates_both_clipboards_and_undoes_once(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """選択属性をカットし、Maya標準と画面の貼り付けへ渡してUndoする。"""
     cmds.select("multiA", replace=True)
@@ -3557,7 +3586,7 @@ def test_animation_curve_cut_selected_updates_both_clipboards_and_undoes_once(
     )
     assert cmds.keyframe("multiA.translateY", query=True, keyframeCount=True)
     assert editor.controller.can_paste_animation_curves()
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     _row(
         editor, "translateX"
     ).context_menu.animation_cut_selected_action.trigger()
@@ -3710,6 +3739,7 @@ def test_animation_curve_cut_skips_shared_curve_and_keeps_copy_aligned(
 
 def test_animation_curve_delete_selected_includes_hidden_and_undoes_once(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """選択属性の全キーをHide込みで削除し、全ノードを一度にUndoする。"""
     for node in ("multiA", "multiB"):
@@ -3738,7 +3768,7 @@ def test_animation_curve_delete_selected_includes_hidden_and_undoes_once(
             == 2
         )
     assert isclose(cmds.getAttr("multiA.translateX"), before)
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     for node in ("multiA", "multiB"):
@@ -3846,6 +3876,7 @@ def test_animation_curve_delete_selected_keeps_copied_keys(
 
 def test_animation_curve_delete_skips_shared_curve_without_undo(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """同じ曲線が別属性も駆動する場合は何も変更しない。"""
     cmds.select("multiA", replace=True)
@@ -3866,7 +3897,7 @@ def test_animation_curve_delete_skips_shared_curve_without_undo(
             cmds.keyframe(f"{node}.translateX", query=True, keyframeCount=True)
             == 2
         )
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -3933,6 +3964,7 @@ def test_animation_curve_delete_selected_includes_other_type_nodes(
 
 def test_animation_curve_copy_selected_and_paste_same_attributes(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """選択属性の全キーを現在時刻へ接続挿入し、コピーと貼付のUndoを分ける。"""
     cmds.select("multiA", replace=True)
@@ -3946,7 +3978,7 @@ def test_animation_curve_copy_selected_and_paste_same_attributes(
     _events()
     assert (
         editor.controller.can_paste_animation_curves()
-    ), editor.message_label.text()
+    ), bd_channel_box_warnings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     cmds.select("multiB", replace=True)
     cmds.currentTime(20)
@@ -3967,7 +3999,7 @@ def test_animation_curve_copy_selected_and_paste_same_attributes(
     assert not cmds.keyframe(
         "multiB.translateY", query=True, keyframeCount=True
     )
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     assert not cmds.keyframe(
@@ -4670,6 +4702,7 @@ def test_animation_curve_copy_selected_includes_hidden_attribute(
 
 def test_animation_curve_paste_skips_locked_attribute_without_undo(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """貼り付け不能な属性だけならSceneとUndo履歴を変えない。"""
     cmds.select("multiA", replace=True)
@@ -4690,7 +4723,7 @@ def test_animation_curve_paste_skips_locked_attribute_without_undo(
     assert not cmds.keyframe(
         "multiB.translateX", query=True, keyframeCount=True
     )
-    assert not editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -4798,7 +4831,9 @@ def test_drag_across_attributes_selects_without_writing(
 
 @pytest.mark.parametrize("text", ["e", "1e309", "--1"])
 def test_invalid_numeric_input_does_not_write(
-    editor: ChannelBoxWidget, text: str
+    editor: ChannelBoxWidget,
+    text: str,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """不完全な数式や無限値を一括入力として受理しない。"""
     editor.table_view.select_keys(_keys(editor, "translateX", "translateY"))
@@ -4807,7 +4842,7 @@ def test_invalid_numeric_input_does_not_write(
     _events()
     assert cmds.getAttr("multiB.translateX") == 9.0
     assert cmds.getAttr("multiA.translateY") == 1.0
-    assert editor.message_label.isVisible()
+    assert "変更できませんでした" in bd_channel_box_warnings[-1]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -4838,6 +4873,7 @@ def test_slider_bool_enum_apply_to_selected_compatible_rows(
 
 def test_copy_all_values_uses_reference_node_and_does_not_write(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """行選択に依存せず基準nodeの全対応値を保存し、sceneとUndoを変えない。"""
     clipboard = qt.QApplication.clipboard()
@@ -4909,13 +4945,14 @@ def test_copy_all_values_uses_reference_node_and_does_not_write(
         assert row.context_menu.paste_selected_values_action.isEnabled()
         assert cmds.getAttr("multiB.translateX") == 9.0
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-        assert f"全{len(values)}属性" in editor.message_label.text()
+        assert not bd_channel_box_warnings
     finally:
         clipboard.setMimeData(saved)
 
 
 def test_single_copied_value_pastes_to_selected_paths_and_nodes(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """一つだけコピーした値を、コピー元pathに依存せず複数属性へ貼る。"""
     clipboard = qt.QApplication.clipboard()
@@ -4950,8 +4987,7 @@ def test_single_copied_value_pastes_to_selected_paths_and_nodes(
             assert cmds.getAttr(node + ".translateZ") == 6.25
         assert cmds.getAttr("multiA.translateX") == 6.25
         assert cmds.getAttr("multiB.translateX") == 9.0
-        assert not editor.message_label.isVisible()
-        assert editor.message_label.text() == ""
+        assert not bd_channel_box_warnings
 
         cmds.undo()
         _events()
@@ -4968,6 +5004,7 @@ def test_single_copied_value_pastes_to_selected_paths_and_nodes(
 
 def test_selected_values_paste_to_copied_paths_across_nodes(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """選択属性だけをコピーし、貼り付け先の行選択に依存せず同じpathへ貼る。"""
     clipboard = qt.QApplication.clipboard()
@@ -5006,8 +5043,7 @@ def test_selected_values_paste_to_copied_paths_across_nodes(
             assert cmds.getAttr(node + ".gain") == 4.5
             assert cmds.getAttr(node + ".mode") == 2
             assert cmds.getAttr(node + ".rotateX") == 0.0
-        assert not editor.message_label.isVisible()
-        assert editor.message_label.text() == ""
+        assert not bd_channel_box_warnings
 
         cmds.undo()
         _events()
@@ -5066,7 +5102,9 @@ def test_filtered_paste_uses_last_selected_node_from_row_menu(
 
 
 def test_copied_path_paste_filters_by_reference_node_display_state(
-    editor: ChannelBoxWidget, monkeypatch: pytest.MonkeyPatch
+    editor: ChannelBoxWidget,
+    monkeypatch: pytest.MonkeyPatch,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """基準nodeの表示状態でCopy項目を絞り、同じpathを全選択nodeへ貼る。"""
     _set_value("multiA.gain", 4.5)
@@ -5120,8 +5158,6 @@ def test_copied_path_paste_filters_by_reference_node_display_state(
         ("hidden", (1.0, True, 3.5)),
         ("visible", (4.5, False, 1.0)),
     )
-    editor.message_label.setText("以前の操作通知")
-    editor.message_label.show()
     for display_filter, expected in cases:
         editor.paste_copied_values_actions[display_filter].trigger()
         _events()
@@ -5129,11 +5165,7 @@ def test_copied_path_paste_filters_by_reference_node_display_state(
             assert cmds.getAttr(node + ".gain") == expected[0]
             assert cmds.getAttr(node + ".enabled") is expected[1]
             assert cmds.getAttr(node + ".limited") == expected[2]
-        assert not editor.message_label.isVisible(), (
-            display_filter,
-            editor.message_label.text(),
-        )
-        assert editor.message_label.text() == ""
+        assert not bd_channel_box_warnings, display_filter
 
         cmds.undo()
         _events()
@@ -5150,13 +5182,13 @@ def test_copied_path_paste_filters_by_reference_node_display_state(
     _events()
     cmds.flushUndo()
     editor.paste_copied_values_actions["channel_box"].trigger()
-    assert not editor.message_label.isVisible()
-    assert editor.message_label.text() == ""
+    assert not bd_channel_box_warnings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_paste_matches_only_selected_formal_paths_across_nodes(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """全属性clipboardから選択pathだけを貼り、除外理由を画面へ出さない。"""
     clipboard = qt.QApplication.clipboard()
@@ -5226,8 +5258,7 @@ def test_paste_matches_only_selected_formal_paths_across_nodes(
         assert cmds.getAttr("pasteB.mode") == 0
         assert cmds.getAttr("pasteA.enabled") is False
         assert cmds.getAttr("pasteB.enabled") is False
-        assert not editor.message_label.isVisible()
-        assert editor.message_label.text() == ""
+        assert not bd_channel_box_warnings
 
         cmds.undo()
         _events()
@@ -5242,8 +5273,9 @@ def test_paste_matches_only_selected_formal_paths_across_nodes(
 
 def test_invalid_clipboard_data_reports_error_without_writing(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
-    """識別済みでも壊れた外部JSONは画面へ通知し、値とUndoを変えない。"""
+    """識別済みでも壊れた外部JSONはMayaへ警告し、値とUndoを変えない。"""
     clipboard = qt.QApplication.clipboard()
     saved = _saved_clipboard()
     try:
@@ -5254,8 +5286,6 @@ def test_invalid_clipboard_data_reports_error_without_writing(
         _show_row_menu(row)
         assert row.context_menu.paste_copied_values_action.isEnabled()
         assert row.context_menu.paste_selected_values_action.isEnabled()
-        editor.message_label.setText("以前の操作通知")
-        editor.message_label.show()
         before = tuple(
             cmds.getAttr(node + ".translateX") for node in ("multiA", "multiB")
         )
@@ -5269,9 +5299,7 @@ def test_invalid_clipboard_data_reports_error_without_writing(
             )
             == before
         )
-        assert editor.message_label.isVisible()
-        assert "JSON" in editor.message_label.text()
-        assert "以前の操作通知" not in editor.message_label.text()
+        assert "JSON" in bd_channel_box_warnings[-1]
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     finally:
         clipboard.setMimeData(saved)

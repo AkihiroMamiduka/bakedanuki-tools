@@ -193,7 +193,9 @@ def test_enum_external_value_changes_do_not_rebuild_or_propagate(
     ],
 )
 def test_enum_mismatched_definitions_are_excluded_on_input(
-    enum_editor: ChannelBoxWidget, definition: str
+    enum_editor: ChannelBoxWidget,
+    definition: str,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """名前や整数対応が異なる対象を除外し、他の入力行も維持する。"""
     cmds.addAttr("enumB.mode", edit=True, enumName=definition)
@@ -201,15 +203,16 @@ def test_enum_mismatched_definitions_are_excluded_on_input(
     enum_editor.refresh()
     _events()
     assert _row(enum_editor, "translate.translateX")
-    assert not enum_editor.message_label.isVisible()
+    assert not bd_channel_box_warnings
     assert _combo(enum_editor).toolTip() == ""
     _combo(enum_editor).setCurrentIndex(3)
     assert _values() == [10, 0, 10]
-    assert "enumB: enum定義" in enum_editor.message_label.text()
+    assert "enumB: enum定義" in bd_channel_box_warnings[-1]
 
 
 def test_enum_definition_changes_are_rechecked_on_explicit_input(
     enum_editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """後続の定義変更は明示入力時に再照合し、復元した対象も再び編集する。"""
     combo = _combo(enum_editor)
@@ -221,7 +224,7 @@ def test_enum_definition_changes_are_rechecked_on_explicit_input(
     cmds.flushUndo()
     combo.setCurrentIndex(3)
     assert _values() == [10, 0, 10]
-    assert "enum定義" in enum_editor.message_label.text()
+    assert "enum定義" in bd_channel_box_warnings[-1]
     cmds.undo()
     _events()
     assert _row(enum_editor).row.binding.target_count == 1
@@ -230,8 +233,10 @@ def test_enum_definition_changes_are_rechecked_on_explicit_input(
     cmds.addAttr("enumB.mode", edit=True, enumName=_DEFINITION)
     _events()
     cmds.flushUndo()
+    bd_channel_box_warnings.clear()
     _combo(enum_editor).setCurrentIndex(3)
     assert _values() == [10, 10, 10]
+    assert not bd_channel_box_warnings
     cmds.undo()
     _events()
     assert _values() == [5, 0, -2]

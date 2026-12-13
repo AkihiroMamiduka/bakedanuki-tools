@@ -1459,11 +1459,9 @@ def test_bulk_menu_operations_keep_different_enum_definitions_without_value_bind
     if operation == "lock":
         assert controller.set_selected_locked(keys, True)
         assert all(cmds.getAttr(name, lock=True) for name in names)
-        assert reports[-1] == "適用候補: 2属性 / 対象外: 0件"
     elif operation == "display":
         assert controller.set_selected_display(keys, "channel_box")
         assert all(cmds.getAttr(name, channelBox=True) for name in names)
-        assert reports[-1] == "適用候補: 2属性 / 対象外: 0件"
     elif operation == "key":
         assert controller.set_keyframes_selected(keys) == 2
         assert all(
@@ -1484,6 +1482,7 @@ def test_bulk_menu_operations_keep_different_enum_definitions_without_value_bind
     else:
         assert controller.set_muted_selected(keys, muted=True) == 2
         assert all(cmds.mute(name, query=True) for name in names)
+    assert not reports
     assert not created
     assert _values("mode") == [0, 1]
     cmds.undo()
@@ -1819,7 +1818,9 @@ def test_bulk_drag_reuses_resolution_and_releases_between_gestures(
 
 
 def test_bulk_drag_rejects_recreated_secondary_attribute(
-    editor: ChannelBoxWidget, monkeypatch: pytest.MonkeyPatch
+    editor: ChannelBoxWidget,
+    monkeypatch: pytest.MonkeyPatch,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """ドラッグ中の属性再作成へ旧対象を接続せず、先行入力を維持する。"""
     created = _record_bulk_drag_rows(editor, monkeypatch)
@@ -1843,7 +1844,7 @@ def test_bulk_drag_rejects_recreated_secondary_attribute(
     _assert_bulk_drag_rows_disposed(created)
     assert not editor.controller.value_edit_session.is_editing
     assert not view.slider.isSliderDown()
-    assert editor.message_label.isVisible()
+    assert "変更できませんでした" in bd_channel_box_warnings[-1]
 
 
 @pytest.mark.parametrize(
@@ -1898,6 +1899,7 @@ def test_bulk_drag_rechecks_secondary_lock_and_new_range(
     editor: ChannelBoxWidget,
     monkeypatch: pytest.MonkeyPatch,
     direct: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """対象を再利用してもlockと新しい範囲を読み、失敗前の確定値を保つ。"""
     created = _record_bulk_drag_rows(editor, monkeypatch)
@@ -1913,13 +1915,14 @@ def test_bulk_drag_rechecks_secondary_lock_and_new_range(
     assert _values("count") == [40, 40]
     assert len(created) == 1
     cmds.addAttr("bulkOther.count", edit=True, maxValue=45)
+    bd_channel_box_warnings.clear()
     if direct:
         with pytest.raises(ValueError):
             editor.controller.apply_numeric_values(_keys(editor, "count"), 50)
     else:
         view.slider.setValue(50)
         assert not view.slider.isSliderDown()
-        assert editor.message_label.isVisible()
+        assert "変更できませんでした" in bd_channel_box_warnings[-1]
     assert _values("count") == [40, 40]
     _assert_bulk_drag_rows_disposed(created)
     assert not editor.controller.value_edit_session.is_editing
@@ -1927,6 +1930,32 @@ def test_bulk_drag_rechecks_secondary_lock_and_new_range(
     _events()
     assert _values("count") == [1, 3]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_bulk_drag_warns_once_per_gesture_for_unchanged_exclusions(
+    editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
+) -> None:
+    """同じ除外理由はドラッグ中に一度だけ警告し、次の操作では再び知らせる。"""
+    cmds.setAttr("bulkOther.count", lock=True)
+    value_editor = _row(editor, "count").editor
+    assert isinstance(value_editor, IntSliderSpinBox)
+    slider = value_editor.slider
+
+    slider.setSliderDown(True)
+    slider.setValue(20)
+    slider.setValue(30)
+    slider.setSliderDown(False)
+    assert _values("count") == [1, 30]
+    assert len(bd_channel_box_warnings) == 1
+    assert "ロック" in bd_channel_box_warnings[0]
+
+    slider.setSliderDown(True)
+    slider.setValue(40)
+    slider.setSliderDown(False)
+    assert _values("count") == [1, 40]
+    assert len(bd_channel_box_warnings) == 2
+    assert bd_channel_box_warnings[0] == bd_channel_box_warnings[1]
 
 
 def test_bulk_slider_wheel_reuses_targets_and_keeps_separate_undo(
@@ -2391,6 +2420,7 @@ def test_bulk_wheel_recreation_during_write_rolls_back_surviving_targets(
     monkeypatch: pytest.MonkeyPatch,
     prior_inputs: int,
     part: str,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """保持した対象の書込み中に同名再作成が起きても、別実体を書き換えない。"""
     view = _row(editor, "count").editor
@@ -2434,7 +2464,7 @@ def test_bulk_wheel_recreation_during_write_rolls_back_surviving_targets(
         controller_module.om.MMessage.removeCallback(callback)
     assert triggered
     assert _values("count") == [77, before[-1]]
-    assert editor.message_label.isVisible()
+    assert "変更できませんでした" in bd_channel_box_warnings[-1]
     _assert_bulk_drag_rows_disposed(created)
     assert _wheel_targets(editor) is None
     assert not _wheel_timer(editor).isActive()

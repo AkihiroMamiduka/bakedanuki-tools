@@ -26,7 +26,7 @@ frozenの`HelpPage`と読み取り専用`PAGES`、初回読込と正規reload、
 .\scripts\test-unit.cmd -k help
 ```
 
-`tests/maya/test_bd_channel_box_help.py`はメニューの成功・`False`・例外通知、
+`tests/maya/test_bd_channel_box_help.py`はメニューの成功・`False`・例外時のMaya警告と属性一覧の高さ、
 表示やMode切替時の無起動、scene・選択・値・変更フラグ・既存Undoの維持を確認します。
 先行するdockテストがtoolsをreloadするため、ブラウザーの差し替えはfixture内で
 現行の`bd_tools.help`を取り直して行います。自動テストでは実ブラウザーを開きません。
@@ -225,8 +225,11 @@ bdChannelBoxを前面に出すと、監視登録と行更新がそれぞれ1回�
 数値の直接入力、Stepの上下ボタン、Slider、ロック、上部のプルダウンとプリセットの
 新規作成・名前変更を実際に操作し、入力中の文字とアイコンの描画も確認します。
 
-名前欄の描画・Enter確定・フォーカスと終了処理だけを検証する場合は、
-同じコマンドへ`--name-only`を追加します。
+名前欄と操作時の警告を検証する場合は、同じコマンドへ`--name-only`を追加します。
+名前欄の描画・Enter確定・フォーカスと、外部改名時の警告アイコンを確認します。
+正常な値変更、対象の除外、入力の拒否を実行し、警告の件数と属性一覧の高さも確認します。
+自動テストでは`bd_channel_box_warnings`がMayaのコマンド出力から`[bdChannelBox]`の警告を採取します。
+数値ドラッグのテストでは、同じ除外理由を1回のドラッグにつき1件と数えます。
 bdChildCompensatedSetの移動・回転タブと浮動・ドックのサイズを実Mayaで確認する場合は
 `--child-set-only`を追加します。Maya再起動後のタブとサイズまで検証する場合は
 同じオプションに`--prepare-restart`を付け、出力された検証ディレクトリを
@@ -614,7 +617,8 @@ utilの`verify.cmd`も対応3 versionを含めて成功しました。この段�
   名前変更後の属性行と右クリック操作が最新名を使うこと。Maya本体では通常Enterと
   テンキーEnterで確定し、先にOutlinerを操作していても名前編集モードへ入らないこと。
   閲覧中は枠なし、フォーカス中とEnter確定後は入力外観、競合した下書きはフォーカスを
-  外しても入力外観を保つこと。読み取り専用中はフォーカスしても閲覧外観でコピーでき、
+  外しても入力外観と警告アイコンを保つこと。確定や取消でアイコンが消えること。
+  読み取り専用中はフォーカスしても閲覧外観でコピーでき、
   狭いdock幅でもフォーカス移動によって名前欄の高さ・配置が変わらないこと。
 - 属性の複数選択: Ctrl／Shift・属性名ドラッグ・数値欄の縦ドラッグ、属性名だけの選択強調、
   属性名の右内側余白と入力Viewまでのspacing、値・Step・Slider・bool・enum・stringの入力palette維持、
@@ -653,7 +657,7 @@ utilの`verify.cmd`も対応3 versionを含めて成功しました。この段�
   非表示属性も適用すること。欠落・型違い・enum定義違い・readonly対象の内部除外、hard limitの
   全体拒否、一回Undo、同値時の無Undo、壊れたdataと未対応versionの無書込みを確認する。
   表示状態で絞るPasteは末尾の基準nodeでpathを決め、他のnodeへ同じpathを適用すること、
-  成功・部分適用・対象0件で通知を表示せず、以前の通知を消すことも確認する。
+  PasteでMayaの警告を出す条件が処理の失敗時に限られることも確認する。
   一属性値だけの場合は選択した複数の同型pathと全選択nodeへ展開し、複数値や型・単位・
   enum定義が異なる対象へ誤って適用しないことも確認する。
   Windowsでは二つのMaya process間でCopy/Pasteし、custom MIMEまたはmarker付きtextが

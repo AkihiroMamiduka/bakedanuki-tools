@@ -1405,7 +1405,11 @@ def test_setup_rename_is_draft_only_until_save_and_can_be_discarded(
     (("Cancelled", False), ("", True), ("Rig", True)),
 )
 def test_setup_rename_cancel_invalid_and_unchanged_keep_clean_draft(
-    editor: ChannelBoxWidget, tmp_path: Path, replacement: str, accepted: bool
+    editor: ChannelBoxWidget,
+    tmp_path: Path,
+    replacement: str,
+    accepted: bool,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """取消・不正入力・同名確定はJSONと未保存状態を変更しない。"""
     source = tmp_path / "Rig.json"
@@ -1428,7 +1432,7 @@ def test_setup_rename_cancel_invalid_and_unchanged_keep_clean_draft(
     assert not panel.save_button.isEnabled()
     assert source.read_bytes() == before
     if accepted and not replacement:
-        assert editor.message_label.text()
+        assert bd_channel_box_warnings
 
 
 def test_manager_duplicates_saved_changes_and_all_types_with_copy_suffix(
@@ -1667,7 +1671,9 @@ def test_fixed_type_ignores_selection_and_uses_standard_filter_flags(
 
 
 def test_unknown_type_keeps_saved_paths_editable_without_loading_plugin(
-    editor: ChannelBoxWidget, tmp_path: Path
+    editor: ChannelBoxWidget,
+    tmp_path: Path,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """未ロード型でも保存済みpathを再追加でき、別型の定義を保つ。"""
     source = tmp_path / "types.json"
@@ -1693,7 +1699,7 @@ def test_unknown_type_keeps_saved_paths_editable_without_loading_plugin(
     _candidate_radio(panel, "mode", True).click()
     assert panel.draft is not None
     assert panel.draft.paths("bdUnavailablePluginType") == ("amount", "mode")
-    assert "型の情報を取得できない" in editor.message_label.text()
+    assert "型の情報を取得できない" in bd_channel_box_warnings[-1]
     assert panel.save()
     saved = _saved_includes(source)
     assert saved == {

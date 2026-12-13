@@ -82,7 +82,7 @@ frozen dataclassと読み取り専用Mappingへ保持します。`_api.py`がペ
 URL生成時にutilのsite、明示起動時にutilのwebを読み込みます。
 対応表の読込だけではutil・Maya・Qtを読み込まず、原稿の実在も要求しません。
 bdChannelBoxの`widget.py`は「ヘルプ > オンラインヘルプ」を所有し、
-起動失敗や例外を既存の通知欄へ表示します。scene・Undoへは参加しません。
+起動失敗や例外をMayaのスクリプトエディタ履歴へ警告として残します。scene・Undoへは参加しません。
 
 ## Tool Package Shape
 
@@ -120,7 +120,11 @@ bd_tools/
 明示入力時に正式pathと型区分だけを全対象から照合し、状態専用の一時Bindingで操作します。
 基準の操作可否と対象ごとの除外、通常の複数行入力の一括復旧を維持します。
 なぞりは通過行だけを即時変更し、共有Undoを渡して全体を一回Undoにまとめます。
-表示とlockの混在・全対象の変更可能件数は常時計算せず、適用候補と除外理由を操作時に示します。
+表示とlockの混在・全対象の変更可能件数は常時計算せず、対象を除外した操作で候補と理由を通知します。
+controllerは再構築などの失敗を`error_occurred`、報告対象の除外理由を`operation_reported`で通知します。
+一括操作用の一時Bindingの失敗は例外としてWidgetまで伝えます。Widgetは受け取った通知や例外を
+`MGlobal.displayWarning()`に渡し、`[bdChannelBox]`の警告としてMayaのスクリプトエディタ履歴へ
+残します。明示的なヘルプ起動の失敗も同じ経路を使います。
 utilのSweepは明示入力先・同状態入力・開始列を指定でき、同じ行への反復入力を避けます。
 カスタムフィルターのなぞりは未保存データだけを変え、候補radioを即時同期し、
 表示順と状態表示の更新は終了時にまとめます。属性名ドラッグによる選択は維持します。
@@ -192,8 +196,9 @@ stringにはutilの`StringLineEdit`を使い、bdChannelBoxでは確定したMay
 bdChannelBoxの表示方針を分けます。
 ノード名は属性stringとは異なる正本なので、utilの`MayaNodeNameBinding`と
 `StringLineEdit`を組み合わせます。Maya名の採番、外部改名の監視、Undo／Redoへの追従、
-編集可否はutilへ委譲し、toolsの`_NodeNameLineEdit`は閲覧・入力・競合時の外観だけを
-切り替えます。controllerは選択リスト末尾を基準とし、WidgetはそのnodeのUUIDで
+編集可否はutilへ委譲します。toolsの`_NodeNameLineEdit`は閲覧・入力の外観を切り替え、
+未確定入力と外部改名が競合したときは欄内の警告アイコンと補助説明を表示します。
+controllerは選択リスト末尾を基準とし、WidgetはそのnodeのUUIDで
 名前欄の寿命を判定します。同じ実体の改名や属性行の再構築では入力欄を維持し、
 選択実体が変わると旧入力を停止・破棄してから新しいBindingへ接続します。
 float値欄とStep欄ではutilの`select_all_on_mouse_focus`を有効にし、初回クリックで

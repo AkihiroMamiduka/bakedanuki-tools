@@ -486,10 +486,17 @@ def test_node_name_draft_is_discarded_when_selection_changes(
 
 def test_node_name_external_edit_conflict_and_lock(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """外部改名中は入力を保持し、ロック中は名前を読み取り専用にする。"""
     line = editor.node_name_edit
     assert line is not None
+    conflict_action = next(
+        action
+        for action in line.actions()
+        if action.objectName() == "nodeNameConflictAction"
+    )
+    assert not conflict_action.isVisible()
     line.setText("draftName")
     line.textEdited.emit("draftName")
 
@@ -498,12 +505,18 @@ def test_node_name_external_edit_conflict_and_lock(
     assert editor.node_name_edit is line
     assert line.text() == "draftName"
     assert line.hasConflict()
-    assert editor.message_label.isVisible()
+    assert conflict_action.isVisible()
+    assert "Enter" in line.toolTip() and "Escape" in line.toolTip()
+    assert "外部で変更" in line.accessibleDescription()
+    assert not bd_channel_box_warnings
     line.editingFinished.emit()
     assert cmds.objExists("|externalName")
     _edit_node_name(editor, "draftName")
     assert cmds.objExists("|draftName")
     assert not line.hasConflict()
+    assert not conflict_action.isVisible()
+    assert "|draftName" in line.toolTip()
+    assert "外部で変更" not in line.accessibleDescription()
 
     cmds.lockNode("draftName", lock=False, lockName=True)
     editor.refresh()
@@ -814,6 +827,7 @@ def test_visibility_flag_and_attribute_removal_refresh_rows(
 
 def test_locked_secondary_is_reported_and_excluded(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """後続lockは操作時に除外し、残りの対応属性だけを更新する。"""
     cmds.setAttr("channelB.weight", lock=True)
@@ -826,8 +840,8 @@ def test_locked_secondary_is_reported_and_excluded(
     assert cmds.getAttr("channelA.weight") == 0.5
     assert cmds.getAttr("channelB.weight") == 0.75
 
-    assert "ロック" in editor.message_label.text()
-    assert "channelB" in editor.message_label.text()
+    assert "ロック" in bd_channel_box_warnings[-1]
+    assert "channelB" in bd_channel_box_warnings[-1]
 
 
 def test_dispose_prevents_selection_updates(
@@ -841,10 +855,11 @@ def test_dispose_prevents_selection_updates(
     assert not editor.controller.rows
 
 
-def test_range_rejection_is_visible_and_leaves_all_targets_unchanged(
+def test_range_rejection_warns_and_leaves_all_targets_unchanged(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
-    """他対象の狭い範囲で拒否した入力を画面へ通知し、部分適用を残さない。"""
+    """他対象の狭い範囲で拒否した入力をMayaへ警告し、部分適用を残さない。"""
     cmds.addAttr("channelB.weight", edit=True, maxValue=0.8)
     editor.refresh()
     view = _row(editor, "weight").editor
@@ -852,8 +867,7 @@ def test_range_rejection_is_visible_and_leaves_all_targets_unchanged(
     view.spin_box.setValue(0.9)
     assert cmds.getAttr("channelA.weight") == 0.25
     assert cmds.getAttr("channelB.weight") == 0.75
-    assert not editor.message_label.isHidden()
-    assert editor.message_label.text()
+    assert "変更できませんでした" in bd_channel_box_warnings[-1]
 
 
 def test_selection_change_finishes_drag_undo(
@@ -917,6 +931,7 @@ def test_animated_representative_follows_auto_key(
 
 def test_missing_and_incompatible_attributes_are_excluded(
     editor: ChannelBoxWidget,
+    bd_channel_box_warnings: list[str],
 ) -> None:
     """同名でも型・単位が異なる属性は対象から除き、理由を表示する。"""
     cmds.deleteAttr("channelB.weight")
@@ -931,14 +946,14 @@ def test_missing_and_incompatible_attributes_are_excluded(
     assert row.row.binding.target_count == 1
     assert isinstance(row.editor, FloatSliderSpinBox)
     row.editor.spin_box.setValue(0.5)
-    assert "型・単位" in editor.message_label.text()
+    assert "型・単位" in bd_channel_box_warnings[-1]
     assert cmds.getAttr("channelB.weight") == 0
     cmds.deleteAttr("channelB.weight")
     _events()
     row = _row(editor, "weight")
     assert isinstance(row.editor, FloatSliderSpinBox)
     row.editor.spin_box.setValue(0.6)
-    assert "対応する属性なし" in editor.message_label.text()
+    assert "対応する属性なし" in bd_channel_box_warnings[-1]
 
 
 def _value_step(widget: ChannelBoxWidget, name: str) -> FloatValueStepSpinBox:

@@ -269,6 +269,7 @@ class ChannelBoxController(qt.QObject):
         self._bulk_numeric_generation = 0
         self._bulk_value_edit_reuse = True
         self._retain_bulk_value_targets = False
+        self._last_value_edit_report: str | None = None
         self._bulk_value_timer = qt.QTimer(self)
         self._bulk_value_timer.setSingleShot(True)
         self._bulk_value_timer.setInterval(_BULK_NUMERIC_IDLE_MS)
@@ -543,7 +544,8 @@ class ChannelBoxController(qt.QObject):
             self._discard_bulk_value_cache()
 
     def _on_value_edit_finished(self) -> None:
-        """外部中断では、待機対象もUndoと同時に解放する。"""
+        """前回の除外報告を忘れ、外部中断では待機対象も解放する。"""
+        self._last_value_edit_report = None
         if not self._retain_bulk_value_targets:
             self._discard_bulk_value_cache()
 
@@ -1002,7 +1004,9 @@ class ChannelBoxController(qt.QObject):
                     or self._bulk_numeric_keys is not None
                 ),
             )
-        binding.edit_failed.connect(self.error_occurred.emit)
+        # 一括操作用のBindingの失敗は、呼出し元で例外として一度だけ通知する
+        if monitor:
+            binding.edit_failed.connect(self.error_occurred.emit)
         return ChannelRow(attribute, binding, tuple(excluded), tuple(targets))
 
     @staticmethod
@@ -2596,11 +2600,7 @@ class ChannelBoxController(qt.QObject):
             raise RuntimeError("コピー元のノードが選択されていません")
         snapshot = capture_all_scalar_node_values(representative)
         self._value_clipboard.write(MayaScalarValueTransfer((snapshot,)))
-        count = len(snapshot.values)
-        self.operation_reported.emit(
-            f"基準ノードから全{count}属性の値をコピーしました"
-        )
-        return count
+        return len(snapshot.values)
 
     @_bulk_operation
     def copy_selected_values(self, keys: Sequence[tuple[str, str]]) -> int:
@@ -2617,11 +2617,7 @@ class ChannelBoxController(qt.QObject):
             raise ValueError("コピー元の値属性を選択してください")
         snapshot = capture_scalar_node_values(representative, attributes)
         self._value_clipboard.write(MayaScalarValueTransfer((snapshot,)))
-        count = len(snapshot.values)
-        self.operation_reported.emit(
-            f"基準ノードから選択した{count}属性の値をコピーしました"
-        )
-        return count
+        return len(snapshot.values)
 
     @_bulk_operation
     def paste_copied_values(
@@ -3101,19 +3097,28 @@ class ChannelBoxController(qt.QObject):
     def _report_bulk_operation(
         self, reasons: Sequence[str], candidates: int
     ) -> None:
-        """一括操作自身の候補件数と、重複を除いた除外理由を表示する。"""
+        """一括操作で除外があった場合に候補件数と除外理由を通知する。"""
+        if not reasons:
+            return
         unique = tuple(dict.fromkeys(reasons))
-        report = f"適用候補: {candidates}属性 / 対象外: {len(unique)}件"
-        if unique:
-            report += " / " + " / ".join(unique[:20])
-            if len(unique) > 20:
-                report += f" / ほか{len(unique) - 20}件"
+        report = (
+            f"適用候補: {candidates}属性 / 対象外: {len(unique)}件 / "
+            + " / ".join(unique[:20])
+        )
+        if len(unique) > 20:
+            report += f" / ほか{len(unique) - 20}件"
+
+        # 一つのドラッグから同じ警告を繰り返し出さない
+        if self.value_edit_session.is_editing:
+            if report == self._last_value_edit_report:
+                return
+            self._last_value_edit_report = report
         self.operation_reported.emit(report)
 
     def _report_excluded(
         self, reasons: Sequence[str], *, candidates: int | None = None
     ) -> None:
-        """一括操作で除外した属性の理由を、成功対象と区別して表示する。"""
+        """操作で除外した属性があれば、その理由を通知する。"""
         if self._mode in ("values", "states") and candidates is not None:
             self._report_bulk_operation(reasons, candidates)
             return
@@ -3128,9 +3133,8 @@ class ChannelBoxController(qt.QObject):
                         details.append(f"{target.name}: {target.reason}")
             self._report_bulk_operation(details, candidates)
             return
-        self.operation_reported.emit(
-            "対象外: " + " / ".join(reasons) if reasons else ""
-        )
+        if reasons:
+            self.operation_reported.emit("対象外: " + " / ".join(reasons))
 
     @staticmethod
     def _dispose_row(row: ChannelRow | ChannelStateRow) -> None:
