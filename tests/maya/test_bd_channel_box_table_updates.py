@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
+from typing import cast
 
 import pytest
+from maya import OpenMayaUI, cmds
 
 from bd_util.ui import qt
 from bd_tools.bd_channel_box.table import ChannelTableView, TableRow
+from bd_tools.bd_channel_box.widget import ChannelBoxWidget
 
 
 def _events() -> None:
@@ -276,6 +279,121 @@ def test_row_update_restores_search_hidden_rows_and_changed_heights(
     _events()
     assert not table.isRowHidden(1)
     assert table.rowHeight(0) == expected
+
+
+@pytest.mark.parametrize(
+    ("font_size", "maya_row_height"), ((11, 16), (11, 24), (24, 16))
+)
+def test_attribute_rows_match_compact_pitch_and_keep_direct_input(
+    qt_application: qt.QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    font_size: int,
+    maya_row_height: int,
+) -> None:
+    """Mayaの表示倍率とフォントを部品の行高と直接入力に反映する。"""
+    assert qt_application is not None
+
+    def scale_size(size: int) -> int:
+        """Mayaが100%または150%表示で返す寸法を再現する。"""
+        assert size == 16
+        return maya_row_height
+
+    monkeypatch.setattr(OpenMayaUI.MQtUtil, "dpiScale", scale_size)
+    new_scene = cast(Callable[..., str], cmds.file)
+    new_scene(new=True, force=True)
+    node = cmds.createNode("transform", name="channelBoxCompactRows")
+    cmds.select(clear=True)
+    widget = ChannelBoxWidget()
+    try:
+        # 既定設定に依存せず、通常時と大きな文字での行高を検証する
+        font = widget.font()
+        font.setPixelSize(font_size)
+        cast(Callable[[qt.QtGui.QFont], None], getattr(widget, "setFont"))(
+            font
+        )
+        for name, kind in (("free", "double"), ("integer", "long")):
+            cmds.addAttr(node, longName=name, attributeType=kind, keyable=True)
+            cmds.addAttr(
+                node,
+                longName=f"{name}Slider",
+                attributeType=kind,
+                minValue=0,
+                maxValue=10,
+                keyable=True,
+            )
+        cmds.addAttr(
+            node,
+            longName="mode",
+            attributeType="enum",
+            enumName="Off:Preview:Final",
+            keyable=True,
+        )
+        cmds.addAttr(node, longName="note", dataType="string", keyable=True)
+        cmds.select(node, replace=True)
+        widget.resize(420, 600)
+        widget.show()
+        _events()
+        table = widget.table_view
+        attributes = {row.key[0] for row in table.rows}
+        assert {
+            "visibility",
+            "free",
+            "freeSlider",
+            "integer",
+            "integerSlider",
+            "mode",
+            "note",
+        } <= attributes
+        heights = {table.rowHeight(i) for i in range(len(table.rows))}
+        (height,) = heights
+        assert height >= max(maya_row_height, widget.fontMetrics().height())
+        if font_size == 11:
+            assert height == maya_row_height
+
+        # 短くした数値欄と同じ位置で直接入力を開始し、値を確定する
+        field = next(
+            row.value_field for row in table.rows if row.key[0] == "free"
+        )
+        assert field is not None
+        field.setFocus()
+        field.selectAll()
+        qt.QApplication.sendEvent(
+            field,
+            qt.QtGui.QKeyEvent(
+                qt.QEvent.Type.KeyPress,
+                qt.Qt.Key.Key_7,
+                qt.Qt.KeyboardModifier.NoModifier,
+                "7",
+            ),
+        )
+        overlay = table.findChild(qt.QLineEdit, "channel_batch_numeric_editor")
+        assert isinstance(overlay, qt.QLineEdit)
+        assert overlay.geometry() == qt.QRect(
+            field.mapTo(table.viewport(), qt.QPoint()), field.size()
+        )
+        assert overlay.text() == "7"
+        qt.QApplication.sendEvent(
+            overlay,
+            qt.QtGui.QKeyEvent(
+                qt.QEvent.Type.KeyPress,
+                qt.Qt.Key.Key_Return,
+                qt.Qt.KeyboardModifier.NoModifier,
+            ),
+        )
+        _events()
+        assert cmds.getAttr(f"{node}.free") == 7.0
+
+        # 表示・ロックへの切替後も同じ行高で操作可能な部品を配置する
+        widget.controller.set_mode("states")
+        _events()
+        assert table.rows
+        assert {table.rowHeight(i) for i in range(len(table.rows))} == {height}
+    finally:
+        widget.dispose()
+        widget.close()
+        widget.deleteLater()
+        _events()
+        new_scene(new=True, force=True)
 
 
 def test_contiguous_changes_emit_one_notice_and_keep_neighbor_editors(

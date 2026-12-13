@@ -24,6 +24,7 @@ from bd_util.maya.ui import (
     MayaPlugInputState,
     MayaStringPlugsBinding,
     get_channel_box_precision,
+    maya_standard_control_height,
 )
 from bd_util.ui import (
     BoolCheckBox,
@@ -43,6 +44,7 @@ from bd_util.ui import (
     IntSliderSpinBox,
     RadioButtonSweep,
     StringLineEdit,
+    apply_standard_control_style,
     qt,
 )
 
@@ -735,6 +737,7 @@ class AttributeRowWidget(qt.QWidget):
         _use_row_context_menu(self.editor)
         # 入力グループを固定幅にし、余剰幅は属性名側へ配分する
         self.editor.setFixedWidth(_EDITOR_WIDTH)
+        self._fit_editor_height()
         if isinstance(
             self.editor,
             (
@@ -763,6 +766,32 @@ class AttributeRowWidget(qt.QWidget):
         layout.addWidget(self.input_indicator)
         layout.addWidget(self.editor)
         self._update_state()
+
+    def _fit_editor_height(self) -> None:
+        """数値・Step・文字列などを属性行の基準高へ揃える。"""
+        height = maya_standard_control_height(self)
+        editor = self.editor
+        if isinstance(
+            editor,
+            (
+                FloatValueStepSpinBox,
+                IntValueStepSpinBox,
+                FloatSliderSpinBox,
+                IntSliderSpinBox,
+            ),
+        ):
+            # 複合入力欄の各部品を同じ高さに揃える
+            apply_standard_control_style(editor.spin_box, height=height)
+            if isinstance(
+                editor, (FloatValueStepSpinBox, IntValueStepSpinBox)
+            ):
+                apply_standard_control_style(
+                    editor.step_spin_box, height=height
+                )
+            else:
+                apply_standard_control_style(editor.slider, height=height)
+            return
+        apply_standard_control_style(editor, height=height)
 
     @staticmethod
     def _read_editor_structure(row: ChannelRow) -> tuple[object, ...]:
@@ -1094,8 +1123,10 @@ class AttributeStateRowWidget(qt.QWidget):
         controls = qt.QHBoxLayout(self.editor)
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(_FIELD_SPACING)
+        height = maya_standard_control_height(self)
         for value, label, description in _DISPLAY_OPTIONS:
             button = qt.QRadioButton(label, self.editor)
+            apply_standard_control_style(button, height=height)
             button.setAutoExclusive(False)
             button.setAccessibleName(
                 f"{row.attribute.nice_name} {description}"
@@ -1105,6 +1136,7 @@ class AttributeStateRowWidget(qt.QWidget):
             controls.addWidget(button)
             button.clicked.connect(partial(self.set_display_state, value))
         self.lock_check_box: qt.QCheckBox = _LockCheckBox("lock", self.editor)
+        apply_standard_control_style(self.lock_check_box, height=height)
         self.lock_check_box.setTristate(False)
         self.lock_check_box.setAccessibleName(
             f"{row.attribute.nice_name} ロック"
@@ -1526,8 +1558,19 @@ class ChannelBoxWidget(qt.QWidget):
         )
         controls_layout = qt.QGridLayout()
         controls_layout.setContentsMargins(0, 0, 0, 0)
-        controls_layout.setSpacing(6)
+        controls_layout.setHorizontalSpacing(6)
+        controls_layout.setVerticalSpacing(2)
         controls_layout.setColumnStretch(1, 1)
+        header_height = maya_standard_control_height(self)
+        # 設定モードの編集アイコンも同じ高さに収め、モード切替で3行の位置を保つ
+        self.setup_panel.preset_controls.setFixedHeight(header_height)
+        icon_limit = qt.QSize(header_height - 4, header_height - 4)
+        for button in (
+            self.setup_panel.preset_new_button,
+            self.setup_panel.preset_rename_button,
+        ):
+            button.setFixedHeight(header_height)
+            button.setIconSize(button.iconSize().boundedTo(icon_limit))
         for index, (label, control, row_widget) in enumerate(
             (
                 (self.mode_label, self.mode_combo, self.mode_combo),
@@ -1547,6 +1590,7 @@ class ChannelBoxWidget(qt.QWidget):
             control.setSizePolicy(
                 qt.QSizePolicy.Policy.Ignored, qt.QSizePolicy.Policy.Fixed
             )
+            apply_standard_control_style(control, height=header_height)
             controls_layout.addWidget(label, index, 0)
             controls_layout.addWidget(row_widget, index, 1)
         self.empty_label = qt.QLabel("", self)

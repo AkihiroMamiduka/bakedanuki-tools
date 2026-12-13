@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from typing import cast
 
 import pytest
-from maya import cmds
+from maya import OpenMayaUI, cmds
 
 from bd_util.ui import qt
 
@@ -179,6 +179,63 @@ def test_common_header_stays_aligned_across_modes_and_search_visibility(
     assert editor.mode_combo.width() > expected[0].width()
     assert panel.preset_controls.width() > expected[1].width()
     assert editor.filter_combo.width() > expected[2].width()
+
+
+@pytest.mark.parametrize(
+    ("font_size", "maya_scale"), ((11, 1.0), (11, 1.5), (24, 1.0))
+)
+def test_common_header_combines_compact_rows_and_setup_buttons(
+    qt_application: qt.QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    font_size: int,
+    maya_scale: float,
+) -> None:
+    """3つの選択欄を詰め、設定ボタンを表示しても各行の高さを保つ。"""
+    assert qt_application is not None
+
+    def scale_size(size: int) -> int:
+        """Mayaの100%表示と150%表示での寸法を再現する。"""
+        return round(size * maya_scale)
+
+    monkeypatch.setattr(OpenMayaUI.MQtUtil, "dpiScale", scale_size)
+    parent = qt.QWidget()
+    font = parent.font()
+    font.setPixelSize(font_size)
+    cast(Callable[[qt.QtGui.QFont], None], getattr(parent, "setFont"))(font)
+    editor = ChannelBoxWidget(parent)
+    try:
+        layout = qt.QVBoxLayout(parent)
+        layout.addWidget(editor)
+        parent.resize(520, 720)
+        parent.show()
+        _events()
+
+        # 切替は実際の選択欄を使い、設定行のボタンを含めた実寸を調べる
+        panel = editor.setup_panel
+        combos = (editor.mode_combo, editor.preset_combo, editor.filter_combo)
+        rows = (editor.mode_combo, panel.preset_controls, editor.filter_combo)
+        buttons = (panel.preset_new_button, panel.preset_rename_button)
+        height = max(scale_size(16), editor.fontMetrics().height() + 1)
+        for mode in ("values", "states", "custom_filter_setup", "values"):
+            editor.mode_combo.setCurrentIndex(editor.mode_combo.findData(mode))
+            _events()
+            assert editor.controller.mode == mode
+            assert {combo.height() for combo in combos} == {height}
+            assert {row.height() for row in rows} == {height}
+            for upper, lower in zip(rows[:-1], rows[1:], strict=True):
+                assert 0 <= lower.y() - upper.y() - height <= scale_size(2)
+            for button in buttons:
+                assert button.isVisible() == (mode == "custom_filter_setup")
+                if button.isVisible():
+                    assert panel.preset_controls.rect().contains(
+                        button.geometry()
+                    )
+                    assert button.iconSize().height() <= button.height()
+    finally:
+        editor.dispose()
+        parent.close()
+        parent.deleteLater()
+        _events()
 
 
 def test_search_visibility_has_three_exclusive_modes(

@@ -3501,12 +3501,13 @@ class _MayaSmokeSession:
                 resources[icon_name] = (
                     not qt.QIcon(f":/{icon_name}").pixmap(16, 16).isNull()
                 )
+                height = combo.height() if combo is panel.preset_combo else 20
                 if (
-                    button.size() != qt.QSize(20, 20)
-                    or button.icon().pixmap(16, 16).isNull()
+                    button.size() != qt.QSize(20, height)
+                    or button.icon().pixmap(button.iconSize()).isNull()
                 ):
                     raise AssertionError(
-                        "新規作成・型削除アイコンが20×20で描画されません"
+                        "新規作成・名前変更・型削除アイコンが正しく表示されません"
                     )
                 if (
                     button.mapToGlobal(qt.QPoint()).x()

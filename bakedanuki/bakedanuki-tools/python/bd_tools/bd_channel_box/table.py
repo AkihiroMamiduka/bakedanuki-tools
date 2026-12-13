@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Protocol, cast
 
-from bd_util.ui import qt
+from bd_util.ui import apply_standard_control_style, qt
 
 __all__ = ["ChannelTableView", "TableRow"]
 
@@ -738,6 +738,8 @@ class ChannelTableView(qt.QTableView):
         editor.setContextMenuPolicy(qt.Qt.ContextMenuPolicy.NoContextMenu)
         editor.setAlignment(field.alignment())
         cast(_FontEditor, editor).setFont(field.font())
+        # 元の欄と同じ高さで文字を表示できるよう上下の余白を省く
+        apply_standard_control_style(editor, height=field.height())
         editor.setText(draft)
         editor.setGeometry(
             qt.QRect(field.mapTo(self.viewport(), qt.QPoint()), field.size())
