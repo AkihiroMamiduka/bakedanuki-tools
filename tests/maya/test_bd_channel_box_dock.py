@@ -6,10 +6,11 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 from maya import cmds
+from maya.api import OpenMaya as om
 
 from bd_util.maya.ui import MayaDockableWindow
 from bd_util.maya.ui.dock import workspace_control
@@ -64,6 +65,18 @@ def _step_view(window: ChannelBoxWindow, path: str) -> FloatValueStepSpinBox:
     )
     assert isinstance(row.editor, FloatValueStepSpinBox)
     return row.editor
+
+
+def _node_callback_count(name: str) -> int:
+    """ノードに存続している実Maya callbackの数を返す。"""
+    selection = om.MSelectionList()
+    selection.add(name)
+    return len(
+        cast(
+            om.MCallbackIdArray,
+            om.MMessage.nodeCallbacks(selection.getDependNode(0)),
+        )
+    )
 
 
 def _write_custom_filter(
@@ -294,6 +307,148 @@ def test_ui_script_restore_and_layout_reset(dock_host: _WorkspaceHost) -> None:
     new_window.widget.refresh()
     _events()
     assert new_window.widget.row_widgets
+
+
+def test_inactive_dock_tab_releases_scene_watches_and_refreshes_once(
+    dock_host: _WorkspaceHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """背面で復元したタブを休止させ、前面で現在のsceneへ一度だけ同期する。"""
+    from bd_tools import bd_channel_box
+
+    tabs = qt.QtWidgets.QTabWidget()
+    other = qt.QWidget(tabs)
+    page = qt.QWidget(tabs)
+    tabs.addTab(other, "別のタブ")
+    tabs.addTab(page, "bdChannelBox")
+    layout = qt.QVBoxLayout(page)
+    tabs.setCurrentWidget(other)
+
+    def attach(window: MayaDockableWindow, pointer: int) -> None:
+        """復元先を背面のQtページへ接続する。"""
+        layout.addWidget(window)
+        dock_host.attach(window, pointer)
+
+    monkeypatch.setattr(workspace_control, "attach", attach)
+    first = cmds.createNode("transform", name="dockTabFirst", skipSelect=True)
+    second = cmds.createNode(
+        "transform", name="dockTabSecond", skipSelect=True
+    )
+    first = cmds.ls(first, long=True)[0]
+    second = cmds.ls(second, long=True)[0]
+    original_time = cmds.currentTime(query=True)
+    undo_enabled = bool(cmds.undoInfo(query=True, state=True))
+    baseline = {name: _node_callback_count(name) for name in (first, second)}
+    set_scalar = cast(Callable[[str, float], None], cmds.setAttr)
+    cmds.select(first, replace=True)
+    tabs.show()
+    try:
+        cmds.undoInfo(stateWithoutFlush=True)
+        window = bd_channel_box.restore()
+        widget = window.widget
+        controller = widget.controller
+        rebuilds: list[tuple[str, ...]] = []
+        scene_notifications: list[str] = []
+
+        def record_time_change(_editing: bool) -> None:
+            """時刻変更の処理が実行されたことを記録する。"""
+            scene_notifications.append("time")
+
+        controller.rows_changed.connect(
+            lambda: rebuilds.append(controller.node_names)
+        )
+        controller.selection_invalidated.connect(
+            lambda: scene_notifications.append("selection")
+        )
+        controller.time_changed.connect(record_time_change)
+        controller.history_changed.connect(
+            lambda: scene_notifications.append("history")
+        )
+        _events()
+        assert not widget.isVisible()
+        assert not controller.is_scene_monitoring
+        assert not controller.rows
+        assert _node_callback_count(first) == baseline[first]
+
+        # 背面で変えた属性構成・値・時刻を、最初の前面表示でまとめて読む
+        cmds.select(second, replace=True)
+        cmds.addAttr(
+            second,
+            longName="addedWhileHidden",
+            attributeType="double",
+            keyable=True,
+        )
+        set_scalar(f"{second}.translateX", 8.5)
+        cmds.currentTime(original_time + 4)
+        _events()
+        assert not rebuilds
+        assert not scene_notifications
+        assert _node_callback_count(second) == baseline[second]
+
+        tabs.setCurrentWidget(page)
+        _events()
+        assert widget.isVisible()
+        assert controller.is_scene_monitoring
+        assert rebuilds == [(second,)]
+        view = _step_view(window, "translate.translateX")
+        assert view.view_model.value.value == 8.5
+        assert any(
+            row.attribute.path == "addedWhileHidden" for row in controller.rows
+        )
+        resumed_callback_count = _node_callback_count(second)
+        assert resumed_callback_count > baseline[second]
+
+        # 編集中でも背面化するとUndoとBindingの監視を即座に解放する
+        controller.begin_value_edit()
+        assert controller.value_edit_session.is_editing
+        with controller.value_edit_session.write():
+            set_scalar(f"{second}.translateX", 9.5)
+        tabs.setCurrentWidget(other)
+        assert not controller.value_edit_session.is_editing
+        assert not controller.is_scene_monitoring
+        assert _node_callback_count(second) == baseline[second]
+        scene_notifications.clear()
+        cmds.currentTime(original_time + 8)
+        set_scalar(f"{second}.translateX", 12.0)
+        cmds.undo()
+        assert cmds.getAttr(f"{second}.translateX") == 9.5
+        cmds.redo()
+        _events()
+        assert rebuilds == [(second,)]
+        assert not scene_notifications
+
+        tabs.setCurrentWidget(page)
+        _events()
+        assert rebuilds == [(second,), (second,)]
+        new_view = _step_view(window, "translate.translateX")
+        assert new_view is view
+        assert new_view.view_model.value.value == 12.0
+        assert _node_callback_count(second) == resumed_callback_count
+
+        # 前面で予約した選択更新も背面になれば実行しない
+        cmds.select(first, replace=True)
+        assert scene_notifications == ["selection"]
+        tabs.setCurrentWidget(other)
+        scene_notifications.clear()
+        _events()
+        assert rebuilds == [(second,), (second,)]
+        assert not scene_notifications
+        assert _node_callback_count(second) == baseline[second]
+
+        tabs.setCurrentWidget(page)
+        _events()
+        assert rebuilds == [(second,), (second,), (first,)]
+        cmds.currentTime(original_time + 4)
+        _events()
+        assert scene_notifications == ["time"]
+        bd_channel_box.close()
+        assert controller.is_disposed
+        assert _node_callback_count(first) == baseline[first]
+    finally:
+        bd_channel_box.close()
+        tabs.deleteLater()
+        cmds.currentTime(original_time)
+        cmds.undoInfo(stateWithoutFlush=undo_enabled)
+        _events()
 
 
 def test_wheel_preference_persists_and_layout_reset_keeps_it(

@@ -9,6 +9,8 @@
 
 ### Changed
 
+- bdChannelBoxがドックの背面タブにある間は、Mayaの選択・属性・時刻などの監視と
+  画面更新を休止する。タブを前面に戻すと、現在のシーンから表示を同期する。
 - bdChannelBoxの値編集Modeで、表示用Bindingの構築範囲内だけ固定Mayaイベントの
   登録を共有する。表示・ロックModeは共有対象外とし、各Bindingの対象・値・検証と
   node固有の監視は個別に管理する。utilの複数属性Bindingは初回取得のsnapshotを

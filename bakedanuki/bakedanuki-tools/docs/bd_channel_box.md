@@ -73,8 +73,13 @@ bd_channel_box.close()
 閉じた状態なら表示されません。utilも更新した場合は
 `bd_tools.reload_package(reload_util=True)`を使用します。
 初回はMaya右側へドッキングします。タイトル部分をドラッグして、他の領域への移動、
-タブ化、floatingへ切り替えられます。移動だけでは入力やstep設定を破棄しません。
+タブ化、floatingへ切り替えられます。
 配置はMayaのworkspaceへ保存され、再表示やMaya再起動時の復元に使われます。
+同じドックで別のタブを前面にすると、編集中の操作を終了し、選択・属性・時刻などの
+シーン監視と画面更新を休止します。値や名前を入力中のときは、確定済みの編集を保持します。
+bdChannelBoxを前面に戻すと現在の選択・時刻・属性を一度読み直し、既存の行や入力欄を
+再利用できる場合は新しいBindingへ接続し直します。ウィンドウの表示と非表示をQtで検出するため、
+Mayaのビューポートにフォーカスを移しても、前面にあるbdChannelBoxは選択に追従します。
 本変更に対応した `bakedanuki-util` と組み合わせて使用してください。
 
 利用するutilには、複数属性用の`MayaBoolPlugsBinding` / `MayaFloatPlugsBinding`、

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import traceback
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
@@ -32,6 +33,7 @@ _PHASE_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_PHASE"
 _PREPARE_RESTART_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_PREPARE_RESTART"
 _NAME_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_NAME_ONLY"
 _HELP_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_HELP_ONLY"
+_INACTIVE_TAB_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_INACTIVE_TAB_ONLY"
 _CONNECTIONS_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_CONNECTIONS_ONLY"
 _CUSTOM_FILTERS_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_CUSTOM_FILTERS_ONLY"
 _ORDER_DRAG_ONLY_VARIABLE = "BAKEDANUKI_TOOLS_UI_QA_ORDER_DRAG_ONLY"
@@ -200,6 +202,12 @@ class _MayaSmokeSession:
                 self._show,
                 self._inspect_connected_values,
                 self._inspect_connected_drag,
+                self._finish,
+            )
+        elif os.environ.get(_INACTIVE_TAB_ONLY_VARIABLE) == "1":
+            self._stages = (
+                self._setup_scene,
+                self._inspect_inactive_tab,
                 self._finish,
             )
         elif os.environ.get(_NAME_ONLY_VARIABLE) == "1":
@@ -1237,6 +1245,192 @@ class _MayaSmokeSession:
         if bd_channel_box.show() is not self._require_window():
             raise AssertionError("再ドッキングでWindowが重複しました")
         self.steps.append("redock_to_maya_tab")
+
+    def _inspect_inactive_tab(self) -> None:
+        """背面タブの監視解除と、前面へ戻った直後の表示を検証する。"""
+        from unittest.mock import patch
+
+        from maya import cmds
+
+        from bd_tools import bd_channel_box
+        from bd_util.maya.ui.binding._plugs_store import PlugsStore
+        from bd_util.ui import qt
+
+        name = bd_channel_box.WORKSPACE_CONTROL_NAME
+        sibling = "bdChannelBoxInactiveTabQAWorkspaceControl"
+        first, second = self.nodes
+        driver = cmds.createNode(
+            "network", name="bdChannelBoxInactiveTabDriver", skipSelect=True
+        )
+        cmds.addAttr(driver, longName="output", attributeType="double")
+        for node in self.nodes:
+            cmds.connectAttr(f"{driver}.output", f"{node}.translateY")
+        cmds.setKeyframe(second, attribute="translateZ", time=1, value=0.0)
+        cmds.setKeyframe(second, attribute="translateZ", time=24, value=4.0)
+        cmds.currentTime(1)
+        cmds.select(first, replace=True)
+
+        counts: Counter[str] = Counter()
+        check_locks = PlugsStore._check_input_node_locks
+
+        def count(event: str) -> None:
+            """画面とBindingが処理した回数を残す。"""
+            counts[event] += 1
+
+        def count_lock_checks(store: PlugsStore) -> None:
+            """接続元のロック確認を計測してから実行する。"""
+            count("lock_checks")
+            check_locks(store)
+
+        def wait_for_lock_timer() -> None:
+            """500 msの監視周期を越えてから、保留中のQt処理を進める。"""
+            loop = qt.QtCore.QEventLoop()
+            qt.QTimer.singleShot(1100, loop.quit)
+            loop.exec()
+            self._flush_gui()
+
+        def activate(control: str) -> None:
+            """同じドック内のタブをMayaの操作で切り替える。"""
+            cmds.workspaceControl(control, edit=True, restore=True)
+            self._flush_gui()
+            expected = control == name
+            active = bool(cmds.workspaceControl(name, q=True, r=True))
+            if active != expected or window.widget.isVisible() != expected:
+                raise AssertionError(
+                    f"選択したタブが表示されません: {control}"
+                )
+            if controller.is_scene_monitoring != expected:
+                raise AssertionError(
+                    f"監視状態がタブ選択と一致しません: {control}"
+                )
+
+        try:
+            # 前面では実際に接続元を監視していることを対照に使う
+            self._flush_gui()
+            baseline = self._callback_counts()
+            with patch.object(
+                PlugsStore, "_check_input_node_locks", count_lock_checks
+            ):
+                self.window = window = bd_channel_box.show()
+                controller = window.widget.controller
+                controller.rows_changed.connect(lambda: count("rows"))
+                controller.selection_invalidated.connect(
+                    lambda: count("selection")
+                )
+                controller.time_changed.connect(lambda _editing: count("time"))
+                controller.history_changed.connect(lambda: count("history"))
+                cmds.workspaceControl(
+                    sibling, label="Tab QA", uiScript="columnLayout;"
+                )
+                cmds.workspaceControl(
+                    sibling, edit=True, tabToControl=(name, -1)
+                )
+                activate(name)
+                wait_for_lock_timer()
+                active_callbacks = self._callback_counts()
+                if (
+                    not counts["lock_checks"]
+                    or active_callbacks[first] <= baseline[first]
+                ):
+                    raise AssertionError(
+                        "前面タブで接続属性の監視が始まりません"
+                    )
+                self.measurements["active_tab_lock_checks"] = counts[
+                    "lock_checks"
+                ]
+
+                # 背面では各操作を別々に処理しても行更新とロック確認が発生しない
+                activate(sibling)
+                hidden_callbacks = self._callback_counts()
+                if hidden_callbacks[first] > baseline[first]:
+                    raise AssertionError(
+                        f"背面タブにノード監視が残りました: {hidden_callbacks}"
+                    )
+                counts.clear()
+                cmds.select(second, replace=True)
+                self._flush_gui()
+                cmds.currentTime(24)
+                cmds.setAttr(f"{second}.weight", 0.625)
+                cmds.addAttr(
+                    second,
+                    longName="tabCatchup",
+                    attributeType="double",
+                    keyable=True,
+                )
+                self._flush_gui()
+                cmds.undo()
+                self._flush_gui()
+                cmds.redo()
+                wait_for_lock_timer()
+                if counts:
+                    raise AssertionError(
+                        f"背面タブで監視が動きました: {counts}"
+                    )
+                self.measurements["inactive_tab_lock_checks"] = counts[
+                    "lock_checks"
+                ]
+                self.measurements["inactive_tab_row_updates"] = counts["rows"]
+                self.steps.append("inactive_tab_releases_scene_monitoring")
+
+                # 同じWindowに最新の選択・値・属性構成を一度で反映する
+                expected_selection = tuple(cmds.ls(selection=True, long=True))
+                activate(name)
+                if (
+                    counts["rows"] != 1
+                    or controller.node_names != expected_selection
+                    or self._row("weight").row.binding.value != 0.625
+                    or self._row("translate.translateZ").row.binding.value
+                    != 4.0
+                ):
+                    raise AssertionError(
+                        f"前面へ戻ったときの同期結果が不正です: {counts}"
+                    )
+                self._row("tabCatchup")
+                self.measurements["reactivated_tab_row_updates"] = counts[
+                    "rows"
+                ]
+                self.steps.append(
+                    "reactivated_tab_refreshes_latest_scene_once"
+                )
+
+                # 繰り返し切り替えても行更新とノード監視を重複させない
+                resumed_callbacks = self._callback_counts()
+                for _ in range(2):
+                    activate(sibling)
+                    counts.clear()
+                    activate(name)
+                    if (
+                        counts["rows"] != 1
+                        or self._callback_counts() != resumed_callbacks
+                    ):
+                        raise AssertionError(
+                            "タブ切替の繰返しで更新または監視が重複しました"
+                        )
+                cmds.workspaceControl(name, edit=True, floating=True)
+                self._flush_gui()
+                if (
+                    not window.widget.isVisible()
+                    or not controller.is_scene_monitoring
+                ):
+                    raise AssertionError(
+                        "フローティング表示の監視が再開しません"
+                    )
+                cmds.workspaceControl(
+                    name, edit=True, tabToControl=(sibling, -1)
+                )
+                activate(sibling)
+                bd_channel_box.close()
+                self._flush_gui()
+                if not controller.is_disposed or qt.isValid(window):
+                    raise AssertionError(
+                        "背面で閉じたWindowまたは入力が残っています"
+                    )
+                self.steps.append(
+                    "floating_and_inactive_close_release_monitoring"
+                )
+        finally:
+            if cmds.workspaceControl(sibling, query=True, exists=True):
+                cmds.deleteUI(sibling, control=True)
 
     def _reset_dock_layout(self) -> None:
         """配置resetが旧入力を破棄し、新しい右ドックへ戻すことを確認する。"""
@@ -8559,6 +8753,7 @@ def _launch(
     restart_from: Path | None = None,
     name_only: bool = False,
     help_only: bool = False,
+    inactive_tab_only: bool = False,
     connections_only: bool = False,
     custom_filters_only: bool = False,
     order_drag_only: bool = False,
@@ -8615,6 +8810,9 @@ def _launch(
     environment[_PREPARE_RESTART_VARIABLE] = "1" if prepare_restart else "0"
     environment[_NAME_ONLY_VARIABLE] = "1" if name_only else "0"
     environment[_HELP_ONLY_VARIABLE] = "1" if help_only else "0"
+    environment[_INACTIVE_TAB_ONLY_VARIABLE] = (
+        "1" if inactive_tab_only else "0"
+    )
     environment[_CONNECTIONS_ONLY_VARIABLE] = "1" if connections_only else "0"
     environment[_CUSTOM_FILTERS_ONLY_VARIABLE] = (
         "1" if custom_filters_only else "0"
@@ -8726,6 +8924,7 @@ def main() -> int:
     restart_group.add_argument("--restart-from", type=Path)
     restart_group.add_argument("--name-only", action="store_true")
     restart_group.add_argument("--help-only", action="store_true")
+    restart_group.add_argument("--inactive-tab-only", action="store_true")
     restart_group.add_argument("--connections-only", action="store_true")
     restart_group.add_argument("--custom-filters-only", action="store_true")
     restart_group.add_argument("--order-drag-only", action="store_true")
@@ -8750,6 +8949,7 @@ def main() -> int:
         restart_from=arguments.restart_from,
         name_only=arguments.name_only,
         help_only=arguments.help_only,
+        inactive_tab_only=arguments.inactive_tab_only,
         connections_only=arguments.connections_only,
         custom_filters_only=arguments.custom_filters_only,
         order_drag_only=arguments.order_drag_only,

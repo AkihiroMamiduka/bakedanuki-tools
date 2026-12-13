@@ -250,8 +250,10 @@ class ChannelBoxController(qt.QObject):
     time_changed = qt.Signal(bool)
     history_changed = qt.Signal()
 
-    def __init__(self, parent: qt.QObject) -> None:
-        """表示用状態と、Windowと同じ寿命の監視を初期化する。"""
+    def __init__(
+        self, parent: qt.QObject, *, monitor_scene: bool = True
+    ) -> None:
+        """表示用状態を作り、必要ならMayaの監視を開始する。"""
         super().__init__(parent)
         self.rows: tuple[ChannelRow | ChannelStateRow, ...] = ()
         self.setup_attributes: tuple[ScalarAttributeInfo, ...] = ()
@@ -280,9 +282,7 @@ class ChannelBoxController(qt.QObject):
         }
         self._custom_filter_fallback_node_type: str | None = None
         self._disposed = False
-        self._current_time_seconds = oma.MAnimControl.currentTime().asUnits(
-            om.MTime.kSeconds
-        )
+        self._current_time_seconds = 0.0
         self._active_state_binding: MayaChannelStateBinding | None = None
         self.state_edit_session = MayaEditSession(
             self, chunk_name="SweepChannelStates"
@@ -295,24 +295,48 @@ class ChannelBoxController(qt.QObject):
         self.state_edit_session.finished.connect(self._finish_state_edit)
         self.value_edit_session.finished.connect(self._on_value_edit_finished)
         self._filter_refresh_pending = False
-        self._events = MayaCallbackRegistry(self)
-        self._nodes = MayaCallbackRegistry(self)
+        self._events: MayaCallbackRegistry | None = None
+        self._nodes: MayaCallbackRegistry | None = None
         self._timer = qt.QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._refresh_pending)
+        if monitor_scene:
+            self._start_scene_monitoring()
+
+    @property
+    def is_scene_monitoring(self) -> bool:
+        """Mayaの選択やシーンを監視しているか返す。"""
+        return self._events is not None
+
+    def set_scene_monitoring(self, active: bool) -> None:
+        """休止時に編集と監視を解放し、復帰時に現在のシーンを同期する。"""
+        if self._disposed or active == self.is_scene_monitoring:
+            return
+        if active:
+            self._start_scene_monitoring()
+            self.refresh()
+        else:
+            self._stop_scene_monitoring()
+
+    def _start_scene_monitoring(self) -> None:
+        """現在時刻を基準にし、シーン全体の通知を購読する。"""
+        self._current_time_seconds = oma.MAnimControl.currentTime().asUnits(
+            om.MTime.kSeconds
+        )
+        events = MayaCallbackRegistry(self)
 
         # 構成変更は次のQtイベントへまとめ、値の同期はBindingへ委譲する
         try:
-            self._events.register(
+            events.register(
                 om.MEventMessage.addEventCallback(
                     "SelectionChanged", self._on_selection_changed
                 )
             )
             for name in ("Undo", "Redo"):
-                self._events.register(
+                events.register(
                     om.MEventMessage.addEventCallback(name, self._on_undo_redo)
                 )
-            self._events.register(
+            events.register(
                 om.MEventMessage.addEventCallback(
                     "timeChanged", self._on_time_changed
                 )
@@ -321,23 +345,42 @@ class ChannelBoxController(qt.QObject):
                 om.MSceneMessage.kBeforeNew,
                 om.MSceneMessage.kBeforeOpen,
             ):
-                self._events.register(
+                events.register(
                     om.MSceneMessage.addCallback(message, self._before_scene)
                 )
             for message in (
                 om.MSceneMessage.kAfterNew,
                 om.MSceneMessage.kAfterOpen,
             ):
-                self._events.register(
+                events.register(
                     om.MSceneMessage.addCallback(message, self._queue_rebuild)
                 )
         except Exception:
-            self.dispose()
+            events.dispose()
+            events.deleteLater()
             raise
+        self._events = events
+
+    def _stop_scene_monitoring(self) -> None:
+        """保留中の同期、対象ノードとシーンの監視、入力Bindingを解放する。"""
+        # 編集の終了通知から再入しても同期や入力を開始できないようにする
+        events, self._events = self._events, None
+        if events is None:
+            return
+        self._timer.stop()
+        events.dispose()
+        events.deleteLater()
+        self._unwatch_nodes()
+        self.node_names = ()
+        self.node_ids = ()
+        self._node_handles = ()
+        self._node_paths = ()
+        self.selection_invalidated.emit()
+        self._dispose_rows()
 
     def refresh(self) -> None:
         """現在の選択を読み直し、値を書き込まずに入力行を再構築する。"""
-        if self._disposed:
+        if not self.is_scene_monitoring:
             return
         self.state_edit_session.finish()
         self._timer.stop()
@@ -464,7 +507,7 @@ class ChannelBoxController(qt.QObject):
 
     def begin_state_edit(self) -> None:
         """行を固定したまま、複数属性の状態編集を一つのUndoへまとめる。"""
-        if self._disposed or self._mode != "states":
+        if not self.is_scene_monitoring or self._mode != "states":
             return
         self._finish_value_edit()
         self.state_edit_session.begin()
@@ -473,7 +516,7 @@ class ChannelBoxController(qt.QObject):
         """SliderのUndoを開始し、wheelだけは単発入力用の対象保持を使う。"""
         if type(reuse_targets) is not bool:
             raise TypeError("reuse_targetsにはboolを指定してください")
-        if self._disposed or self._mode != "values":
+        if not self.is_scene_monitoring or self._mode != "values":
             return
         self.state_edit_session.finish()
         if reuse_targets and not self.value_edit_session.is_editing:
@@ -490,7 +533,11 @@ class ChannelBoxController(qt.QObject):
             self.value_edit_session.finish()
         finally:
             self._retain_bulk_value_targets = False
-        if retain_targets and self._bulk_numeric_keys is not None:
+        if (
+            retain_targets
+            and self.is_scene_monitoring
+            and self._bulk_numeric_keys is not None
+        ):
             self._bulk_value_timer.start()
         else:
             self._discard_bulk_value_cache()
@@ -502,7 +549,7 @@ class ChannelBoxController(qt.QObject):
 
     def _on_time_changed(self, *_args: object) -> None:
         """時刻が変わると旧時刻の入力を終了し、同時刻の再評価は維持する。"""
-        if self._disposed:
+        if not self.is_scene_monitoring:
             return
         current = oma.MAnimControl.currentTime().asUnits(om.MTime.kSeconds)
         if current == self._current_time_seconds:
@@ -516,7 +563,7 @@ class ChannelBoxController(qt.QObject):
 
     def _finish_state_edit(self) -> None:
         """なぞり操作で保留したフィルターを、操作終了後にまとめて反映する。"""
-        if self._filter_refresh_pending and not self._disposed:
+        if self._filter_refresh_pending and self.is_scene_monitoring:
             self._timer.start(0)
 
     @property
@@ -526,14 +573,15 @@ class ChannelBoxController(qt.QObject):
 
     def _queue_rebuild(self, *_args: object) -> None:
         """古い対象への入力を終了して、構成の再取得を予約する。"""
-        if self._disposed:
+        if not self.is_scene_monitoring:
             return
         self._dispose_rows()
-        self._timer.start(0)
+        if self.is_scene_monitoring:
+            self._timer.start(0)
 
     def _on_undo_redo(self, *_args: object) -> None:
         """旧入力を止め、Undo後の構成が変わった場合だけ行を作り直す。"""
-        if self._disposed:
+        if not self.is_scene_monitoring:
             return
         # 中断通知から再入した入力も、構成確認が終わるまで受け付けない
         self._undo_refresh_pending = True
@@ -544,19 +592,19 @@ class ChannelBoxController(qt.QObject):
 
     def _on_selection_changed(self, *_args: object) -> None:
         """選択が切り替わった時点でノード名の未確定入力を止める。"""
-        if self._disposed:
+        if not self.is_scene_monitoring:
             return
         self.selection_invalidated.emit()
         self._queue_rebuild()
 
     def _before_scene(self, *_args: object) -> None:
         """scene切替前に古い対象と連続編集中のUndoを解放する。"""
-        if self._disposed:
+        if not self.is_scene_monitoring:
             return
         self.selection_invalidated.emit()
         self._timer.stop()
         self._dispose_rows()
-        self._nodes.dispose()
+        self._unwatch_nodes()
 
     def _attribute_changed(
         self,
@@ -566,7 +614,7 @@ class ChannelBoxController(qt.QObject):
         *_args: object,
     ) -> None:
         """属性構成と表示フラグの変化をまとめて確認する。"""
-        if self._disposed:
+        if not self.is_scene_monitoring:
             return
         structural = (
             om.MNodeMessage.kAttributeAdded
@@ -585,33 +633,38 @@ class ChannelBoxController(qt.QObject):
                 self._timer.start(0)
 
     def _watch_nodes(self) -> None:
-        """どのモードでも基準の名前・属性構成だけを常時監視する。"""
-        self._nodes.dispose()
-        self._nodes.deleteLater()
-        self._nodes = MayaCallbackRegistry(self)
-        for name in self.node_names[-1:]:
-            selection = om.MSelectionList()
-            selection.add(name)
-            node = selection.getDependNode(0)
-            self._nodes.register(
-                om.MNodeMessage.addAttributeChangedCallback(
-                    node, self._attribute_changed
-                )
+        """表示中の基準ノードの名前と属性構成を監視する。"""
+        self._unwatch_nodes()
+        name = self.representative_node_name
+        if name is None:
+            return
+        node = self._node_object(name)
+        nodes = self._nodes = MayaCallbackRegistry(self)
+        nodes.register(
+            om.MNodeMessage.addAttributeChangedCallback(
+                node, self._attribute_changed
             )
-            self._nodes.register(
-                om.MNodeMessage.addNameChangedCallback(
-                    node, self._queue_rebuild
-                )
+        )
+        nodes.register(
+            om.MNodeMessage.addNameChangedCallback(node, self._queue_rebuild)
+        )
+        nodes.register(
+            om.MNodeMessage.addNodePreRemovalCallback(
+                node, self._queue_rebuild
             )
-            self._nodes.register(
-                om.MNodeMessage.addNodePreRemovalCallback(
-                    node, self._queue_rebuild
-                )
-            )
+        )
+
+    def _unwatch_nodes(self) -> None:
+        """基準ノードの監視を解放する。"""
+        nodes, self._nodes = self._nodes, None
+        if nodes is not None:
+            nodes.dispose()
+            nodes.deleteLater()
 
     def _refresh_pending(self) -> None:
         """最新の構成を取得し、再構築の失敗は画面へ通知する。"""
-        if self._disposed:
+        events = self._events
+        if events is None:
             return
         if om.MGlobal.isUndoing() or om.MGlobal.isRedoing():
             # 他のcallbackがQtを進めても、構成の復元途中では作り直さない
@@ -637,6 +690,8 @@ class ChannelBoxController(qt.QObject):
                 self._undo_refresh_pending = False
                 return
             self._dispose_rows()
+            if self._events is not events:
+                return
             self.node_names = names
             self.node_ids = tuple(
                 om.MFnDependencyNode(self._node_object(name)).uuid().asString()
@@ -1150,7 +1205,7 @@ class ChannelBoxController(qt.QObject):
         if self._mode not in ("values", "states"):
             yield
             return
-        if self._disposed or self._timer.isActive():
+        if not self.is_scene_monitoring or self._timer.isActive():
             raise RuntimeError(
                 "対象が変わりました。表示更新後に操作してください"
             )
@@ -3092,9 +3147,6 @@ class ChannelBoxController(qt.QObject):
         if self._disposed:
             return
         self._disposed = True
-        self._timer.stop()
-        self._dispose_rows()
-        self._nodes.dispose()
-        self._events.dispose()
+        self._stop_scene_monitoring()
         self.state_edit_session.dispose()
         self.value_edit_session.dispose()

@@ -37,14 +37,14 @@ class ChannelBoxWindow(MayaDockableWindow):
     """Mayaへドッキングできる値入力用Window。"""
 
     def __init__(self, parent: qt.QWidget | None = None) -> None:
-        """Windowを構成し、現在の選択を表示する。"""
+        """Windowを構成し、実際に表示された時点で現在の選択と同期する。"""
         super().__init__(parent)
         self.setObjectName("bdChannelBoxWindow")
         self.setWindowTitle("bdChannelBox")
         self.resize(_INITIAL_WIDTH, 360)
         # 保存済みの狭いタブ幅で復元されても値欄とstep欄を確保する
         self.setMinimumWidth(_MINIMUM_WIDTH)
-        self.widget = ChannelBoxWidget(self)
+        self.widget = ChannelBoxWidget(self, monitor_scene_when_visible=True)
         layout = qt.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.widget)

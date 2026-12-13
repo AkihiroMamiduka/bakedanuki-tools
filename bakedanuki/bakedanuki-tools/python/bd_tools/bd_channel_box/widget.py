@@ -1261,9 +1261,15 @@ class _NodeNameLineEdit(StringLineEdit):
 class ChannelBoxWidget(qt.QWidget):
     """基準ノードの情報と、スクロール可能な属性入力欄を表示する。"""
 
-    def __init__(self, parent: qt.QWidget | None = None) -> None:
-        """画面を作成してから選択監視を開始する。"""
+    def __init__(
+        self,
+        parent: qt.QWidget | None = None,
+        *,
+        monitor_scene_when_visible: bool = False,
+    ) -> None:
+        """画面を作成し、ドック用の場合だけ表示時にシーン監視を開始する。"""
         super().__init__(parent)
+        self._monitor_scene_when_visible = monitor_scene_when_visible
         self.custom_filter_registry = CustomFilterRegistry(self)
         self._dialog_anchor = DialogAnchorTracker(self)
         self.value_filter_preferences = ValueFilterPreferences()
@@ -1562,7 +1568,9 @@ class ChannelBoxWidget(qt.QWidget):
         layout.addWidget(self.message_label)
 
         # 選択・表示更新と、ユーザーによる値変更の経路を分離する
-        self.controller = ChannelBoxController(self)
+        self.controller = ChannelBoxController(
+            self, monitor_scene=not monitor_scene_when_visible
+        )
         self.table_view.selection_changed.connect(
             self._attribute_selection_changed
         )
@@ -1806,7 +1814,8 @@ class ChannelBoxWidget(qt.QWidget):
 
     def _queue_search_filter(self, _text: str) -> None:
         """連続する文字入力を同じQt event内でまとめて表示へ反映する。"""
-        self._search_timer.start(0)
+        if self.controller.is_scene_monitoring:
+            self._search_timer.start(0)
 
     def _search_tokens(self) -> tuple[str, ...]:
         """表示中の検索欄から、大文字小文字を区別しないAND条件を返す。"""
@@ -1820,7 +1829,7 @@ class ChannelBoxWidget(qt.QWidget):
 
     def _apply_search_filter(self) -> None:
         """既存行とBindingを維持し、検索に一致するTable行だけを表示する。"""
-        if self.controller.is_disposed:
+        if not self.controller.is_scene_monitoring:
             return
         self.state_sweep.finish()
         self.lock_sweep.finish()
@@ -3599,9 +3608,19 @@ class ChannelBoxWidget(qt.QWidget):
             "対象外: " + " / ".join(excluded) if excluded else ""
         )
 
+    def showEvent(self, event: qt.QtGui.QShowEvent) -> None:
+        """ドックの内容が表示された時点で最新のシーンと同期する。"""
+        super().showEvent(event)
+        if self._monitor_scene_when_visible:
+            self.controller.set_scene_monitoring(True)
+
     def hideEvent(self, event: qt.QtGui.QHideEvent) -> None:
-        """非表示になった時点で、待機中の数値対象も解放する。"""
-        self.controller.finish_value_edit()
+        """背面タブでは監視を解除し、残っている画面更新も取り消す。"""
+        if self._monitor_scene_when_visible:
+            self.controller.set_scene_monitoring(False)
+            self._scroll_timer.stop()
+        else:
+            self.controller.finish_value_edit()
         super().hideEvent(event)
 
     def closeEvent(self, event: qt.QtGui.QCloseEvent) -> None:
