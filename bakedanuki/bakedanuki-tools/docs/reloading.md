@@ -137,6 +137,8 @@ dockの識別情報は[reopen_targets.py](../python/bd_tools/_dev/reopen_targets
 bdChannelBoxは `bd_channel_box.dispose()` を登録します。dock controllerの
 `dock_about_to_dispose` で各Binding・選択監視・開いたUndoを終了してから
 workspaceControlとWindowを破棄します。Maya側のcloseも `dock_closed` で同じ終了処理へ接続します。
+この終了処理で、`playingBack`の購読と保留中の再生停止後の同期も解除します。
+再表示したWindowは、前面に出た時点の再生状態から監視を開始するか判断します。
 `show()`とMayaの`restore()`の両方で、utilへ再表示情報を登録します。reload前に
 開いていたbdChannelBoxは自動的に再表示されるため、手動の`show()`は不要です。
 子維持・姿勢維持の独立ツールも各UI moduleの`dispose()`を登録し、開いていた
