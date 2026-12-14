@@ -1,33 +1,34 @@
 # coding: utf-8
-"""既存のリグコントローラーをネームスペース単位で登録・選択する。"""
+"""リグごとにコントローラーを登録・整理し、Mayaで選択する。"""
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from collections import defaultdict
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from typing import cast
 
 from maya.api import OpenMaya as om
 
 from bd_util.maya.node import selected_node_names
 
-__all__ = ["ControllerEntry", "Editor"]
+from ._hierarchy import Group, Hierarchy, Registration
+
+__all__ = ["ControllerEntry", "Editor", "Group"]
 
 
 @dataclass(frozen=True)
 class ControllerEntry:
-    """選択中のリグ内でのショートネームとシーン上の存在状態。"""
+    """短名、シーン上の存在状態と、改名や移動に依存しない登録の識別子。"""
 
     name: str
     exists: bool
+    key: object = field(default_factory=object, compare=False, repr=False)
 
 
-@dataclass
-class _Registration:
-    """削除とUndoをまたいで同じ実体と最後の絶対名を追跡する。"""
-
-    name: str
-    handle: om.MObjectHandle
+def _namespace_of(name: str) -> str:
+    """ノードの絶対名から直接所属するネームスペースを取得する。"""
+    return name[1:].rpartition(":")[0] or ":"
 
 
 def _transform(name: str) -> om.MObject | None:
@@ -58,12 +59,18 @@ def _selected_transforms() -> Iterator[om.MObject]:
 
 
 class Editor:
-    """1つのMayaシーン内で、UIと独立してコントローラーの登録順を保持する。"""
+    """1つのシーン内で、UIと独立してリグごとの階層とノードを管理する。"""
 
     def __init__(self) -> None:
-        """ルートネームスペースを対象に空のリストで開始する。"""
+        """ルートネームスペースを対象に空の階層で開始する。"""
         self._namespace = ":"
-        self._controllers: list[_Registration] = []
+        self._trees: defaultdict[str, Hierarchy] = defaultdict(Hierarchy)
+        self._handles: dict[Registration, om.MObjectHandle] = {}
+
+    @property
+    def _tree(self) -> Hierarchy:
+        """現在のリグの階層を取得する。"""
+        return self._trees[self._namespace]
 
     @property
     def namespace(self) -> str:
@@ -76,11 +83,13 @@ class Editor:
         available = {
             name[1:] for name in names if name not in (":UI", ":shared")
         }
-        for entry in self._controllers:
-            if not entry.handle.isValid():
-                namespace = entry.name[1:].rpartition(":")[0]
-                if namespace:
-                    available.add(namespace)
+        for namespace, tree in self._trees.items():
+            if (
+                namespace != ":"
+                and namespace not in available
+                and tree.children()
+            ):
+                available.add(namespace)
         return (":", *sorted(available))
 
     def set_namespace(self, namespace: str) -> None:
@@ -90,17 +99,17 @@ class Editor:
             raise ValueError(f"対象のネームスペースがありません: {namespace}")
         self._namespace = target
 
-    def _in_namespace(self, name: str) -> bool:
-        """絶対名が示すノードが現在のリグに直接所属するかを返す。"""
-        return (name[1:].rpartition(":")[0] or ":") == self._namespace
-
-    def _qualified(self, name: str) -> str:
+    def _qualified(self, name: object) -> str:
         """リグ内の短名または名前空間付きの指定を絶対名に揃える。"""
+        if not isinstance(name, str):
+            raise TypeError(
+                "ノード名は文字列で指定し、リストは*で展開してください"
+            )
         if not name or any(char in name for char in "|.*?[]"):
             raise ValueError(f"コントローラーの短名を指定してください: {name}")
         if ":" in name:
             absolute = ":" + name.removeprefix(":")
-            if not self._in_namespace(absolute):
+            if _namespace_of(absolute) != self._namespace:
                 raise ValueError(f"別のネームスペースの指定です: {name}")
             return absolute
         if self._namespace == ":":
@@ -109,66 +118,172 @@ class Editor:
 
     def refresh_names(self) -> None:
         """改名直後の削除に備え、存在する登録の絶対名を記録する。"""
-        for entry in self._controllers:
-            if entry.handle.isValid():
-                entry.name = _absolute_name(entry.handle.object())
+        outgoing: defaultdict[str, set[Registration]] = defaultdict(set)
+        incoming: defaultdict[str, list[Registration]] = defaultdict(list)
+        for entry, handle in self._handles.items():
+            if not handle.isValid():
+                continue
+            name = _absolute_name(handle.object())
+            if name == entry.name:
+                continue
 
-    def _registered(self) -> dict[str, _Registration]:
+            old = _namespace_of(entry.name)
+            new = _namespace_of(name)
+            if old != new:
+                outgoing[old].add(entry)
+                incoming[new].append(entry)
+            entry.name = name
+
+        # 名前空間をまたぐ変更だけをまとめ、元のリグでの所属をUndo用に保つ
+        for source, removed in outgoing.items():
+            self._trees[source].detach(removed)
+        for target, added in incoming.items():
+            self._trees[target].restore(added)
+
+    def _registered(self) -> dict[str, Registration]:
         """現在のリグの登録を、改名と欠損からの復帰を反映して返す。"""
         self.refresh_names()
-        live = {
-            entry.name for entry in self._controllers if entry.handle.isValid()
-        }
-        current: dict[str, _Registration] = {}
-        for entry in self._controllers:
-            if not self._in_namespace(entry.name):
-                continue
-            if not entry.handle.isValid():
+        rows = tuple(self._tree.registrations())
+        live = {row.name for row in rows if self._handles[row].isValid()}
+        current: dict[str, Registration] = {}
+        for entry in rows:
+            if not self._handles[entry].isValid():
                 # 別の登録が一時的に欠損名を使っていてもUndo用の行を失わない
                 if entry.name in live:
                     continue
                 replacement = _transform(entry.name)
                 if replacement is not None:
-                    entry.handle = om.MObjectHandle(replacement)
+                    self._handles[entry] = om.MObjectHandle(replacement)
             current[entry.name] = entry
         return current
 
-    def entries(self) -> tuple[ControllerEntry, ...]:
-        """編集中のリグにある登録と欠損行を登録順に返す。"""
-        return tuple(
-            ControllerEntry(name.rpartition(":")[2], entry.handle.isValid())
-            for name, entry in self._registered().items()
+    def _snapshot(self, entry: Registration) -> ControllerEntry:
+        """ツリー上の登録を公開用の短名と存在状態に変換する。"""
+        return ControllerEntry(
+            entry.name.rpartition(":")[2],
+            self._handles[entry].isValid(),
+            entry.key,
         )
 
-    def add_controllers(self, node_names: Sequence[str]) -> None:
+    def entries(self) -> tuple[ControllerEntry, ...]:
+        """編集中のリグにある登録と欠損行をツリー順に返す。"""
+        return tuple(
+            self._snapshot(row) for row in self._registered().values()
+        )
+
+    def children(
+        self, *, parent: Group | None = None
+    ) -> tuple[Group | ControllerEntry, ...]:
+        """指定した親の直下にあるグループと登録を並び順どおりに返す。"""
+        current = self._registered()
+        return tuple(
+            row if isinstance(row, Group) else self._snapshot(row)
+            for row in self._tree.children(parent)
+            if isinstance(row, Group) or current.get(row.name) is row
+        )
+
+    def add_controllers(
+        self, *node_names: str, parent: Group | None = None
+    ) -> None:
         """指定したリグ内のtransform系を追加する。全件の確認後に登録を確定する。"""
         current = self._registered()
-        additions: dict[str, _Registration] = {}
+        additions: dict[Registration, om.MObjectHandle] = {}
         for name in node_names:
             absolute = self._qualified(name)
             node = _transform(absolute)
             if node is None or not om.MFnDagNode(node).hasUniqueName():
                 raise ValueError(f"transform系ノードを特定できません: {name}")
             if absolute not in current:
-                additions[absolute] = _Registration(
-                    absolute, om.MObjectHandle(node)
-                )
-        self._controllers.extend(additions.values())
+                entry = Registration(absolute)
+                current[absolute] = entry
+                additions[entry] = om.MObjectHandle(node)
+        self._tree.append(additions, parent)
+        self._handles.update(additions)
 
-    def add_selection(self) -> None:
+    def add_selection(self, *, parent: Group | None = None) -> None:
         """Mayaで選択した対象リグのtransform系だけを選択順で登録する。"""
-        names = tuple(_absolute_name(node) for node in _selected_transforms())
-        self.add_controllers(
-            [name for name in names if self._in_namespace(name)]
-        )
+        names = (_absolute_name(node) for node in _selected_transforms())
+        targets = [
+            name for name in names if _namespace_of(name) == self._namespace
+        ]
+        self.add_controllers(*targets, parent=parent)
 
-    def remove_controllers(self, names: Sequence[str]) -> None:
+    def remove_controllers(self, *node_names: str) -> None:
         """シーンのノードを維持して対象リグの登録を解除する。"""
         self.refresh_names()
-        removed = {self._qualified(name) for name in names}
-        self._controllers = [
-            entry for entry in self._controllers if entry.name not in removed
-        ]
+        names = {self._qualified(name) for name in node_names}
+        # 改名先と同名の欠損行も外し、解除したノードの再捕捉を防ぐ
+        removed = [entry for entry in self._handles if entry.name in names]
+        self._tree.remove(removed)
+        for row in removed:
+            del self._handles[row]
+
+    def create_group(
+        self, name: str | None = None, *, parent: Group | None = None
+    ) -> Group:
+        """最上位または指定した親の末尾に空のグループを作成する。"""
+        return self._tree.create(name, parent)
+
+    def rename_group(self, group: Group, name: str) -> None:
+        """グループの位置と内部の項目を保って名前を変更する。"""
+        self._tree.validate(group)
+        group.rename(name)
+
+    def _resolve(
+        self, items: tuple[str | Group, ...]
+    ) -> Iterator[Registration | Group]:
+        """指定順に現在のリグ内の登録とグループを特定する。"""
+        current = self._registered()
+        for item in items:
+            if isinstance(item, Group):
+                self._tree.validate(item)
+                yield item
+            else:
+                row = current.get(self._qualified(item))
+                if row is None:
+                    raise ValueError(f"未登録のコントローラーです: {item}")
+                yield row
+
+    def group_items(
+        self, *items: str | Group, name: str | None = None
+    ) -> Group:
+        """選択項目を新しい親にまとめる。項目がない場合は最上位に作成する。"""
+        return self._tree.group(self._resolve(items), name)
+
+    def move_items(
+        self,
+        *items: str | Group,
+        parent: Group | None = None,
+        index: int | None = None,
+    ) -> None:
+        """対象を取り除いた後の指定位置に挿入する。位置の省略時は末尾に移す。"""
+        self._tree.move(self._resolve(items), parent, index)
+
+    def ungroup(self, *groups: Group) -> None:
+        """コントローラーの登録を維持して指定したグループを解除する。"""
+        self._tree.ungroup(groups)
+
+    def _targets(
+        self, items: tuple[str | Group, ...]
+    ) -> Iterator[Registration]:
+        """個別指定とグループ配下を展開し、有効な登録を最初の出現順に返す。"""
+        seen: set[Registration] = set()
+        for item in self._resolve(items):
+            rows = (
+                self._tree.registrations(item)
+                if isinstance(item, Group)
+                else (item,)
+            )
+            for row in rows:
+                if row not in seen and self._handles[row].isValid():
+                    seen.add(row)
+                    yield row
+
+    def controller_names(self, *items: str | Group) -> tuple[str, ...]:
+        """Mayaの選択を変更せずに指定項目の編集対象を短名で取得する。"""
+        return tuple(
+            row.name.rpartition(":")[2] for row in self._targets(items)
+        )
 
     def selected_names(self) -> tuple[str, ...]:
         """Maya選択と対象リグの登録の共通部分を選択順で返す。"""
@@ -177,19 +292,15 @@ class Editor:
         for node in _selected_transforms():
             name = _absolute_name(node)
             entry = current.get(name)
-            if entry is not None and entry.handle.object() == node:
+            if entry is not None and self._handles[entry].object() == node:
                 selected.append(name.rpartition(":")[2])
         return tuple(selected)
 
-    def select_controllers(self, names: Sequence[str]) -> None:
-        """登録したコントローラーでMayaの選択を置き換える。空なら選択を解除する。"""
-        current = self._registered()
+    def select_controllers(self, *items: str | Group) -> None:
+        """有効な指定項目でMayaの選択を置き換える。空なら選択を解除する。"""
         selection = om.MSelectionList()
-        for name in names:
-            entry = current.get(self._qualified(name))
-            if entry is None or not entry.handle.isValid():
-                raise ValueError(f"選択できないコントローラーです: {name}")
-            selection.add(om.MDagPath.getAPathTo(entry.handle.object()))
+        for row in self._targets(items):
+            selection.add(om.MDagPath.getAPathTo(self._handles[row].object()))
 
         # 行の選択変更とクリックが続いても同じ操作をUndoに重複させない
         active = om.MGlobal.getActiveSelectionList()

@@ -213,7 +213,7 @@ bd_rotation_preserving_pose.show("rotate")
 
 `bakedanuki > tools > bdCtrlShpEditor`から開き、対象のネームスペースを選びます。
 Mayaで既存のtransformやjointを選び、「選択を登録」でリストに追加します。
-第1段階ではリグごとの登録・解除、複数選択、Mayaとの選択同期、改名・削除・Undoへの追従を利用できます。
+リグごとの登録・解除、複数選択、Mayaとの選択同期、改名・削除・Undoへの追従を利用できます。
 
 ```python
 from bd_tools import bd_ctrl_shp_editor
@@ -221,8 +221,9 @@ from bd_tools import bd_ctrl_shp_editor
 window = bd_ctrl_shp_editor.show()
 ```
 
-登録はウィンドウを閉じるかシーンを切り替えるまで有効です。UIを開かずに使う
-`Editor`の操作例と今後の仕様は[bdCtrlShpEditor](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md)にまとめています。
+登録はウィンドウを閉じるかシーンを切り替えるまで有効です。Pythonの`Editor`では、
+UIを開かずにグループ階層や並び順を編集できます。現在のリストにはコントローラーだけが並びます。
+[Pythonでのグループ操作](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#pythonでのグループ操作)に使用例があります。
 
 ## Verification
 

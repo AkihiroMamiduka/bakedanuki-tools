@@ -4,9 +4,9 @@
 from importlib import import_module
 from typing import TYPE_CHECKING, cast
 
-from . import icon
-
 if TYPE_CHECKING:
+    from . import icon
+    from ._hierarchy import Group
     from .editor import ControllerEntry, Editor
     from .ui import WORKSPACE_CONTROL_NAME, close, dispose, restore, show
     from .window import CtrlShpEditorWindow
@@ -15,6 +15,7 @@ __all__ = [
     "ControllerEntry",
     "CtrlShpEditorWindow",
     "Editor",
+    "Group",
     "WORKSPACE_CONTROL_NAME",
     "close",
     "dispose",
@@ -26,11 +27,15 @@ __all__ = [
 
 def __getattr__(name: str) -> object:
     """スクリプトからの利用時にはUIを読み込まず、公開名ごとに解決する。"""
-    if name in {"ControllerEntry", "Editor"}:
+    if name == "icon":
+        return import_module(".icon", __name__)
+    if name == "Group":
+        module_name = "._hierarchy"
+    elif name in {"ControllerEntry", "Editor"}:
         module_name = ".editor"
     elif name == "CtrlShpEditorWindow":
         module_name = ".window"
-    elif name in __all__ and name != "icon":
+    elif name in __all__:
         module_name = ".ui"
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`の`Editor.add_controllers()`、`select_controllers()`、`remove_controllers()`は
+  操作対象を可変長位置引数で受け取ります。リストを直接渡す呼び出しは変更が必要です。
+  `editor.add_controllers(ctrls)`は`editor.add_controllers(*ctrls)`に、
+  `editor.select_controllers(["arm"])`は`editor.select_controllers("arm")`に、
+  `editor.remove_controllers(ctrls)`は`editor.remove_controllers(*ctrls)`に書き換えてください。
+  `entries()`はグループ階層をたどった順でコントローラーを返します。設定とシーンの移行は不要です。
 - bdChannelBoxはアニメーション再生中、再生直前の表示を保って属性の監視と編集を休止する。
   再生が止まると、前面にあるときだけ停止フレームの値と現在の選択を同期する。
 - bdChannelBoxの下部の通知欄を廃止し、属性一覧の高さを確保する。操作の失敗と報告対象の
@@ -221,6 +227,9 @@
 
 ### Added
 
+- `bdCtrlShpEditor`のPython APIに`Group`とグループの作成・改名・解除、移動、並び替えを追加。
+  ネームスペースごとに階層を管理し、配下のコントローラーをまとめて選択できます。
+  現在のウィンドウにはコントローラーだけをツリー順に表示します。
 - `bdCtrlShpEditor`の第1段階を追加。既存のtransform・jointをネームスペースごとに
   登録・解除し、リストとMayaで複数選択を同期できます。ルートネームスペースは先頭の空欄で選べます。
   欠損行と改名はUndo／Redoに追従します。

@@ -166,11 +166,22 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.refresh()
 
     def _update_rows(self, entries: tuple[ControllerEntry, ...]) -> None:
-        """登録順で行を更新し、削除中の行を選択不可にする。"""
+        """ツリー順で行を更新し、削除中の行を選択不可にする。"""
         switched = self._display_namespace != self.editor.namespace
-        if not switched and entries == self._entries:
+        if (
+            not switched
+            and entries == self._entries
+            and all(
+                entry.key is old.key
+                for entry, old in zip(entries, self._entries)
+            )
+        ):
             return
         rows = self.controller_list
+        # リスト外のノードを選択中でも、並び替え前の登録を選択し続ける
+        selected = {
+            self._entries[rows.row(item)].key for item in rows.selectedItems()
+        }
         rebuild = switched or len(self._entries) != len(entries)
         if rebuild:
             rows.clear()
@@ -184,6 +195,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             if entry.exists:
                 item.setFlags(flags.ItemIsEnabled | flags.ItemIsSelectable)
                 item.setToolTip("")
+                item.setSelected(not switched and entry.key in selected)
             else:
                 item.setSelected(False)
                 item.setFlags(flags.NoItemFlags)
@@ -232,7 +244,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
 
     def _remove(self) -> None:
         """現在の選択行を登録から外す。"""
-        self.editor.remove_controllers(self._selected_rows())
+        self.editor.remove_controllers(*self._selected_rows())
         self.refresh()
 
     def _select(self) -> None:
@@ -240,7 +252,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         names = self._selected_rows()
         self.remove_button.setEnabled(bool(names))
         try:
-            self.editor.select_controllers(names)
+            self.editor.select_controllers(*names)
         except (ValueError, RuntimeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             self.refresh()

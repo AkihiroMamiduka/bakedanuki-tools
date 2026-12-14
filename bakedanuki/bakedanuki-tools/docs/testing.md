@@ -188,18 +188,39 @@ OSクリップボードを使うtestが全件実行時に失敗した場合は�
 
 ## bdCtrlShpEditorの登録と選択
 
-`tests/maya/test_bd_ctrl_shp_editor.py`で、Python APIとウィンドウからの登録・解除を確認します。
+工程2-1のグループ管理は、階層の規則とMaya上の挙動を分けて確認します。
+
+- `tests/unit/test_bd_ctrl_shp_editor_hierarchy.py`は、空グループの採番、共通の親への
+  グループ化、親子を含む並び替えと解除を検証します。循環、範囲外の挿入、同名グループの
+  衝突で操作を中止したときは、元の階層と順番が残ることも確認します。
+- `tests/maya/test_bd_ctrl_shp_editor.py`では、グループ操作がDAG、選択、Undo履歴を
+  変えないこと、明示的な一括選択で重複と欠損を除くこと、別のリグや編集インスタンスの
+  グループを区別することを検証します。別の名前空間への改名のUndo、欠損行と重なった
+  名前の登録解除、リスト外のノードを選択中の並び替えも対象です。
+- `tests/typecheck/bd_ctrl_shp_editor_contract.py`は、可変長引数、グループの操作と
+  取得、コントローラーの登録情報の型を確認します。
+
+ウィンドウではPython APIと同じ登録・解除を確認します。
 先頭の空欄でルート（`:`）を選べることと、`Root`という名前のネームスペースとの切替を確認します。
 ルートと入れ子のネームスペースに同名のtransformを用意し、jointを含む複数選択の同期、
 リスト外のノードを選択したときの行選択の維持、改名・削除・Undo／Redoへの追従を検証します。
 新規シーンへの切替と、表示更新を予約したまま閉じた場合も確認します。
 
 ```powershell
-.\scripts\test-maya2025.cmd -UtilRoot ..\bakedanuki-util -k test_bd_ctrl_shp_editor -q
+.\scripts\test-unit.cmd -k test_bd_ctrl_shp_editor -q
+.\scripts\test-maya-all.cmd -k test_bd_ctrl_shp_editor -q
+.\scripts\typecheck.cmd
 ```
 
 メニューからの起動とreload後の再表示は、Maya本体の`scripts/test_menu_maya.py`で
 `--phase initial`を指定して確認します。
+
+### 工程2-1の検証結果（2026-12-14）
+
+単体テスト全268件（階層操作4件を含む）と、Maya 2025 / 2026 / 2027の
+`test_bd_ctrl_shp_editor.py`各15件が通過しました。3バージョンのPyrightとBlackの
+チェックも通過しました。Maya 2025の`mayapy`では[使い方](bd_ctrl_shp_editor.md)の
+Python例3件を実行し、ツールのUIを読み込まずに登録・並び替え・一括選択を確認しました。
 
 ### 第1段階の検証結果（2026-12-14）
 

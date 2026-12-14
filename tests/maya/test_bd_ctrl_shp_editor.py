@@ -1,5 +1,5 @@
 # coding: utf-8
-"""コントローラーの登録範囲、双方向選択、シーン変更への追従を検証する。"""
+"""コントローラーのグループ管理、双方向選択、シーン変更への追従を検証する。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,11 @@ from typing import cast
 import pytest
 from maya import cmds
 
-from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, Editor
+from bd_tools.bd_ctrl_shp_editor import (
+    ControllerEntry,
+    CtrlShpEditorWindow,
+    Editor,
+)
 from bd_util.ui import qt
 
 
@@ -64,7 +68,7 @@ def test_editor_namespace_and_selection() -> None:
     assert {":", "Rig", "Rig:Sub"}.issubset(editor.namespaces())
     cmds.select("arm", "armMatrix", "Rig:arm", "hand", replace=True)
     editor.add_selection()
-    editor.add_controllers(["arm"])
+    editor.add_controllers("arm")
     assert [row.name for row in editor.entries()] == ["arm", "hand"]
 
     # 子の名前空間も完全一致で区別し、短名から正しい実体を選択する
@@ -73,13 +77,13 @@ def test_editor_namespace_and_selection() -> None:
     editor.add_selection()
     assert editor.selected_names() == ("arm",)
     editor.set_namespace("Rig:Sub")
-    editor.add_controllers(["arm"])
+    editor.add_controllers("arm")
     assert editor.selected_names() == ()
-    editor.select_controllers(["arm"])
+    editor.select_controllers("arm")
     assert cmds.ls(selection=True) == ["Rig:Sub:arm"]
 
     # 登録解除は他の名前空間の登録やシーンのノードに影響しない
-    editor.remove_controllers(["arm"])
+    editor.remove_controllers("arm")
     assert not editor.entries()
     assert cmds.objExists("Rig:Sub:arm")
     editor.set_namespace("Rig")
@@ -88,10 +92,93 @@ def test_editor_namespace_and_selection() -> None:
     assert [row.name for row in editor.entries()] == ["arm", "hand"]
 
 
+def test_group_edits_leave_maya_unchanged() -> None:
+    """グループ操作はMayaのDAG、選択、Undo履歴を変えない。"""
+    editor = Editor()
+    cmds.select("armMatrix", replace=True)
+    before = cmds.ls(long=True)
+    cmds.flushUndo()
+
+    # グループ単体を選んで親を作り、子の先頭に別の登録を移す
+    names = ["arm", "hand"]
+    editor.add_controllers(*names)
+    left = editor.group_items("arm", name="L")
+    arm = editor.group_items(left, name="Arm")
+    editor.move_items("hand", parent=left, index=0)
+    editor.rename_group(left, "左")
+    assert left.name == "左"
+    assert editor.children(parent=arm) == (left,)
+    assert [row.name for row in editor.entries()] == ["hand", "arm"]
+
+    # 親だけを解除し、子グループの中身をまとめて登録解除する
+    editor.ungroup(arm)
+    assert editor.children() == (left,)
+    editor.remove_controllers(*names)
+    assert editor.children(parent=left) == ()
+    assert cmds.ls(long=True) == before
+    assert cmds.ls(selection=True) == ["armMatrix"]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_group_scope_and_registration() -> None:
+    """同じ名前のグループと登録をリグごとに分離し、別の編集対象を拒否する。"""
+    editor = Editor()
+    root = editor.create_group("Arm")
+    cmds.select("arm", "Rig:arm", "armMatrix", replace=True)
+    editor.add_selection(parent=root)
+    editor.add_controllers("arm")
+    assert editor.children() == (root,)
+    assert editor.children(parent=root) == (ControllerEntry("arm", True),)
+
+    # リグ外や別のEditorに属するグループには登録できない
+    editor.set_namespace("Rig")
+    rig = editor.create_group("Arm")
+    other = Editor()
+    other.set_namespace("Rig")
+    for foreign in (root, other.create_group("Arm")):
+        with pytest.raises(ValueError):
+            editor.add_controllers("arm", parent=foreign)
+    assert editor.entries() == ()
+    editor.add_controllers("arm", parent=rig)
+    editor.select_controllers(rig)
+    assert cmds.ls(selection=True) == ["Rig:arm"]
+    editor.set_namespace(":")
+    editor.select_controllers(root)
+    assert cmds.ls(selection=True) == ["arm"]
+
+
+def test_group_selection_tracks_identity_and_excludes_missing() -> None:
+    """親子の混在選択で重複と欠損を除外し、Undo後も同じ階層で復帰する。"""
+    editor = Editor()
+    arm = editor.create_group("Arm")
+    left = editor.create_group("L", parent=arm)
+    editor.add_controllers("arm", "hand", parent=left)
+    cmds.createNode("transform", name="foot", skipSelect=True)
+    editor.add_controllers("foot")
+    cmds.rename("arm", "upperArm")
+    assert editor.controller_names(arm, left, "hand") == ("upperArm", "hand")
+
+    # 欠損行を残し、有効な子とグループ外の単独指定を選ぶ
+    cmds.delete("upperArm")
+    assert editor.children(parent=left) == (
+        ControllerEntry("upperArm", False),
+        ControllerEntry("hand", True),
+    )
+    editor.select_controllers(arm, left, "hand", "foot")
+    assert cmds.ls(selection=True) == ["hand", "foot"]
+
+    # 選択、削除、改名を順に戻す
+    cmds.undo()
+    cmds.undo()
+    assert editor.controller_names(left) == ("upperArm", "hand")
+    cmds.undo()
+    assert editor.controller_names(left) == ("arm", "hand")
+
+
 def test_editor_reads_current_identity() -> None:
     """スクリプト単体でも改名・削除・Undo直後に現在の状態を取得する。"""
     editor = Editor()
-    editor.add_controllers(["arm"])
+    editor.add_controllers("arm")
     cmds.rename("arm", "upperArm")
     assert editor.entries()[0].name == "upperArm"
     cmds.delete("upperArm")
@@ -102,10 +189,44 @@ def test_editor_reads_current_identity() -> None:
     assert editor.entries()[0].name == "arm"
 
 
+def test_namespace_rename_restores_group_on_undo() -> None:
+    """別リグに移した登録のUndoで元のグループと順番を復元する。"""
+    editor = Editor()
+    group = editor.create_group("Arm")
+    editor.add_controllers("arm", "hand", parent=group)
+    cmds.undoInfo(openChunk=True)
+    try:
+        cmds.rename("arm", ":Rig:elbow")
+        cmds.rename("hand", ":Rig:wrist")
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    assert editor.controller_names(group) == ()
+    editor.set_namespace("Rig")
+    assert editor.children() == (
+        ControllerEntry("elbow", True),
+        ControllerEntry("wrist", True),
+    )
+    cmds.undo()
+    editor.set_namespace(":")
+    assert editor.controller_names(group) == ("arm", "hand")
+    assert editor.children() == (group,)
+
+
+def test_unregister_with_shadowed_name() -> None:
+    """欠損中の名前と改名後の名前が重なっても登録解除した行を復活させない。"""
+    editor = Editor()
+    editor.add_controllers("arm", "hand")
+    cmds.delete("arm")
+    cmds.rename("hand", "arm")
+    editor.remove_controllers("arm")
+    assert editor.entries() == ()
+    assert cmds.objExists("arm")
+
+
 def test_rename_to_missing_name_preserves_undo() -> None:
     """別の登録が一時的に欠損行と同名になっても両方の実体を追跡する。"""
     editor = Editor()
-    editor.add_controllers(["arm", "hand"])
+    editor.add_controllers("arm", "hand")
     cmds.delete("arm")
     cmds.rename("hand", "arm")
     assert editor.entries()[0].exists
@@ -121,7 +242,7 @@ def test_reject_ambiguous_names_before_registering() -> None:
     cmds.createNode("transform", name="arm", parent=group)
     editor = Editor()
     with pytest.raises(ValueError):
-        editor.add_controllers(["hand", "arm"])
+        editor.add_controllers("hand", "arm")
     assert editor.entries() == ()
 
 
@@ -156,6 +277,22 @@ def test_list_selection_sync(window: CtrlShpEditorWindow) -> None:
     _events()
     assert rows.count() == 0
     assert cmds.objExists("arm") and cmds.objExists("hand")
+
+
+def test_group_reorder_with_external_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Mayaでリスト外を選択中に並び替えても元のコントローラーを選択する。"""
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    cmds.select("armMatrix", replace=True)
+    window.editor.move_items("arm")
+    window.refresh()
+    rows = window.controller_list
+    assert rows.item(1).text() == "arm"
+    assert [row.text() for row in rows.selectedItems()] == ["arm"]
+    assert cmds.ls(selection=True) == ["armMatrix"]
 
 
 def test_root_namespace_label(window: CtrlShpEditorWindow) -> None:

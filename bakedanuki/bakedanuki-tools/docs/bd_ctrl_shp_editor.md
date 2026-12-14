@@ -5,11 +5,11 @@
 適用できるようにします。
 
 **開発状態（2026-12-14）**　[開発計画](roadmap.md#bdctrlshpeditorの開発計画)の
-第1段階として、ネームスペースの切替、登録・解除、複数選択とMayaとの同期を実装しました。
-[第2段階のツリー管理](#第2段階のツリー管理)は設計済みで、実装は未着手です。
-本体の操作は第3段階以降、シーンへの保存は第7段階で扱います。
+工程2-1まで実装しました。[Pythonでのグループ操作](#pythonでのグループ操作)を利用できます。
+現在のウィンドウにはコントローラーだけをツリー順に表示します。グループ行の表示や
+ツリー操作は工程2-2以降、本体の操作は第3段階以降、シーンへの保存は第7段階で扱います。
 
-## 第1段階の使い方
+## 登録と選択の使い方
 
 1. Mayaの`bakedanuki > tools > bdCtrlShpEditor`から開きます。初回は浮動表示で、
    Mayaにドッキングできます。再度開くと同じウィンドウを前面に表示します。
@@ -46,14 +46,18 @@ print(editor.selected_names())
 
 ```python
 editor.set_namespace("Rig")
-editor.add_controllers(["L_arm_ctrl", "R_arm_ctrl"])
-editor.select_controllers(["L_arm_ctrl", "R_arm_ctrl"])
-editor.remove_controllers(["R_arm_ctrl"])
+ctrls = ["L_arm_ctrl", "R_arm_ctrl"]
+editor.add_controllers(*ctrls)
+editor.select_controllers("L_arm_ctrl", "R_arm_ctrl")
+editor.remove_controllers("R_arm_ctrl")
 editor.set_namespace(":")
 ```
 
+工程2-1から`add_controllers()`、`select_controllers()`、`remove_controllers()`は
+対象を可変長位置引数で受け取ります。リストは`*ctrls`のように展開してください。
 `namespace`はルートで`":"`、それ以外は`"Rig:Sub"`のような文字列です。
-`entries()`は短名の`name`と存在状態の`exists`を持つ`ControllerEntry`のタプルを登録順で返します。
+`entries()`は短名の`name`と存在状態の`exists`を持つ`ControllerEntry`のタプルをツリー順で返します。
+各登録の`key`は改名や並び替えの前後で同じ行を識別するための一時的な値です。
 `selected_names()`はMayaの現在選択と有効な登録の共通部分を返します。
 `add_controllers()`は全対象が現在のリグで一意なtransform系と確認できた時点で追加します。
 
@@ -126,12 +130,61 @@ Mayaで選択したtransform系ノードを登録します。第2段階でグル
 
 ## 第2段階のツリー管理
 
-第1段階のリストをツリーに置き換えます。ネームスペースごとにグループ階層と並び順を持ち、
-MayaのDAG階層やOutlinerの順序は変えません。グループを作成してもシーンにノードは増えません。
+ネームスペースごとにグループ階層と並び順を持ち、MayaのDAG階層やOutlinerの順序は変えません。
+グループを作成してもシーンにノードは増えません。
 第2段階では構成を`Editor`内に保持し、グループ編集をMayaのUndo履歴に追加しません。
 ツール独自のUndo／Redoは保留します。
 
-### グループの作成と登録位置
+### Pythonでのグループ操作
+
+ルートネームスペースに既存のコントローラーがある場合の例です。左腕の3つを
+`Arm`の子グループにまとめ、手首を先頭に移動してから左腕全体を選択します。
+
+```python
+from bd_tools import bd_ctrl_shp_editor
+
+editor = bd_ctrl_shp_editor.Editor()
+arm = editor.create_group("Arm")
+ctrls = ["L_shoulder_ctrl", "L_elbow_ctrl", "L_wrist_ctrl"]
+editor.add_controllers(*ctrls, parent=arm)
+left = editor.group_items(*ctrls, name="L")
+editor.move_items("L_wrist_ctrl", parent=left, index=0)
+
+print(editor.children(parent=arm))
+print(editor.controller_names(arm))
+editor.select_controllers(arm)
+```
+
+`arm`と`left`は`bd_ctrl_shp_editor.Group`です。名前は読み取り専用の`name`で取得し、
+`editor.rename_group(left, "Left")`で変更できます。グループ自身の`left.rename("Left")`でも
+所属先の名前を検証します。改名や移動後も同じインスタンスを使います。`Editor`の操作に
+別の`Editor`や別のネームスペースのグループ、解除済みのグループは指定できません。
+
+| 操作 | 動作 |
+| --- | --- |
+| `create_group("L", parent=arm)` | 空の子グループを作成。名前の省略時は自動採番 |
+| `add_controllers(*ctrls, parent=arm)`、`add_selection(parent=arm)` | 指定した名前またはMayaの選択から追加。登録済みの項目は現在の所属を維持 |
+| `group_items(*items, name="Arm")` | 既存の項目をツリー順にまとめて親グループを作成。対象の省略時は最上位に空のグループを作成 |
+| `move_items(*items, parent=arm, index=0)` | 移動する項目を取り除いた後の挿入先を0始まりで指定。`index`の省略時は末尾 |
+| `ungroup(*groups)` | グループを解除し、その位置に直下の項目を順に移動。登録は維持 |
+| `children(parent=arm)` | 直下の`Group`と`ControllerEntry`を並び順どおりにタプルで取得。欠損行も含む |
+| `controller_names(*items)` | 指定順に有効な短名を取得。グループ配下はツリー順にたどり、重複と欠損を除外 |
+| `select_controllers(*items)` | 指定した項目からコントローラーを重複なくMayaで選択。引数なしで選択を解除 |
+
+`parent`は省略すると最上位を指します。`*items`にはコントローラー名と`Group`を混在させられます。
+例えば`editor.controller_names(arm, "L_wrist_ctrl")`でも、左手首の名前は1回だけ返ります。
+
+異なる親の項目をまとめると、最も近い共通の親の直下に新しいグループが入ります。
+挿入位置は、ツリー上で最も上にある対象を含む枝の位置です。移動や解除で同じ親の下に
+同名グループが生じる場合や、自身の子孫への移動を指定した場合は`ValueError`で元の構成を保ちます。
+
+Mayaでコントローラーを別のネームスペースへ改名した場合、初めて移るリグでは最上位の
+末尾に登録します。改名をUndoして元のリグに戻ると、元の親と位置を復元します。
+元のグループを既に解除していれば最上位の末尾に戻します。
+
+### ツリー操作の計画（工程2-2以降）
+
+#### グループの作成と登録位置
 
 「選択を登録」「登録解除」の横にグループ作成ボタンを置き、その下に検索欄とツリーを配置します。
 グループは何階層でも作成でき、空のままでも使えます。コントローラーは最上位にも置けます。
@@ -164,7 +217,7 @@ Arm                  Group                   Arm
 例えば子に`L`と名付け、Mayaで未登録の左腕のコントローラーを選んで「選択を登録」を押すと、
 そのまま`Arm`の中の`L`に追加できます。
 
-### 名前の変更とグループ解除
+#### 名前の変更とグループ解除
 
 - 作成時は同じ親の下で重複しないように`Group`、`Group1`、`Group2`…と命名し、
   すぐに名前を編集できる状態にします。日本語や記号も使えます。空の名前は指定できません。
@@ -176,7 +229,7 @@ Arm                  Group                   Arm
 - グループを含む選択では「登録解除」を無効にします。コントローラーだけを選んだ場合は
   ボタンまたは右クリックメニューから登録を解除できます。シーンのノードは維持します。
 
-### グループ選択とMayaの同期
+#### グループ選択とMayaの同期
 
 **ツリーで選択した行**と**編集対象のコントローラー**を区別します。`Arm`を選ぶと
 ツリーでは`Arm`の行を選択したまま、Mayaでは左右の腕のコントローラーをまとめて選択します。
@@ -189,7 +242,7 @@ Arm                  Group                   Arm
 - リスト外の`multMatrix`だけを選んだときやMayaで選択を解除したときなど、
   一致する行がなければツリーの選択を維持します。
 
-### 移動と並び替え
+#### 移動と並び替え
 
 グループとコントローラーは複数まとめてドラッグできます。項目の上端・下端へのドロップで
 その前・後に挿入し、グループの中央でその中へ、ツリー下部の空白で最上位の末尾へ移動します。
@@ -198,7 +251,7 @@ Arm                  Group                   Arm
 親子を同時に選んだときは親を単位に移動し、相対順と選択を保ちます。
 移動の途中でMayaの選択を書き換えないようにします。
 
-### 検索と展開
+#### 検索と展開
 
 コントローラー名を入力すると、大文字・小文字を区別せず部分一致で絞り込みます。
 半角スペースで区切った語はすべて一致するものを表示します。例えば`L_ arm`は
@@ -216,33 +269,6 @@ Arm                  Group                   Arm
 展開用の矢印をShiftクリックすると、配下をまとめて展開・折りたたみできます。
 項目名のShiftクリックは範囲選択に使います。右クリックメニューの「すべて展開」
 「すべて折りたたむ」はツリー全体に適用します。
-
-### 第2段階のPython API案
-
-操作対象は可変長位置引数、`parent`などの設定はキーワード専用引数で受け取ります。
-第1段階の`add_controllers()`、`select_controllers()`、`remove_controllers()`も変更します。
-移行時は`editor.add_controllers(ctrls)`を`editor.add_controllers(*ctrls)`に書き換えます。
-従来のリスト形式との互換処理は設けず、実装時に移行方法をCHANGELOGに記載します。
-
-以下は第2段階で予定している呼び出し例です。グループ操作のAPI名は仮称です。
-
-```python
-from bd_tools import bd_ctrl_shp_editor
-
-editor = bd_ctrl_shp_editor.Editor()
-arm = editor.create_group("Arm")
-left = editor.create_group("L", parent=arm)
-
-editor.add_controllers("root_ctrl")
-editor.add_controllers("L_shoulder_ctrl", "L_elbow_ctrl", parent=left)
-ctrls = ["L_hand_ctrl", "L_wrist_ctrl"]
-editor.add_controllers(*ctrls, parent=left)
-editor.select_controllers(*ctrls)
-editor.remove_controllers("L_wrist_ctrl")
-```
-
-空のグループを作る`create_group()`と既存項目をまとめる`group_items()`を分けます。
-改名、解除、並び替え、移動、グループの一括選択もUIを開かずに実行できるようにします。
 
 ## シェイプの編集
 
