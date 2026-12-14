@@ -23,11 +23,13 @@ _TOOL_LABELS = (
     "bdChannelBox",
     "移動・回転をセット（子を維持）",
     "回転をセット（姿勢を維持）",
+    "bdCtrlShpEditor",
 )
 _TOOL_PACKAGES = (
     "bd_channel_box",
     "bd_child_compensated_set",
     "bd_rotation_preserving_pose",
+    "bd_ctrl_shp_editor",
 )
 _COMMAND_SHELF = "BakedanukiCommandQA"
 
@@ -49,7 +51,7 @@ def _find_labeled_menu(parent: str, label: str) -> str:
 
 
 def _menu_state() -> tuple[str, tuple[str, ...]]:
-    """共有メニューと3ツールの項目・順序を確認する。"""
+    """共有メニューと各ツールの項目・順序を確認する。"""
     from maya import cmds, mel
 
     main_window = mel.eval("$bdMenuSmokeMainWindow=$gMainWindow")
@@ -72,7 +74,7 @@ def _menu_state() -> tuple[str, tuple[str, ...]]:
     ]
     indices = [ordered_paths.index(item) for item in items]
     if indices != sorted(indices):
-        raise AssertionError("tools の3項目が指定順で並んでいません")
+        raise AssertionError("tools の項目が指定順で並んでいません")
     return root, items
 
 
@@ -146,16 +148,6 @@ def _run_in_maya() -> None:
                 """保存済みボタンをクリックし、各ツールが表示されたか確認する。"""
                 check_commands(buttons, shelf=True)
                 for button in buttons:
-                    pointer = omui.MQtUtil.findControl(button)
-                    if not pointer:
-                        raise AssertionError(
-                            f"Shelfボタンがありません: {button}"
-                        )
-                    widget = qt.wrapInstance(int(pointer), qt.QWidget)
-                    position = qt.QPointF(widget.rect().center())
-                    screen_position = qt.QPointF(
-                        widget.mapToGlobal(position.toPoint())
-                    )
                     # Maya独自のShelf widgetへ実クリックと同じマウス入力を送る
                     for event_type, buttons_state in (
                         (
@@ -167,12 +159,20 @@ def _run_in_maya() -> None:
                             qt.Qt.MouseButton.NoButton,
                         ),
                     ):
+                        # 押下でQtの参照が失効する場合も同じShelf項目から再取得する
+                        pointer = omui.MQtUtil.findControl(button)
+                        if not pointer:
+                            raise AssertionError(
+                                f"Shelfボタンがありません: {button}"
+                            )
+                        widget = qt.wrapInstance(int(pointer), qt.QWidget)
+                        center = widget.rect().center()
                         qt.QApplication.sendEvent(
                             widget,
                             qt.QtGui.QMouseEvent(
                                 event_type,
-                                position,
-                                screen_position,
+                                qt.QPointF(center),
+                                qt.QPointF(widget.mapToGlobal(center)),
                                 qt.Qt.MouseButton.LeftButton,
                                 buttons_state,
                                 qt.Qt.KeyboardModifier.NoModifier,
@@ -210,19 +210,11 @@ def _run_in_maya() -> None:
             finish(False, traceback.format_exc())
 
     def check_icons(items: tuple[str, ...], stage: str) -> None:
-        """3画像の設定と読込み、Maya表示設定ON/OFFの実画面を確認する。"""
-        from bd_tools.bd_channel_box import icon as channel_box_icon
-        from bd_tools.bd_child_compensated_set import icon as child_set_icon
-        from bd_tools.bd_rotation_preserving_pose import (
-            icon as rotation_set_icon,
-        )
+        """各画像の設定と読込み、Maya表示設定ON/OFFの実画面を確認する。"""
+        import importlib
 
-        icons = (
-            channel_box_icon,
-            child_set_icon,
-            rotation_set_icon,
-        )
-        for item, icon in zip(items, icons):
+        for item, name in zip(items, _TOOL_PACKAGES, strict=True):
+            icon = importlib.import_module(f"bd_tools.{name}.icon")
             expected = icon.MENU
             actual = cmds.menuItem(item, query=True, image=True)
             if Path(actual).resolve() != expected:
@@ -335,46 +327,28 @@ def _run_in_maya() -> None:
         qt.QTimer.singleShot(0, lambda: cmds.quit(force=True))
 
     def check_after_click() -> None:
-        """3項目のクリックで各 dockable UI が開いたことを確認する。"""
+        """各項目のクリックで対応する dockable UI が開いたことを確認する。"""
         try:
             import importlib
 
             import bd_tools
 
-            from bd_tools.bd_channel_box import (
-                WORKSPACE_CONTROL_NAME as channel_box_control,
-            )
-            from bd_tools.bd_child_compensated_set import (
-                WORKSPACE_CONTROL_NAME as child_set_control,
-            )
-            from bd_tools.bd_rotation_preserving_pose import (
-                WORKSPACE_CONTROL_NAME as rotation_set_control,
-            )
-
             # 開いたUIと遅延解決済みの公開APIもtoolsだけのreloadで置き換える
-            tool_names = (
-                "bd_channel_box",
-                "bd_child_compensated_set",
-                "bd_rotation_preserving_pose",
-            )
-            old_shows = [
-                importlib.import_module(f"bd_tools.{name}").show
-                for name in tool_names
-            ]
+            old_tools = []
+            for name in _TOOL_PACKAGES:
+                package = importlib.import_module(f"bd_tools.{name}")
+                old_tools.append(
+                    (name, package.show, package.WORKSPACE_CONTROL_NAME)
+                )
             bd_tools.reload_package()
-            for name, old_show in zip(tool_names, old_shows):
+            for name, old_show, control in old_tools:
                 package = importlib.import_module(f"bd_tools.{name}")
                 ui = importlib.import_module(f"bd_tools.{name}.ui")
                 if package.show is old_show or package.show is not ui.show:
                     raise AssertionError(f"{name} の公開showが更新されません")
-
-            for label, control in zip(
-                _TOOL_LABELS,
-                (channel_box_control, child_set_control, rotation_set_control),
-            ):
                 if not cmds.workspaceControl(control, query=True, exists=True):
                     raise AssertionError(
-                        f"{label} の WorkspaceControl がありません"
+                        f"{name} の WorkspaceControl がありません"
                     )
             root, _ = _menu_state()
             option = _find_labeled_menu(root, _OPTION_LABEL)
@@ -397,7 +371,7 @@ def _run_in_maya() -> None:
             }:
                 raise AssertionError("専用設定ファイルのOFFが不正です")
             _menu_state()
-            finish(True, "startup, three menu items, reload, click: passed")
+            finish(True, "startup, menu items, reload, click: passed")
         except Exception:
             finish(False, traceback.format_exc())
 
@@ -458,13 +432,9 @@ def _run_in_maya() -> None:
             if cmds.about(batch=True):
                 raise AssertionError("対話用 Maya ではありません")
             loaded_ui = [
-                name
-                for name in (
-                    "bd_tools.bd_channel_box.ui",
-                    "bd_tools.bd_child_compensated_set.ui",
-                    "bd_tools.bd_rotation_preserving_pose.ui",
-                )
-                if name in sys.modules
+                f"bd_tools.{name}.ui"
+                for name in _TOOL_PACKAGES
+                if f"bd_tools.{name}.ui" in sys.modules
             ]
             if loaded_ui:
                 raise AssertionError(
@@ -763,7 +733,7 @@ def _run_in_maya() -> None:
                     "切り離し側のチェック表示が更新されません"
                 )
 
-            # 切り離したtoolsから3つの公開起動入口を実行する
+            # 切り離したtoolsから各ツールの公開起動入口を実行する
             for action in torn_tools.actions():
                 action.trigger()
             qt.QApplication.processEvents()

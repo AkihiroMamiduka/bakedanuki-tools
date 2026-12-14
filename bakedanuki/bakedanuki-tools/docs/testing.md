@@ -96,7 +96,7 @@ Maya配布物でもURLを取得できることをunit testで確認していま�
 ```
 
 scene 操作、undo、Maya callback、Maya UI adapter を使う機能はこの層にテストを追加します。
-`test_tool_icons.py`は独立processで3画像の配置・PNGサイズと、util同時reloadによる
+`test_tool_icons.py`は独立processで4画像の配置・PNGサイズと、util同時reloadによる
 画像module・共通関数の更新を確認します。画像取得だけではツールのUI本体を読み込みません。
 QWidgetも同じ入口で検証できるよう、Maya初期化前にQt facadeからQApplicationを作ります。
 テストの `qt_application` fixtureはそのsession共通instanceを提供します。
@@ -112,7 +112,7 @@ Maya 本体でも操作確認します。
     --util-root D:\develop\bakedanuki_dev\bakedanuki-util
 ```
 
-既定の`bakedanuki > tools`にある3項目の表示順・クリック、メニューセット切替、同じ項目の
+既定の`bakedanuki > tools`にある4項目の表示順・クリック、メニューセット切替、同じ項目の
 再登録とreload後の再登録を確認します。各項目のクリックで対応するdockable Windowが
 開くことも確認します。専用profileにもユーザー側の
 `userSetup.py`を配置し、Module側のhookと両方が実行されたことを確認します。
@@ -124,14 +124,14 @@ Maya 本体でも操作確認します。
 reload後の再登録、表示設定の変更、tools所有項目の解除後も親と既存項目が残ることも
 確認します。
 初回起動時は各ツールのUI本体が未読込みであることも確認します。
-3ツールの起動後にtoolsだけをreloadし、開いていたWindowの復元と公開APIの切替を確認します。
-初回は標準`menuItemToShelf()`で3項目をShelfへ転送し、自己完結したコマンドと
+4ツールの起動後にtoolsだけをreloadし、開いていたWindowの復元と公開APIの切替を確認します。
+初回は標準`menuItemToShelf()`で4項目をShelfへ転送し、自己完結したコマンドと
 言語`mel`を照会して`shelf_BakedanukiCommandQA.mel`へ保存します。
 次の`shelf`起動では、メニュー自動登録OFFのまま保存ファイルを標準のShelf読込みで
-再構築し、3ボタンのクリックで各Windowが表示されることを確認します。
+再構築し、4ボタンのクリックで各Windowが表示されることを確認します。
 全Windowを閉じてtools・utilをreloadした後も、同じボタンで起動します。
 この確認だけを実行する場合は`--phase initial --phase shelf`を指定します。
-`--phase tearoff`ではrootとtoolsを実際に切り離し、3ツールの起動、設定チェックの
+`--phase tearoff`ではrootとtoolsを実際に切り離し、4ツールの起動、設定チェックの
 双方向同期、別ownerの項目維持、最後のowner解除と2種類のreloadでのWindow終了を確認します。
 切り離しWindowは`tearoff-root.png`と`tearoff-tools.png`へ保存します。
 `nested`でも入れ子のrootとtoolsの切り離しと解除時の終了を確認します。
@@ -147,7 +147,7 @@ Mayaが保存したShelfの`.mel`は、リポジトリのUTF-8ファイルと同
 照会し、保存後は標準の`loadNewShelf`で実際に読み込んで確認します。
 現行runnerの`<function`検出はバイト列で行い、UTF-8としての読込みを前提にしません。
 
-初回起動とreload後には3画像の絶対path・64px PNGの読込みと、標準の
+初回起動とreload後には4画像の絶対path・64px PNGの読込みと、標準の
 Show icons in menusのON/OFFによる表示変化も確認します。
 `icons-startup-*.png`と`icons-reloaded-*.png`を目視確認用に保存します。
 同名PNGを赤から青へ上書きし、再登録後の実画像と画像指定の解除も確認します。
@@ -185,6 +185,38 @@ OSクリップボードを使うtestが全件実行時に失敗した場合は�
 全件の順に再実行して結果を分けて記録します。Maya versionを順番に実行しても再発する場合が
 あり、単独で通過しただけでは全件成功と扱いません。原因が特定できるまでは、競合や実装の
 問題のどちらとも断定しません。
+
+## bdCtrlShpEditorの登録と選択
+
+`tests/maya/test_bd_ctrl_shp_editor.py`で、Python APIとウィンドウからの登録・解除を確認します。
+先頭の空欄でルート（`:`）を選べることと、`Root`という名前のネームスペースとの切替を確認します。
+ルートと入れ子のネームスペースに同名のtransformを用意し、jointを含む複数選択の同期、
+リスト外のノードを選択したときの行選択の維持、改名・削除・Undo／Redoへの追従を検証します。
+新規シーンへの切替と、表示更新を予約したまま閉じた場合も確認します。
+
+```powershell
+.\scripts\test-maya2025.cmd -UtilRoot ..\bakedanuki-util -k test_bd_ctrl_shp_editor -q
+```
+
+メニューからの起動とreload後の再表示は、Maya本体の`scripts/test_menu_maya.py`で
+`--phase initial`を指定して確認します。
+
+### 第1段階の検証結果（2026-12-14）
+
+Maya 2025 / 2026 / 2027の実画面で、各25項目を確認しました。ルートと別リグの同名行の
+切替、リスト外を選んだ後の同じ行の再クリック、改名・削除とUndo、登録解除、ドッキング、
+浮動表示への復帰、閉じて再表示、reloadを含みます。メニューの`initial`、`shelf`、
+`tearoff`も各バージョンで通過しました。
+
+Windows標準のQt環境での全件実行は、既存のbdChannelBoxのクリップボード関連テストで
+失敗・中断しました。Maya 2025での単独再実行では検索欄のテストが通過し、パスのコピーは
+2ケース中1件が失敗しました。`QT_QPA_PLATFORM=offscreen`での関連ファイルの再実行は
+60件成功・2件失敗、同じ設定での全件実行は3バージョンで各939件が通過しました。
+リスト行の生成処理を調整後、エディターの対象テスト各8件と上記の実画面検証を再実行しました。
+
+ルートを空欄で表示する変更後は、切替のテストを加えた各9件が3バージョンで通過しました。
+Maya 2025の実画面でも、別のリグからプルダウンの先頭の空欄をクリックして
+ルートの登録一覧に戻れることを確認しました。
 
 ## bdChannelBoxと独立ツールのMaya本体検証
 
@@ -981,7 +1013,7 @@ Maya本体でアイコンに関係する工程だけを確認する場合は、`
     --util-root ..\bakedanuki-util --phase initial
 ```
 
-この工程では専用profileを使い、メニュー表示設定ON/OFF、3ツールの起動、reload、
+この工程では専用profileを使い、メニュー表示設定ON/OFF、4ツールの起動、reload、
 同名PNGの上書きと再登録・画像指定の解除を確認します。
 出力先の`icons-startup-on.png`と`icons-reloaded-on.png`は、
 文字の読みやすさや余白を目視確認するために利用できます。

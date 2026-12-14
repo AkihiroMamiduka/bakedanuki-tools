@@ -27,6 +27,7 @@ for name in (
     "bd_channel_box",
     "bd_child_compensated_set",
     "bd_rotation_preserving_pose",
+    "bd_ctrl_shp_editor",
 ):
     package = importlib.import_module(f"bd_tools.{name}")
     old_icons.append((package.__name__, package.icon))
@@ -54,6 +55,8 @@ for name, old_icon in old_icons:
     assert package.icon.resolve_relative_path is resolve_relative_path
     assert f"{package.__name__}.ui" not in sys.modules
     assert f"{package.__name__}.dock_window" not in sys.modules
+    assert f"{package.__name__}.window" not in sys.modules
+    assert f"{package.__name__}.editor" not in sys.modules
 """
     completed = subprocess.run(
         [sys.executable, "-B", "-c", script],

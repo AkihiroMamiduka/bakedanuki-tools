@@ -24,10 +24,18 @@ ROTATION_SET_REOPEN: tuple[str, str, str, str] = (
     "show",
 )
 ROTATION_SET_CONTROL_ID = "bdRotationPreservingPoseWindow"
+CTRL_SHP_EDITOR_REOPEN: tuple[str, str, str, str] = (
+    "bd_tools",
+    "bd_ctrl_shp_editor",
+    "bd_tools.bd_ctrl_shp_editor.ui",
+    "show",
+)
+CTRL_SHP_EDITOR_CONTROL_ID = "bdCtrlShpEditorWindow"
 
 # MayaがuiScriptをまだ実行していないdockも、control名から調べられるようにする
 KNOWN_DOCK_TOOLS: tuple[tuple[tuple[str, str, str, str], str], ...] = (
     (CHANNEL_BOX_REOPEN, f"{CHANNEL_BOX_CONTROL_ID}WorkspaceControl"),
     (CHILD_SET_REOPEN, f"{CHILD_SET_CONTROL_ID}WorkspaceControl"),
     (ROTATION_SET_REOPEN, f"{ROTATION_SET_CONTROL_ID}WorkspaceControl"),
+    (CTRL_SHP_EDITOR_REOPEN, f"{CTRL_SHP_EDITOR_CONTROL_ID}WorkspaceControl"),
 )

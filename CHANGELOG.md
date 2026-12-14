@@ -221,6 +221,12 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の第1段階を追加。既存のtransform・jointをネームスペースごとに
+  登録・解除し、リストとMayaで複数選択を同期できます。ルートネームスペースは先頭の空欄で選べます。
+  欠損行と改名はUndo／Redoに追従します。
+  `bd_tools.bd_ctrl_shp_editor.Editor`はUIを開かずに利用できます。
+  登録は編集インスタンス内に保持します。起動中のMayaには`bd_tools.reload_package()`で
+  メニューを反映できます。既存設定とシーンの移行は不要です。
 - `bd_tools.help`へ変更不能な`HelpPage`、読み取り専用の`PAGES`、
   `get_url()`・`open_page()`を追加。初回読込で同梱`help/pages.json`を検証・保持し、
   URL生成・明示起動時だけ対応するutilのサイト・ブラウザーAPIを利用する。

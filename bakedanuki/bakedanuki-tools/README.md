@@ -36,9 +36,8 @@ bakedanuki/
 `bakedanuki/modules` を `MAYA_MODULE_PATH` へ追加してください。
 
 interactive Mayaの起動後、既定では上部メニューバーの`bakedanuki > tools`から
-`bdChannelBox`、「移動・回転をセット（子を維持）」、
-「回転をセット（姿勢を維持）」を開けます。各Module内の`userSetup.py`が
-メニュー登録を予約します。
+`bdChannelBox`、「移動・回転をセット（子を維持）」、「回転をセット（姿勢を維持）」、
+`bdCtrlShpEditor`を開けます。各Module内の`userSetup.py`がメニュー登録を予約します。
 `bakedanuki`全体と`tools`は、メニュー先頭の点線から独立Windowへ切り離せます。
 切り離し側からも同じツールを起動でき、起動時表示のチェックも元メニューと同期します。
 reloadで元メニューを作り直すと切り離しWindowは閉じるため、必要に応じて再度切り離してください。
@@ -76,7 +75,7 @@ Maya の再起動後にまとめて読み込まれなくなります。配布フ
 
 ## Shelf とマーキングメニュー
 
-上部メニューの3ツールには、MELからPythonの公開`show()`を呼ぶコマンドを登録しています。
+上部メニューの4ツールには、MELからPythonの公開`show()`を呼ぶコマンドを登録しています。
 Maya標準の操作でメニューからShelfへ登録すると、コマンドと言語`MEL`が引き継がれます。
 標準マーキングメニューのコマンド欄にも、各ツールの次の1行をそのまま使用できます。
 
@@ -98,10 +97,24 @@ python("import bd_tools.bd_child_compensated_set; bd_tools.bd_child_compensated_
 python("import bd_tools.bd_rotation_preserving_pose; bd_tools.bd_rotation_preserving_pose.show()");
 ```
 
+bdCtrlShpEditor
+
+```mel
+python("import bd_tools.bd_ctrl_shp_editor; bd_tools.bd_ctrl_shp_editor.show()");
+```
+
 Shelfへ直接記入する場合は、コマンドの言語を`MEL`に設定します。
 各コマンドは毎回importするため、事前のスクリプト実行やメニュー登録は不要です。
 toolsとutilがPythonから読み込める環境なら、メニュー自動登録OFFや開発reload後も使用できます。
 既に開いているWindowは、公開`show()`の仕様に従って再利用します。
+
+## bdCtrlShpEditor
+
+第1段階では、ネームスペースごとに既存のコントローラーを登録し、Mayaとリストの選択を同期できます。
+上部で対象のネームスペースを選び、Mayaでtransformやjointを選択して「選択を登録」を押します。
+ネームスペースが付いていない場合は、先頭の空欄を選びます。「登録解除」は選んだ行だけを一覧から外します。
+登録はウィンドウを閉じるかシーンを切り替えるまで有効です。
+Pythonからの利用方法と今後の計画は[bdCtrlShpEditor](docs/bd_ctrl_shp_editor.md)を参照してください。
 
 ## オンラインヘルプ
 
@@ -159,7 +172,7 @@ callback や UI など Maya 外部状態の終了処理については
 
 - [Development](docs/development.md)
 - [Architecture](docs/architecture.md)
-- [bdCtrlShpEditorの設計（実装前）](docs/bd_ctrl_shp_editor.md)
+- [bdCtrlShpEditor](docs/bd_ctrl_shp_editor.md)
 - [ヘルプ連携仕様](docs/help_integration.md)
 - [Testing](docs/testing.md)
 - [Reloading](docs/reloading.md)

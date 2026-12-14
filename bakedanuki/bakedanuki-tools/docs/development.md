@@ -129,7 +129,7 @@ toolsだけを解除・reloadしても共有rootは残るため、Maya再起動�
 ## Tool Icons
 
 各ツールの画像は`python/bd_tools/<tool_name>/icon/<tool_name>.png`に配置します。
-現在の3枚は64×64pxのPNGで、黒背景・白文字の仮デザインです。
+現在の4枚は64×64pxのPNGで、黒背景・白文字の仮デザインです。
 各ツールの`icon/__init__.py`が`MENU: Final[Path]`を公開し、同梱画像の絶対pathを解決します。
 共通処理はutilへ置き、各ツールでは次のように記述します。
 
@@ -189,8 +189,8 @@ MELコマンドを引き継ぎます。Shelfボタンの作成・保存は利用
    `source_type="mel"`を維持し、上記の[登録方針](#tool-menu-commands)に従います。
 4. `tests/typecheck/tool_icons_contract.py`、`tests/maya/test_tool_icons.py`、
    `tests/unit/test_menu.py`、`scripts/test_menu_maya.py`の対象一覧と期待値を更新します。
-   Maya本体runnerの`_TOOL_LABELS`と`_TOOL_PACKAGES`はメニューと同じ順に揃え、
-   既存3ツールを前提としたWindow確認も新しい対象へ拡張します。
+   Maya本体runnerの`_TOOL_LABELS`と`_TOOL_PACKAGES`はメニューと同じ順に揃えます。
+   runnerはこの一覧から各ツールの画像、起動コマンド、reload後のWindowを確認します。
 
 配布物にPNGが含まれることと、縮小されたメニュー上での見え方も確認します。
 検証入口と画像サイズを変更する際の注意点は、

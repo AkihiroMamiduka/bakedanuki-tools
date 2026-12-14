@@ -73,11 +73,11 @@ bool・byte／short／long・float系・enum・stringの値入力、step操作�
 今後の任意の拡張候補は[Roadmap](bakedanuki/bakedanuki-tools/docs/roadmap.md#bdchannelboxの拡張候補)にまとめています。
 
 interactive Mayaでは、上部の`bakedanuki > tools > bdChannelBox`から開けます。
-同じ`tools`メニューから「移動・回転をセット（子を維持）」と
-「回転をセット（姿勢を維持）」も単独で開けます。
-3項目はMELコマンドとしてShelfへ登録でき、標準マーキングメニューにも利用できます。
+同じ`tools`メニューから「移動・回転をセット（子を維持）」、
+「回転をセット（姿勢を維持）」、`bdCtrlShpEditor`も単独で開けます。
+各項目はMELコマンドとしてShelfへ登録でき、標準マーキングメニューにも利用できます。
 各コマンドは[起動コマンド一覧](bakedanuki/bakedanuki-tools/README.md#shelf-とマーキングメニュー)を参照してください。
-3項目には、各ツール内の`icon`フォルダに同梱したPNGを設定します。
+各項目には、ツール内の`icon`フォルダに同梱したPNGを設定します。
 表示はMayaのPreferences > Interface > Show icons in menusに従います。
 画像の配置・差し替え方法は[開発ガイド](bakedanuki/bakedanuki-tools/docs/development.md#tool-icons)を参照してください。
 起動時表示のチェックをOFFにすると、次回起動からメニューを自動登録しません。
@@ -209,6 +209,21 @@ bd_rotation_preserving_pose.show("rotate")
 
 設定先と補償先の仕様は[仕様](bakedanuki/bakedanuki-tools/docs/bd_rotation_preserving_pose.md)を参照してください。
 
+## bdCtrlShpEditor
+
+`bakedanuki > tools > bdCtrlShpEditor`から開き、対象のネームスペースを選びます。
+Mayaで既存のtransformやjointを選び、「選択を登録」でリストに追加します。
+第1段階ではリグごとの登録・解除、複数選択、Mayaとの選択同期、改名・削除・Undoへの追従を利用できます。
+
+```python
+from bd_tools import bd_ctrl_shp_editor
+
+window = bd_ctrl_shp_editor.show()
+```
+
+登録はウィンドウを閉じるかシーンを切り替えるまで有効です。UIを開かずに使う
+`Editor`の操作例と今後の仕様は[bdCtrlShpEditor](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md)にまとめています。
+
 ## Verification
 
 日常的な確認です。
@@ -273,7 +288,7 @@ bakedanuki/
 
 - [Development](bakedanuki/bakedanuki-tools/docs/development.md)
 - [Architecture](bakedanuki/bakedanuki-tools/docs/architecture.md)
-- [bdCtrlShpEditorの設計（実装前）](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md)
+- [bdCtrlShpEditor](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md)
 - [ヘルプ連携仕様](bakedanuki/bakedanuki-tools/docs/help_integration.md)
 - [Testing](bakedanuki/bakedanuki-tools/docs/testing.md)
 - [Reloading](bakedanuki/bakedanuki-tools/docs/reloading.md)

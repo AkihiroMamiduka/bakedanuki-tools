@@ -36,7 +36,7 @@ import しません。この制約により、tools は rig の導入有無に�
 - UI とユーザー操作
 - ツール固有のユースケースと設定
 - `bd_util` の汎用 API を組み合わせた Maya scene 操作
-- `tools` categoryと3ツールの項目、起動時登録hookと設定TOMLの初回作成
+- `tools` categoryと4ツールの項目、起動時登録hookと設定TOMLの初回作成
 
 ### `bd_rig`
 
@@ -372,10 +372,11 @@ controllerの`values_attribute_filter`を正本とし、ほかのモードの表
 
 ### bdCtrlShpEditorの設計方針
 
-[bdCtrlShpEditor](bd_ctrl_shp_editor.md)は、シェイプの編集・管理とJSONの適用を
-Python単体で実行できるように設計します。編集インスタンスがコントローラーごとの状態を持ち、
-UIは入力を同じ公開APIへ渡して結果を表示します。リグ構築側からもウィンドウを開かずに
-JSONを適用できる構成にします。
+[bdCtrlShpEditor](bd_ctrl_shp_editor.md)の`editor.py`はネームスペースごとの登録と
+Maya選択を扱います。`Editor`はQtから独立しており、スクリプトから単独で利用できます。
+登録順と最後の絶対名を保持し、`MObjectHandle`で実体を追跡します。
+`window.py`は同じAPIを使ってリストとMayaを同期し、表示更新中の選択の書き戻しを防ぎます。
+`ui.py`はdockの表示・復元・破棄を担当します。
 
 ツール固有の登録・置換・継承の規則は`bd_tools`、汎用のMaya操作と属性入力基盤は
 `bd_util`が担当します。実装は[開発計画](roadmap.md#bdctrlshpeditorの開発計画)に沿って進めます。

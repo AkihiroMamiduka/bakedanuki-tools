@@ -129,6 +129,7 @@ reloadする必要が生じたら、Mayaを再起動します。
 登録・解除の実例は[bdChannelBoxのUI実装](../python/bd_tools/bd_channel_box/ui.py)、
 [子維持ツール](../python/bd_tools/bd_child_compensated_set/ui.py)、
 [姿勢維持ツール](../python/bd_tools/bd_rotation_preserving_pose/ui.py)、
+[bdCtrlShpEditor](../python/bd_tools/bd_ctrl_shp_editor/ui.py)、
 dockの識別情報は[reopen_targets.py](../python/bd_tools/_dev/reopen_targets.py)を
 参照してください。
 
@@ -143,6 +144,9 @@ workspaceControlとWindowを破棄します。Maya側のcloseも `dock_closed` �
 開いていたbdChannelBoxは自動的に再表示されるため、手動の`show()`は不要です。
 子維持・姿勢維持の独立ツールも各UI moduleの`dispose()`を登録し、開いていた
 dockだけをreload後に再表示します。
+bdCtrlShpEditorは保留中のリスト更新を取り消し、Mayaの選択・改名・ノード増減・
+Undo／Redo・シーン切替の監視を解除します。第1段階では登録情報を編集インスタンス内に
+保持するため、reloadで再表示したウィンドウのリストは空になります。
 個別moduleやclass instanceを変数へ保持した場合は、必要に応じて取り直してください。
 
 - UI module の import 時に Window を表示しない。

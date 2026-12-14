@@ -23,6 +23,7 @@ def menu_icon_paths(
         "bd_channel_box",
         "bd_child_compensated_set",
         "bd_rotation_preserving_pose",
+        "bd_ctrl_shp_editor",
     ):
         package = ModuleType(f"bd_tools.{name}")
         icon = ModuleType(f"{package.__name__}.icon")
@@ -39,7 +40,7 @@ def test_menu_registration_uses_reusable_mel_commands(
     monkeypatch: pytest.MonkeyPatch,
     menu_icon_paths: dict[str, Path],
 ) -> None:
-    """3項目の再登録・解除と自己完結したMELの登録を確認する。"""
+    """全項目の再登録・解除と自己完結したMELの登録を確認する。"""
     registrations: list[tuple[str, str, str, str, str]] = []
     removed_owners: list[str] = []
     icon_paths: list[Path] = []
@@ -77,8 +78,9 @@ def test_menu_registration_uses_reusable_mel_commands(
         assert bd_tools.install_menu()
         assert bd_tools.install_menu()
         assert menu.was_menu_installed()
-        assert len(registrations) == 6
-        assert [registration[:4] for registration in registrations[:3]] == [
+        count = len(menu_icon_paths)
+        assert len(registrations) == count * 2
+        assert [entry[:4] for entry in registrations[:count]] == [
             ("bd_tools", "tools", "bdChannelBox", "bdChannelBox"),
             (
                 "bd_tools",
@@ -92,20 +94,21 @@ def test_menu_registration_uses_reusable_mel_commands(
                 "bdRotationPreservingPose",
                 "回転をセット（姿勢を維持）",
             ),
+            ("bd_tools", "tools", "bdCtrlShpEditor", "bdCtrlShpEditor"),
         ]
-        assert [registration[:4] for registration in registrations[3:]] == [
-            registration[:4] for registration in registrations[:3]
-        ]
+        assert registrations[count:] == registrations[:count]
         expected_icons = list(menu_icon_paths.values())
         assert icon_paths == expected_icons * 2
-        assert source_types == ["mel"] * 6
-        assert [registration[4] for registration in registrations[3:]] == [
+        assert source_types == ["mel"] * len(registrations)
+        assert [entry[4] for entry in registrations[:count]] == [
             'python("import bd_tools.bd_channel_box; '
             'bd_tools.bd_channel_box.show()");',
             'python("import bd_tools.bd_child_compensated_set; '
             'bd_tools.bd_child_compensated_set.show()");',
             'python("import bd_tools.bd_rotation_preserving_pose; '
             'bd_tools.bd_rotation_preserving_pose.show()");',
+            'python("import bd_tools.bd_ctrl_shp_editor; '
+            'bd_tools.bd_ctrl_shp_editor.show()");',
         ]
     finally:
         bd_tools.uninstall_menu()

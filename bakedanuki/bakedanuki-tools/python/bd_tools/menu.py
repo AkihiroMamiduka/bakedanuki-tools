@@ -13,11 +13,12 @@ _CATEGORY = "tools"
 _CHANNEL_BOX_ID = "bdChannelBox"
 _CHILD_SET_ID = "bdChildCompensatedSet"
 _ROTATION_SET_ID = "bdRotationPreservingPose"
+_CTRL_SHP_EDITOR_ID = "bdCtrlShpEditor"
 _installed = False
 
 
 def install_menu() -> bool:
-    """設定された配置先の``bakedanuki > tools``へ3ツールを登録する。
+    """設定された配置先の``bakedanuki > tools``へ各ツールを登録する。
 
     MayaのUIがまだ利用できない場合は``False``を返す。
     """
@@ -26,6 +27,7 @@ def install_menu() -> bool:
     # utilを利用するメニュー登録の段階で各ツールの画像情報を読み込む
     from .bd_channel_box import icon as channel_box_icon
     from .bd_child_compensated_set import icon as child_set_icon
+    from .bd_ctrl_shp_editor import icon as ctrl_shp_editor_icon
     from .bd_rotation_preserving_pose import icon as rotation_set_icon
 
     global _installed
@@ -51,10 +53,17 @@ def install_menu() -> bool:
             'bd_tools.bd_rotation_preserving_pose.show()");',
             rotation_set_icon.MENU,
         ),
+        (
+            _CTRL_SHP_EDITOR_ID,
+            "bdCtrlShpEditor",
+            'python("import bd_tools.bd_ctrl_shp_editor; '
+            'bd_tools.bd_ctrl_shp_editor.show()");',
+            ctrl_shp_editor_icon.MENU,
+        ),
     )
     registered = False
     try:
-        # 3項目を順番に登録し、途中失敗ではtools所有項目を片付ける
+        # 各項目を順番に登録し、途中失敗ではtools所有項目を片付ける
         for item_id, label, command, icon_path in entries:
             if not register_menu_item(
                 owner=_OWNER,

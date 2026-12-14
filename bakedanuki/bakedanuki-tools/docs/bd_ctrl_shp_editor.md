@@ -4,11 +4,68 @@
 リガーがビューポートで形状を試しながら調整し、その設定を別のリグや派生キャラクターにも
 適用できるようにします。
 
-**開発状態（2026-12-14）**　基本方針を決定し、実装に向けて設計をまとめた段階です。
-[開発計画](roadmap.md#bdctrlshpeditorの開発計画)に沿って、最初はネームスペースの選択と
-コントローラーの登録・解除・選択から実装します。
+**開発状態（2026-12-14）**　[開発計画](roadmap.md#bdctrlshpeditorの開発計画)の
+第1段階として、ネームスペースの切替、登録・解除、複数選択とMayaとの同期を実装しました。
+グループ化は第2段階、本体の操作は第3段階以降、シーンへの保存は第7段階で扱います。
 
-## 管理対象
+## 第1段階の使い方
+
+1. Mayaの`bakedanuki > tools > bdCtrlShpEditor`から開きます。初回は浮動表示で、
+   Mayaにドッキングできます。再度開くと同じウィンドウを前面に表示します。
+2. 上部でネームスペースを選びます。リグにネームスペースが付いていない場合は、
+   初期状態の空欄のまま使えます。別のリグから戻るときは、プルダウンの先頭の空欄を選びます。
+   入れ子の`Rig`と`Rig:Sub`も別々に選べます。Mayaのカレント名前空間は維持します。
+3. Mayaでtransformやjointを選び、「選択を登録」を押します。対象リグのtransform系だけが
+   選択順で追加され、登録済みの行は重複しません。
+4. リストでクリック、Ctrlクリック、Shiftクリックすると、Mayaの選択も切り替わります。
+   Mayaからはリスト内の選択だけを反映します。リスト外のノードだけを選んだときは
+   行選択を保ち、同じ行を再クリックするとMayaでそのコントローラーを選び直せます。
+5. 「登録解除」で選択行をリストから外します。シーンのノードは引き続き利用できます。
+
+改名すると表示名が追従します。削除された行は元の位置でグレーアウトし、選択できなくなります。
+削除をUndoするか、同じ名前空間に同名のコントローラーが再び現れると、行が有効になります。
+各リグの登録はウィンドウを閉じる、開発用reloadを行う、別のシーンを開く、または新規シーンを
+作成するまで保持します。
+
+### Pythonの操作例
+
+Maya上で現在選択しているルートのコントローラーを、画面を開かずに登録する例です。
+
+```python
+from bd_tools import bd_ctrl_shp_editor
+
+editor = bd_ctrl_shp_editor.Editor()
+editor.add_selection()
+print(editor.namespaces())
+print(editor.entries())
+print(editor.selected_names())
+```
+
+`Rig:L_arm_ctrl`と`Rig:R_arm_ctrl`が存在するシーンでは、対象リグを指定して短名で操作できます。
+
+```python
+editor.set_namespace("Rig")
+editor.add_controllers(["L_arm_ctrl", "R_arm_ctrl"])
+editor.select_controllers(["L_arm_ctrl", "R_arm_ctrl"])
+editor.remove_controllers(["R_arm_ctrl"])
+editor.set_namespace(":")
+```
+
+`namespace`はルートで`":"`、それ以外は`"Rig:Sub"`のような文字列です。
+`entries()`は短名の`name`と存在状態の`exists`を持つ`ControllerEntry`のタプルを登録順で返します。
+`selected_names()`はMayaの現在選択と有効な登録の共通部分を返します。
+`add_controllers()`は全対象が現在のリグで一意なtransform系と確認できた時点で追加します。
+
+単独の`Editor`はシーンごとに作成します。スクリプト内で改名直後に削除する場合は、
+削除前に`editor.refresh_names()`を呼ぶと最後の名前が残ります。
+ウィンドウと登録を共有する場合は`window = bd_ctrl_shp_editor.show()`で取得した
+`window.editor`を操作し、`window.refresh()`で表示を更新します。
+
+## ツール全体の設計
+
+以下は後続の開発段階も含む設計です。
+
+### 管理対象
 
 この文書では、既存の`transform`、`joint`などのtransform系ノードを「コントローラー」、
 その直下に配置する形状用のshapeを「本体」と呼びます。
@@ -28,7 +85,7 @@ Character_A:L_arm_ctrl                    コントローラー
   （`overrideColorR`、`overrideColorG`、`overrideColorB`）と`overrideColorA`です。
 - 各型固有の形状・描画属性、変形版の入力値と接続、フォーカス範囲を管理します。
 
-## Pythonからの利用
+### Python APIとUIの役割
 
 登録、グループ編集、シェイプ操作、属性編集、シーンからの復元、JSONの入出力を
 UIを開かずにPythonから実行できるようにします。例えばリグ構築後にJSONのパスと
@@ -40,7 +97,8 @@ UIを開かずにPythonから実行できるようにします。例えばリグ
 
 ## コントローラーの登録と選択
 
-ウィンドウ上部のComboBoxで、ルートネームスペース（Root）を含む編集対象を選びます。
+ウィンドウ上部のComboBoxで編集対象を選びます。ルートネームスペース（`:`）は
+選択中もプルダウン内でも空欄で表示します。`Root`という名前のネームスペースは`Root`と表示します。
 ネームスペースごとに別のリグとして扱い、切り替えるとリストと編集対象も切り替わります。
 コントローラーのショートネームは、同じネームスペース内で一意であることを前提とします。
 
