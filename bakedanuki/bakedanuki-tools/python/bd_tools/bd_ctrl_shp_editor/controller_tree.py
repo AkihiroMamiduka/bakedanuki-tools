@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from bd_util.ui import TreeWidget, qt
+from bd_util.ui import MiddleDragReorderTreeWidget, TreeReorderRequest, qt
 
 from .editor import ControllerEntry, Editor, Group
 
@@ -61,8 +61,8 @@ class _Row(qt.QTreeWidgetItem):
                 self.setToolTip(0, "シーンにコントローラーがありません")
 
 
-class ControllerTree(TreeWidget):
-    """ツリーの表示状態とMayaからの選択通知を管理する。"""
+class ControllerTree(MiddleDragReorderTreeWidget):
+    """登録ツリーの表示状態、移動要求とMayaからの選択通知を管理する。"""
 
     selection_requested = qt.Signal()
 
@@ -72,9 +72,6 @@ class ControllerTree(TreeWidget):
         self.setHeaderHidden(True)
         self.setUniformRowHeights(True)
         self.setAccessibleName("コントローラー")
-        self.setSelectionMode(
-            qt.QAbstractItemView.SelectionMode.ExtendedSelection
-        )
         self.setExpandsOnDoubleClick(False)
         triggers = qt.QAbstractItemView.EditTrigger
         self.setEditTriggers(triggers.DoubleClicked | triggers.EditKeyPressed)
@@ -85,6 +82,7 @@ class ControllerTree(TreeWidget):
         )
         self._rows: dict[object, _Row] = {}
         self._layout: tuple[tuple[Group | None, object], ...] = ()
+        self._editor: Editor | None = None
         # 挿入順を編集順に使い、直接選択した行だけをグループ操作に渡す
         self._selected: dict[object, bool] = {}
         self._modifiers: qt.Qt.KeyboardModifier | None = None
@@ -97,7 +95,11 @@ class ControllerTree(TreeWidget):
         self.itemClicked.connect(self._clicked)
 
     def mousePressEvent(self, event: qt.QtGui.QMouseEvent) -> None:
-        """右クリックではQtの行選択を保ち、登録元のMaya選択への書き戻しを防ぐ。"""
+        """中ボタンは移動に使い、右クリックはMayaの選択に書き戻さない。"""
+        # 中ボタンの解放は基底クラスが追跡するため、選択用の状態を変更しない
+        if event.button() == qt.Qt.MouseButton.MiddleButton:
+            super().mousePressEvent(event)
+            return
         self._changed_on_click = False
         self._selecting_for_menu = (
             event.button() == qt.Qt.MouseButton.RightButton
@@ -242,6 +244,85 @@ class ControllerTree(TreeWidget):
             return row.entry
         return None
 
+    def can_drop_into(self, item: qt.QTreeWidgetItem) -> bool:
+        """空のグループを含め、グループだけを移動先の親として扱う。"""
+        return self.group_for(item) is not None
+
+    def _move_arguments(
+        self, request: TreeReorderRequest
+    ) -> tuple[tuple[Group | str, ...], Group | None]:
+        """ドラッグ開始時の行を、表示名で逆引きせずに移動APIの引数に変換する。"""
+        parent = None
+        if request.parent is not None:
+            parent = self.group_for(request.parent)
+            if parent is None:
+                raise ValueError("移動先のグループがありません")
+        items: list[Group | str] = []
+        for row in request.items:
+            if not isinstance(row, _Row) or row.isDisabled():
+                raise ValueError("移動できない項目が含まれています")
+            entry = row.entry
+            items.append(entry if isinstance(entry, Group) else entry.name)
+        return tuple(items), parent
+
+    def can_reorder(self, request: TreeReorderRequest) -> bool:
+        """同名グループが生じる移動や構成の変わらない移動を除外する。"""
+        editor = self._editor
+        if editor is None or editor.namespace != self._namespace:
+            return False
+        try:
+            items, parent = self._move_arguments(request)
+            preview = editor.preview_move(
+                *items, parent=parent, index=request.index
+            )
+        except (ValueError, RuntimeError):
+            return False
+        return preview.would_change and not preview.has_conflicts
+
+    def apply_reorder(self, request: TreeReorderRequest) -> None:
+        """表示と登録の対応を再確認し、移動後も閉じた親の表示位置を保つ。"""
+        editor = self._editor
+        if editor is None or editor.namespace != self._namespace:
+            return
+        items, parent = self._move_arguments(request)
+
+        # Mayaの通知やスクリプトによる変更がまだ表示に届いていない場合は中止する
+        rows = editor.tree_rows()
+        if not self._matches_rows(rows):
+            raise ValueError(
+                "ドラッグ中に登録内容が変わったため移動を中止しました"
+            )
+
+        top = None
+        if parent is not None and not self._rows[parent].isExpanded():
+            top = self.visualItemRect(self._rows[parent]).top()
+        editor.move_items(*items, parent=parent, index=request.index)
+        self.sync(editor)
+
+        # 元の行が親より上から消えても、展開矢印をカーソルの近くに残す
+        if top is not None and parent is not None:
+            rect = self.visualItemRect(self._rows[parent])
+            delta = rect.top() - top
+            if (
+                self.verticalScrollMode()
+                == qt.QAbstractItemView.ScrollMode.ScrollPerItem
+            ):
+                delta = round(delta / max(1, rect.height()))
+            scroll = self.verticalScrollBar()
+            scroll.setValue(scroll.value() + delta)
+
+    def _matches_rows(self, rows: _Rows) -> bool:
+        """表示中の所属・順序・登録と、改名や欠損を反映した最新の行を照合する。"""
+        if len(rows) != len(self._layout):
+            return False
+        for (parent, entry), (owner, key) in zip(rows, self._layout):
+            if parent is not owner or _key(entry) is not key:
+                return False
+            row = self._rows[key]
+            if row.entry != entry or row.text(0) != entry.name:
+                return False
+        return True
+
     def _rebuild(self, rows: _Rows, namespace: str) -> None:
         """構成が変わったときだけ再配置し、残る行の選択と展開を復元する。"""
         switched = self._namespace != namespace
@@ -282,15 +363,22 @@ class ControllerTree(TreeWidget):
             }
         self._apply_selection()
         if not switched and current_key in self._rows:
-            self.setCurrentItem(
-                self._rows[current_key],
-                0,
-                qt.QItemSelectionModel.SelectionFlag.NoUpdate,
-            )
+            # 現在行を閉じた親に移したとき、Qtの自動スクロールによる展開を防ぐ
+            auto_scroll = self.hasAutoScroll()
+            self.setAutoScroll(False)
+            try:
+                self.setCurrentItem(
+                    self._rows[current_key],
+                    0,
+                    qt.QItemSelectionModel.SelectionFlag.NoUpdate,
+                )
+            finally:
+                self.setAutoScroll(auto_scroll)
         self.verticalScrollBar().setValue(0 if switched else scroll)
 
     def sync(self, editor: Editor) -> None:
         """所属と表示名を更新し、Mayaで選択された登録があれば追従する。"""
+        self._editor = editor
         rows = editor.tree_rows()
         layout = tuple((parent, _key(entry)) for parent, entry in rows)
         blocked = self.blockSignals(True)
@@ -355,6 +443,8 @@ class ControllerTree(TreeWidget):
 
     def reset_scene(self) -> None:
         """前のシーンのグループ参照や選択状態を解放する。"""
+        self.cancel_reorder()
+        self._editor = None
         self._collapsed.clear()
         self._selected.clear()
         self._maya_selection = ()

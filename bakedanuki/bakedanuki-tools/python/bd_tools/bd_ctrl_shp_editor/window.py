@@ -14,7 +14,12 @@ from bd_util.maya.ui import (
     register_open_tool,
     unregister_open_tool,
 )
-from bd_util.ui import add_menu_section, confirm_items_near, qt
+from bd_util.ui import (
+    TreeReorderRequest,
+    add_menu_section,
+    confirm_items_near,
+    qt,
+)
 
 from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from .controller_tree import ControllerTree
@@ -80,6 +85,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.group_button.clicked.connect(self._group)
         self.controller_tree.itemSelectionChanged.connect(self._update_buttons)
         self.controller_tree.selection_requested.connect(self._select)
+        self.controller_tree.reorder_requested.connect(self._reorder)
         self.controller_tree.itemChanged.connect(self._name_changed)
         self.controller_tree.customContextMenuRequested.connect(
             self._show_context_menu
@@ -230,6 +236,18 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             self.refresh()
 
+    def _reorder(self, request: TreeReorderRequest) -> None:
+        """中ボタンで指定した移動を、Mayaの選択に書き戻さずに反映する。"""
+        if self.is_disposed:
+            return
+        try:
+            self.controller_tree.apply_reorder(request)
+        except (ValueError, RuntimeError) as error:
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+            self.refresh()
+            return
+        self._update_buttons()
+
     def _group(self) -> None:
         """選択項目の親を作成し、選択なしなら最上位に空のグループを作る。"""
         try:
@@ -366,6 +384,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """保留中の表示更新とMayaの監視を終了する。"""
         if self.is_disposed:
             return
+        self.controller_tree.cancel_reorder()
         self._timer.stop()
         self._callbacks.dispose()
         owner, tool_id, _, _ = CTRL_SHP_EDITOR_REOPEN

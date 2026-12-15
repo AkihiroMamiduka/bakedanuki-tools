@@ -232,6 +232,9 @@
 
 ### Fixed
 
+- `bdCtrlShpEditor`で欠損中の登録と同名に改名された行があるとき、
+  `preview_move()`と`move_items()`の挿入位置がずれる問題を修正しました。
+  `index`は移動対象を除いた`children()`の順で指定してください。設定とシーンの移行は不要です。
 - bdChannelBoxの管理画面から新規作成・複製した後に、管理画面まで閉じる挙動を修正。
   管理画面は開いたまま作成行を選択し、設定モードの編集対象にも引き続き反映する。
 - Maya 2027のQt型定義差で、bdChannelBoxの一括数値入力に出るPyright警告を修正。
@@ -243,6 +246,12 @@
 
 ### Added
 
+- `bdCtrlShpEditor`のツリーで、中ボタンドラッグによる並び替えとグループ間の移動に対応しました。
+  左ドラッグによる複数選択を維持し、未選択の行も選択を変えずに移動できます。
+  同名グループが生じる位置へのドロップはできません。
+  `MiddleDragReorderTreeWidget`と`TreeReorderRequest`を含む`bakedanuki-util`も更新し、
+  起動中のMayaには`bd_tools.reload_package(reload_util=True)`で反映してください。
+  設定とシーンの移行は不要です。
 - `bdCtrlShpEditor`の`Editor.preview_move()`で、移動前に同名グループの連番付与と
   再帰的な統合の結果を確認できます。`Editor.move_items()`に`conflict="rename"`または
   `conflict="merge"`を指定して実行します。省略時は従来どおり同名グループが生じると

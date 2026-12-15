@@ -392,8 +392,8 @@ Maya選択を扱います。`Editor`はQtから独立しており、スクリプ
 `tree_rows()`はシーンを一度照合し、直上の親と項目の組をツリー順に返します。
 
 工程2-2の[ツリー表示](bd_ctrl_shp_editor.md#ツリーでのグループ操作)は
-`controller_tree.py`の`ControllerTree`が担当します。`QTreeWidget`を拡張した
-`bd_util.ui.TreeWidget`を継承し、展開矢印のShiftクリックによる一括開閉を利用します。
+`controller_tree.py`の`ControllerTree`が担当します。`bd_util.ui.TreeWidget`の
+展開矢印のShiftクリックによる一括開閉を利用します。
 `Group`と`ControllerEntry.key`で各行を識別し、ネームスペースごとに開閉状態を保ちます。
 ツリーの再構築はリグや構成が変わったときに限り、改名や欠損は該当行に反映します。
 
@@ -422,15 +422,19 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 ロングネームを確認できるように、移動前後の名前を文字列で記録します。
 実行時は現在の階層から結果を求め、全件の検証後に一括で反映します。
 
-工程2-4-2と2-4-3の[ドラッグ＆ドロップ](bd_ctrl_shp_editor.md#工程2-4-移動と並び替え)は、
-次の分担で実装する予定です。
+工程2-4-2の[中ボタンドラッグ](bd_ctrl_shp_editor.md#工程2-4-移動と並び替え)では、
+`ControllerTree`が`TreeWidget`を拡張した`bd_util.ui.MiddleDragReorderTreeWidget`を継承します。
 
-- `bd_util.ui`には、必要なツリーで有効にできる汎用のドラッグ操作を用意します。
-  ドラッグ開始とドロップ位置の判定、挿入ラインと行の強調表示、自動展開・スクロールを扱います。
-- `bd_tools`のツリーとウィンドウは、中ボタンを押した行と選択状態から移動対象を決め、
-  ドロップ位置を`parent`と移動対象を除いた後の`index`に変換します。名前が衝突した場合は
-  事前確認の結果をダイアログにまとめ、選んだ処理を`Editor.move_items()`に渡します。
-  移動後は`Editor`の階層を表示し、選択順やCtrlで外した行を保ちます。
+- 共通部品は中ボタンを押した行と選択状態から移動する枝を決め、挿入ラインや親の枠を描きます。
+  ドロップ時に`reorder_requested`で`TreeReorderRequest`を通知します。要求には移動元の行、
+  移動先の親、移動元を取り除いた後の挿入位置が入ります。共通部品は階層を変更しません。
+- `ControllerTree`は空のグループも親として受け付けます。移動元の行を`Group`と短名に変換し、
+  `Editor.preview_move()`で同名グループが生じる移動を除外します。
+- ウィンドウが通知を受けると、`ControllerTree.apply_reorder()`が表示と登録の対応を再確認し、
+  `Editor.move_items()`で移動します。更新後も選択順、Ctrlで外した行、グループの開閉状態を保ちます。
+  閉じた親に追加したときは、その親の画面上の位置に合わせてスクロール量を補正します。
+
+工程2-4-3で同名グループの処理を選ぶ確認画面と、ドラッグ中の自動展開・スクロールを追加する予定です。
 
 ## UI Lifecycle
 

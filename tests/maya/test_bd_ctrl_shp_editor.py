@@ -90,6 +90,39 @@ def _click_row(
     _events()
 
 
+def _drag_row(
+    tree: qt.QTreeWidget,
+    item: qt.QTreeWidgetItem,
+    destination: qt.QPoint,
+    *,
+    button: qt.Qt.MouseButton = qt.Qt.MouseButton.MiddleButton,
+    before_release: Callable[[], None] | None = None,
+) -> None:
+    """表示中の行から指定位置までドラッグし、解放の直前に追加操作を行える。"""
+    viewport = tree.viewport()
+    rect = tree.visualItemRect(item)
+    assert rect.isValid() and viewport.rect().contains(rect.center())
+    kind = qt.QEvent.Type
+    none = qt.Qt.MouseButton.NoButton
+    for action, position, changed, pressed in (
+        (kind.MouseButtonPress, rect.center(), button, button),
+        (kind.MouseMove, destination, none, button),
+        (kind.MouseButtonRelease, destination, button, none),
+    ):
+        if before_release is not None and action == kind.MouseButtonRelease:
+            before_release()
+        event = qt.QtGui.QMouseEvent(
+            action,
+            qt.QPointF(position),
+            qt.QPointF(viewport.mapToGlobal(position)),
+            changed,
+            pressed,
+            qt.Qt.KeyboardModifier.NoModifier,
+        )
+        qt.QApplication.sendEvent(viewport, event)
+    _events()
+
+
 def _assert_synced(window: CtrlShpEditorWindow, *names: str) -> None:
     """表示更新後も編集対象とMaya選択が同じ順序で揃っていることを確認する。"""
     assert window.selected_controllers() == names
@@ -668,6 +701,257 @@ def test_group_reorder_with_external_selection(
     assert tree.topLevelItem(1).text(0) == "arm"
     assert tree.selectedItems() == [tree.topLevelItem(1)]
     assert cmds.ls(selection=True) == ["armMatrix"]
+
+
+def test_tree_left_drag_selects_and_middle_drag_reorders(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """左ドラッグは範囲選択に使い、中ドラッグでは選択順と並び順を区別する。"""
+    editor = window.editor
+    for name in ("wrist", "foot"):
+        cmds.createNode("transform", name=name, skipSelect=True)
+    editor.add_controllers("arm", "hand", "wrist", "foot")
+    window.refresh()
+    tree = window.controller_tree
+    arm, hand, wrist, foot = editor.entries()
+    _drag_row(
+        tree,
+        tree.topLevelItem(0),
+        tree.visualItemRect(tree.topLevelItem(2)).center(),
+        button=qt.Qt.MouseButton.LeftButton,
+    )
+    _assert_synced(window, "arm", "hand", "wrist")
+    assert editor.entries() == (arm, hand, wrist, foot)
+
+    # 逆順で選んだ2行をfootの後ろへ移し、対象を除いた後の挿入位置を検証する
+    _click_row(tree, tree.topLevelItem(2))
+    _click_row(tree, tree.topLevelItem(0), modifiers=_CTRL)
+    edge = tree.visualItemRect(tree.topLevelItem(3)).bottomLeft()
+    _drag_row(tree, tree.topLevelItem(0), edge + qt.QPoint(20, -1))
+    assert editor.entries() == (hand, foot, arm, wrist)
+    _assert_synced(window, "wrist", "arm")
+
+    # 再構築されたツリーから同じ2行を今度はfootの手前に移す
+    edge = tree.visualItemRect(tree.topLevelItem(1)).topLeft()
+    _drag_row(tree, tree.topLevelItem(3), edge + qt.QPoint(20, 1))
+    assert editor.entries() == (hand, arm, wrist, foot)
+    assert tree.topLevelItem(1).isSelected()
+    assert tree.topLevelItem(2).isSelected()
+    _assert_synced(window, "wrist", "arm")
+
+
+def test_tree_middle_drag_partial_group_into_closed_target(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """枝と個別行を一緒に移しても、部分選択・開閉状態・Mayaの登録候補を保つ。"""
+    editor = window.editor
+    for name in ("head", "pelvis"):
+        cmds.createNode("transform", name=name, parent="arm", skipSelect=True)
+    arm = editor.create_group("Arm")
+    left = editor.create_group("L", parent=arm)
+    editor.add_controllers("arm", "hand", parent=left)
+    editor.add_controllers("head")
+    body = editor.create_group("Body")
+    editor.add_controllers("pelvis", parent=body)
+    window.refresh()
+    tree = window.controller_tree
+    branch = tree.topLevelItem(0)
+    target = tree.topLevelItem(2)
+    target.setExpanded(False)
+    _click_row(tree, tree.topLevelItem(1))
+    _click_row(tree, branch, modifiers=_CTRL)
+    _click_row(tree, branch.child(0).child(1), modifiers=_CTRL)
+    _assert_synced(window, "head", "arm")
+
+    # 自動選択された子からドラッグしても、外したhandを含めて親ごと移動する
+    cmds.select("armMatrix", replace=True)
+    _events()
+    dag = cmds.ls(long=True)
+    cmds.flushUndo()
+    _drag_row(
+        tree, branch.child(0).child(0), tree.visualItemRect(target).center()
+    )
+    assert editor.children() == (body,)
+    assert editor.children(parent=body) == (
+        ControllerEntry("pelvis", True),
+        arm,
+        ControllerEntry("head", True),
+    )
+    assert editor.children(parent=arm) == (left,)
+    assert editor.controller_names(left) == ("arm", "hand")
+    assert tree.selection() == ("head", arm)
+    assert window.selected_controllers() == ("head", "arm")
+    target = tree.topLevelItem(0)
+    assert not target.isExpanded() and not target.child(0).isSelected()
+    branch = target.child(1)
+    assert branch.isExpanded() and branch.isSelected()
+    left_row = branch.child(0)
+    assert left_row.isSelected() and left_row.child(0).isSelected()
+    assert not left_row.child(1).isSelected()
+    assert target.child(2).isSelected()
+    assert cmds.ls(long=True) == dag
+    assert cmds.ls(selection=True) == ["armMatrix"]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_tree_middle_drag_unselected_child_and_root_space(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Ctrlで外した1行だけを空の子に移し、下部の空白から最上位の末尾に戻す。"""
+    editor = window.editor
+    arm = editor.create_group("Arm")
+    editor.add_controllers("arm", "hand", parent=arm)
+    body = editor.create_group("Body")
+    empty = editor.create_group("Empty", parent=body)
+    window.refresh()
+    tree = window.controller_tree
+    branch = tree.topLevelItem(0)
+    hand = branch.child(1)
+    _click_row(tree, branch)
+    _click_row(tree, hand, modifiers=_CTRL)
+    target = tree.topLevelItem(1).child(0)
+    _drag_row(tree, hand, tree.visualItemRect(target).center())
+    assert editor.controller_names(arm) == ("arm",)
+    assert editor.controller_names(empty) == ("hand",)
+    assert tree.selection() == (arm,)
+    _assert_synced(window, "arm")
+
+    target = tree.topLevelItem(1).child(0)
+    target.setExpanded(True)
+    hand = target.child(0)
+    assert not hand.isSelected()
+    blank = tree.viewport().rect().bottomLeft() + qt.QPoint(20, -5)
+    assert tree.itemAt(blank) is None
+    _drag_row(tree, hand, blank)
+    assert editor.children() == (arm, body, ControllerEntry("hand", True))
+    assert editor.children(parent=empty) == ()
+    assert tree.selection() == (arm,) and not tree.topLevelItem(2).isSelected()
+    _assert_synced(window, "arm")
+
+
+def test_tree_middle_drag_rejects_invalid_or_cancelled_move(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """循環・同名・欠損行単体・Escでは構成を保ち、欠損を含む枝は移動できる。"""
+    editor = window.editor
+    source = editor.create_group("Source")
+    arm = editor.create_group("Arm", parent=source)
+    editor.add_controllers("hand", parent=arm)
+    target = editor.create_group("Target")
+    editor.create_group("Arm", parent=target)
+    editor.add_controllers("arm")
+    cmds.delete("hand")
+    window.refresh()
+    tree = window.controller_tree
+    branch = tree.topLevelItem(0)
+    _click_row(tree, branch.child(0))
+    _click_row(tree, tree.topLevelItem(2), modifiers=_CTRL)
+    before = editor.tree_rows()
+    point = tree.visualItemRect(tree.topLevelItem(1)).center()
+
+    # 同名の枝と一緒に指定したコントローラーだけが移動することもない
+    _drag_row(tree, branch.child(0), point)
+    assert editor.tree_rows() == before
+    branch = tree.topLevelItem(0)
+    _drag_row(tree, branch, tree.visualItemRect(branch.child(0)).center())
+    _drag_row(tree, tree.topLevelItem(0).child(0).child(0), point)
+    _drag_row(
+        tree,
+        tree.topLevelItem(0),
+        point,
+        before_release=lambda: _press(tree, qt.Qt.Key.Key_Escape),
+    )
+    assert editor.tree_rows() == before
+    assert tree.selection() == (arm, "arm")
+    _assert_synced(window, "arm")
+
+    _drag_row(tree, tree.topLevelItem(0), point)
+    assert arm.long_name == "Target / Source / Arm"
+    assert editor.children(parent=arm) == (ControllerEntry("hand", False),)
+    assert tree.selection() == (arm, "arm")
+    _assert_synced(window, "arm")
+
+
+def test_middle_drag_preserves_scrolled_closed_group(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """長いツリーで閉じた親に入れた後も、同じ位置の矢印で展開できる。"""
+    editor = window.editor
+    for i in range(20):
+        editor.create_group(f"Upper{i}")
+    editor.add_controllers("arm")
+    target = editor.create_group("Target")
+    editor.add_controllers("hand", parent=target)
+    for i in range(25):
+        editor.create_group(f"Lower{i}")
+    window.refresh()
+
+    # スクロールの上下端から離れた位置で、現在行をその直下の親に移す
+    tree = window.controller_tree
+    branch = tree.topLevelItem(21)
+    branch.setExpanded(False)
+    tree.scrollToItem(branch, qt.QAbstractItemView.ScrollHint.PositionAtCenter)
+    _events()
+    source = tree.topLevelItem(20)
+    _click_row(tree, source)
+    point = tree.visualItemRect(branch).center()
+    _drag_row(tree, source, point)
+    assert editor.controller_names(target) == ("hand", "arm")
+    branch = tree.topLevelItem(20)
+    assert not branch.isExpanded()
+    assert tree.visualItemRect(branch).center() == point
+    assert tree.currentItem() is branch.child(1)
+    _assert_synced(window, "arm")
+
+
+def test_middle_drag_uses_visible_position_when_name_is_shadowed(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """同名の欠損登録をUndo用に保ち、見えている行の後ろへ移動する。"""
+    editor = window.editor
+    editor.add_controllers("arm", "hand")
+    body = editor.create_group("Body")
+    cmds.delete("arm")
+    cmds.rename("hand", "arm")
+    window.refresh()
+    tree = window.controller_tree
+    assert tree.topLevelItemCount() == 2
+    edge = tree.visualItemRect(tree.topLevelItem(1)).bottomLeft()
+    _drag_row(tree, tree.topLevelItem(0), edge + qt.QPoint(20, -1))
+    assert editor.children() == (body, ControllerEntry("arm", True))
+
+    # Mayaの改名と削除だけを元に戻し、両方の登録位置を確認する
+    cmds.undo()
+    cmds.undo()
+    assert editor.children() == (
+        ControllerEntry("arm", True),
+        body,
+        ControllerEntry("hand", True),
+    )
+
+
+def test_middle_drag_rechecks_registration_before_moving(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """ドラッグ中にスクリプトが登録を変更したら、古い表示のまま移動しない。"""
+    editor = window.editor
+    editor.add_controllers("arm")
+    body = editor.create_group("Body")
+    window.refresh()
+    tree = window.controller_tree
+    point = tree.visualItemRect(tree.topLevelItem(1)).center()
+    _drag_row(
+        tree,
+        tree.topLevelItem(0),
+        point,
+        before_release=lambda: editor.add_controllers("hand"),
+    )
+    assert editor.children() == (
+        ControllerEntry("arm", True),
+        body,
+        ControllerEntry("hand", True),
+    )
+    assert tree.topLevelItemCount() == 3
 
 
 def test_tree_menu_actions(window: CtrlShpEditorWindow) -> None:

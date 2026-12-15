@@ -275,10 +275,9 @@ class Editor:
         group.rename(name)
 
     def _resolve(
-        self, items: tuple[str | Group, ...]
+        self, items: tuple[str | Group, ...], current: dict[str, Registration]
     ) -> Iterator[Registration | Group]:
         """指定順に現在のリグ内の登録とグループを特定する。"""
-        current = self._registered()
         for item in items:
             if isinstance(item, Group):
                 self._tree.validate(item)
@@ -293,7 +292,33 @@ class Editor:
         self, *items: str | Group, name: str | None = None
     ) -> Group:
         """選択項目を新しい親にまとめる。項目がない場合は最上位に作成する。"""
-        return self._tree.group(self._resolve(items), name)
+        return self._tree.group(self._resolve(items, self._registered()), name)
+
+    def _resolve_move(
+        self,
+        items: tuple[str | Group, ...],
+        parent: Group | None,
+        index: int | None,
+    ) -> tuple[set[Registration | Group], int | None]:
+        """children()での挿入位置を、Undo用に隠れた登録も含む位置に変換する。"""
+        current = self._registered()
+        moving = set(self._resolve(items, current))
+        if index is None or index == 0:
+            return moving, index
+
+        # 改名先と同名の欠損登録は、表示上の行数に含まれない
+        siblings = (
+            row for row in self._tree.children(parent) if row not in moving
+        )
+        for position, row in enumerate(siblings):
+            if position >= index:
+                break
+            if (
+                isinstance(row, Registration)
+                and current.get(row.name) is not row
+            ):
+                index += 1
+        return moving, index
 
     def preview_move(
         self,
@@ -302,7 +327,8 @@ class Editor:
         index: int | None = None,
     ) -> MovePreview:
         """移動せずに、並びの変化と同名グループの連番付与・統合先を返す。"""
-        return self._tree.preview_move(self._resolve(items), parent, index)
+        moving, index = self._resolve_move(items, parent, index)
+        return self._tree.preview_move(moving, parent, index)
 
     def move_items(
         self,
@@ -311,12 +337,13 @@ class Editor:
         index: int | None = None,
         conflict: MoveConflict = "error",
     ) -> None:
-        """対象を取り除いた後の指定位置へ移す。位置の省略時は末尾に追加する。
+        """移動対象を除いたchildren()の指定位置へ移す。省略時は末尾に追加する。
 
         同名のグループがある場合は既定で中止し、renameで移動元に連番を付け、
         mergeで移動先に中身を再帰的に統合する。
         """
-        self._tree.move(self._resolve(items), parent, index, conflict=conflict)
+        moving, index = self._resolve_move(items, parent, index)
+        self._tree.move(moving, parent, index, conflict=conflict)
 
     def ungroup(self, *groups: Group) -> None:
         """コントローラーの登録を維持して指定したグループを解除する。"""
@@ -338,7 +365,7 @@ class Editor:
     ) -> Iterator[Registration]:
         """個別指定とグループ配下を展開し、有効な登録を最初の出現順に返す。"""
         seen: set[Registration] = set()
-        for item in self._resolve(items):
+        for item in self._resolve(items, self._registered()):
             rows = (
                 self._tree.registrations(item)
                 if isinstance(item, Group)
