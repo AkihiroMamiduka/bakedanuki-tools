@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`でグループ名をクリックすると配下の行も選択し、有効なコントローラーを
+  Mayaでまとめて選択します。Ctrlクリックで一部を外せます。登録先の指定やグループ解除には
+  直接選んだ行だけを使います。ウィンドウを直接操作するコードで`controller_tree.selectedItems()`
+  からグループ操作の対象を取得していた場合は、`controller_tree.selection()`で
+  直接選んだ`Group`とコントローラーの短名を取得してください。設定とシーンの移行は不要です。
 - `bdCtrlShpEditor`の右クリックメニューを4つの見出しで分類し、利用できない項目を
   グレーアウトします。「空の子グループを作成」は「空グループ」→「子に作成」に移りました。
   コントローラーの登録・解除にも対応し、右クリック時はMaya側の登録候補を維持します。
@@ -238,6 +243,8 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の`window.selected_controllers()`で、ツリー上の選択から重複・欠損を除いた
+  コントローラーの短名を選択順のタプルで取得できます。
 - `bdCtrlShpEditor`に現在のネームスペースの空グループを一括削除する機能を追加。
   UIでは削除対象の件数とロングネームを表示し、Yesで実行します。
   Pythonからは`Group.long_name`、`Editor.can_add_selection()`、`Editor.empty_groups()`、

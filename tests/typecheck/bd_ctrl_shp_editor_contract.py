@@ -50,6 +50,7 @@ assert_type(editor.remove_empty_groups(), None)
 
 window = bd_ctrl_shp_editor.show()
 assert_type(window, CtrlShpEditorWindow)
+assert_type(window.selected_controllers(), tuple[str, ...])
 tree: TreeWidget = window.controller_tree
 assert_type(window.context_menu(), qt.QMenu)
 assert_type(bd_ctrl_shp_editor.restore(), CtrlShpEditorWindow)

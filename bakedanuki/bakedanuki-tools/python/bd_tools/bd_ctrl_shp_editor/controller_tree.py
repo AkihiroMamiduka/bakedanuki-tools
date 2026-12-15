@@ -64,6 +64,8 @@ class _Row(qt.QTreeWidgetItem):
 class ControllerTree(TreeWidget):
     """ツリーの表示状態とMayaからの選択通知を管理する。"""
 
+    selection_requested = qt.Signal()
+
     def __init__(self, parent: qt.QWidget) -> None:
         """グループのインライン編集と範囲選択を有効にする。"""
         super().__init__(parent)
@@ -83,28 +85,145 @@ class ControllerTree(TreeWidget):
         )
         self._rows: dict[object, _Row] = {}
         self._layout: tuple[tuple[Group | None, object], ...] = ()
+        # 挿入順を編集順に使い、直接選択した行だけをグループ操作に渡す
+        self._selected: dict[object, bool] = {}
+        self._modifiers: qt.Qt.KeyboardModifier | None = None
         self._maya_selection: tuple[object, ...] = ()
         self._namespace = ":"
         self._collapsed: dict[str, set[Group]] = {}
-        self.selecting_for_menu = False
+        self._selecting_for_menu = False
+        self._changed_on_click = False
+        self.itemSelectionChanged.connect(self._selection_changed)
+        self.itemClicked.connect(self._clicked)
 
     def mousePressEvent(self, event: qt.QtGui.QMouseEvent) -> None:
         """右クリックではQtの行選択を保ち、登録元のMaya選択への書き戻しを防ぐ。"""
-        self.selecting_for_menu = (
+        self._changed_on_click = False
+        self._selecting_for_menu = (
             event.button() == qt.Qt.MouseButton.RightButton
         )
+        self._modifiers = event.modifiers()
         try:
             super().mousePressEvent(event)
         finally:
-            self.selecting_for_menu = False
+            self._selecting_for_menu = False
 
-    def selection(self) -> tuple[Group | str, ...]:
-        """選択行をEditorへ渡せるグループと短名の組に変換する。"""
-        return tuple(
-            row.entry if isinstance(row.entry, Group) else row.entry.name
+    def mouseReleaseEvent(self, event: qt.QtGui.QMouseEvent) -> None:
+        """選択済みの行を押した場合は、解放時の選択変更まで修飾キーを保つ。"""
+        try:
+            super().mouseReleaseEvent(event)
+        finally:
+            self._modifiers = None
+            self._changed_on_click = False
+
+    def keyPressEvent(self, event: qt.QtGui.QKeyEvent) -> None:
+        """キーボードでの範囲選択と個別の追加・解除を区別する。"""
+        self._modifiers = event.modifiers()
+        try:
+            super().keyPressEvent(event)
+        finally:
+            self._modifiers = None
+
+    def _branches(self, keys: set[object]) -> dict[object, bool]:
+        """親から順にたどり、指定行とその配下の有効行を重複なく返す。"""
+        result: dict[object, bool] = {}
+        for parent, key in self._layout:
+            if key in keys or parent in result:
+                if not self._rows[key].isDisabled():
+                    result[key] = parent not in result
+        return result
+
+    def _apply_selection(self) -> None:
+        """配下を含めた選択を一度に反映し、途中の状態をMayaへ通知しない。"""
+        selection = qt.QtCore.QItemSelection()
+        for key in self._selected:
+            index = self.indexFromItem(self._rows[key])
+            selection.select(index, index)
+        blocked = self.blockSignals(True)
+        try:
+            flags = qt.QItemSelectionModel.SelectionFlag
+            self.selectionModel().select(
+                selection, flags.ClearAndSelect | flags.Current
+            )
+        finally:
+            self.blockSignals(blocked)
+
+    def _selection_changed(self) -> None:
+        """Ctrl操作では変化した枝だけを更新し、他の枝で外した行を維持する。"""
+        keys = {
+            _key(row.entry)
             for row in self.selectedItems()
             if isinstance(row, _Row)
+        }
+        previous = self._selected.keys()
+        added = keys - previous
+        removed = previous - keys
+        if self._modifiers is None:
+            # setSelectedによる追加・解除とsetCurrentItemによる選び直しを区別する
+            toggle = not removed or (not added and len(keys) > 1)
+        else:
+            toggle = bool(
+                self._modifiers & qt.Qt.KeyboardModifier.ControlModifier
+            )
+        if toggle:
+            if removed:
+                removed = set(self._branches(removed)).intersection(previous)
+                for key in removed:
+                    self._selected.pop(key, None)
+            if added:
+                for key, direct in self._branches(added).items():
+                    self._selected.setdefault(key, direct)
+        else:
+            self._selected = self._branches(keys)
+        if keys != self._selected.keys():
+            self._apply_selection()
+
+        # 空グループの選択と、最後の有効な行を明示的に外す操作を区別する
+        self._changed_on_click = True
+        if not self._selecting_for_menu:
+            cleared = toggle and any(
+                not isinstance(key, Group) for key in removed
+            )
+            if cleared or not self._selected or self.selected_controllers():
+                self.selection_requested.emit()
+
+    def _clicked(self, row: qt.QTreeWidgetItem, column: int) -> None:
+        """選択変更を伴わない再クリックでも、選択対象をMayaへ反映する。"""
+        if self._changed_on_click:
+            return
+        group = self.group_for(row)
+        if group is not None and not self._modifiers:
+            # 配下を全て外した親も再クリックで選び直せる
+            self._selected = self._branches({group})
+            self._apply_selection()
+        if self.selected_controllers():
+            self.selection_requested.emit()
+
+    def selection(self) -> tuple[Group | str, ...]:
+        """グループ操作の対象になる直接選択した項目だけを返す。"""
+        return tuple(
+            key if isinstance(key, Group) else self._rows[key].entry.name
+            for key, direct in self._selected.items()
+            if direct
         )
+
+    def selected_controllers(self) -> tuple[str, ...]:
+        """自動選択も含む有効なコントローラーの短名を選択順に返す。"""
+        return tuple(
+            self._rows[key].entry.name
+            for key in self._selected
+            if not isinstance(key, Group)
+        )
+
+    def record_maya_selection(self) -> None:
+        """自分で反映した選択の再通知でグループを開かないようにする。"""
+        self._maya_selection = tuple(
+            key for key in self._selected if not isinstance(key, Group)
+        )
+
+    def invalidate_maya_selection(self) -> None:
+        """登録外の項目だけが増減した場合も、次の同期でMayaの選択を読み直す。"""
+        self._maya_selection = ()
 
     def has_groups(self) -> bool:
         """開閉の対象となるグループが1つ以上あるか返す。"""
@@ -131,7 +250,6 @@ class ControllerTree(TreeWidget):
         current_key = (
             _key(current.entry) if isinstance(current, _Row) else None
         )
-        selected = {key for key, row in self._rows.items() if row.isSelected()}
         self._collapsed[self._namespace] = {
             key
             for key, row in self._rows.items()
@@ -150,8 +268,19 @@ class ControllerTree(TreeWidget):
         for key, row in self._rows.items():
             if isinstance(key, Group):
                 row.setExpanded(key not in collapsed)
-            if not switched and key in selected and not row.isDisabled():
-                row.setSelected(True)
+        # 親の解除で自動選択の根拠を失った行は外し、Ctrlで外した行は戻さない
+        if switched:
+            self._selected.clear()
+        else:
+            retained = self._branches(
+                {key for key, direct in self._selected.items() if direct}
+            )
+            self._selected = {
+                key: direct
+                for key, direct in self._selected.items()
+                if key in retained
+            }
+        self._apply_selection()
         if not switched and current_key in self._rows:
             self.setCurrentItem(
                 self._rows[current_key],
@@ -167,13 +296,15 @@ class ControllerTree(TreeWidget):
         blocked = self.blockSignals(True)
         try:
             if self._namespace != editor.namespace or layout != self._layout:
-                self._rebuild(rows, editor.namespace)
                 self._layout = layout
+                self._rebuild(rows, editor.namespace)
             else:
                 for _, entry in rows:
                     row = self._rows[_key(entry)]
                     if row.entry != entry or row.text(0) != entry.name:
                         row.update_entry(entry)
+                        if row.isDisabled():
+                            self._selected.pop(_key(entry), None)
 
             # グループ整理中は同じMaya選択の再通知でグループ行を選び直さない
             by_name = {
@@ -190,11 +321,11 @@ class ControllerTree(TreeWidget):
 
     def _select_controllers(self, keys: tuple[object, ...]) -> None:
         """選択対象の祖先だけを展開し、最後のコントローラーへスクロールする。"""
-        self.clearSelection()
+        self._selected = dict.fromkeys(keys, True)
+        self._apply_selection()
         for key in keys:
             row = self._rows[key]
             self._reveal(row)
-            row.setSelected(True)
         last = self._rows[keys[-1]]
         self.setCurrentItem(
             last, 0, qt.QItemSelectionModel.SelectionFlag.NoUpdate
@@ -209,11 +340,14 @@ class ControllerTree(TreeWidget):
             parent = cast(qt.QTreeWidgetItem | None, parent.parent())
 
     def edit_group(self, group: Group) -> None:
-        """対象だけを選択し、名前の編集を始める。"""
+        """新規グループを選択し、改名時は既存の部分選択を保つ。"""
         row = self._rows[group]
         self._reveal(row)
+        if self.single_group() is not group:
+            self._selected = self._branches({group})
+            self._apply_selection()
         self.setCurrentItem(
-            row, 0, qt.QItemSelectionModel.SelectionFlag.ClearAndSelect
+            row, 0, qt.QItemSelectionModel.SelectionFlag.NoUpdate
         )
         self.scrollToItem(row)
         self.setFocus()
@@ -222,6 +356,7 @@ class ControllerTree(TreeWidget):
     def reset_scene(self) -> None:
         """前のシーンのグループ参照や選択状態を解放する。"""
         self._collapsed.clear()
+        self._selected.clear()
         self._maya_selection = ()
         self._rows.clear()
         self._layout = ()

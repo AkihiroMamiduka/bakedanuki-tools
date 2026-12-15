@@ -78,13 +78,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.add_button.clicked.connect(self._add)
         self.remove_button.clicked.connect(self._remove)
         self.group_button.clicked.connect(self._group)
-        self.controller_tree.itemSelectionChanged.connect(self._select)
+        self.controller_tree.itemSelectionChanged.connect(self._update_buttons)
+        self.controller_tree.selection_requested.connect(self._select)
         self.controller_tree.itemChanged.connect(self._name_changed)
         self.controller_tree.customContextMenuRequested.connect(
             self._show_context_menu
         )
-        # リスト外のノードを選んだ後は、選択済みの行を再クリックできる
-        self.controller_tree.itemClicked.connect(self._select)
         self._timer = qt.QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.refresh)
@@ -109,7 +108,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
 
     def _watch_scene(self) -> None:
         """選択、改名、transform系の増減とシーンの切替を監視する。"""
-        for event in ("SelectionChanged", "Undo", "Redo"):
+        self._callbacks.register(
+            om.MEventMessage.addEventCallback(
+                "SelectionChanged", self._maya_selected
+            )
+        )
+        for event in ("Undo", "Redo"):
             self._callbacks.register(
                 om.MEventMessage.addEventCallback(event, self._schedule)
             )
@@ -129,6 +133,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._callbacks.register(
                 om.MSceneMessage.addCallback(message, self._scene_changed)
             )
+
+    def _maya_selected(self, *_args: object) -> None:
+        """Mayaの選択変更を通知し、ツリーの更新を予約する。"""
+        self.controller_tree.invalidate_maya_selection()
+        self._schedule()
 
     def _scene_changed(self, *_args: object) -> None:
         """新しいシーンには以前の登録を持ち込まない。"""
@@ -208,16 +217,15 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.editor.remove_controllers(*names)
             self.refresh()
 
+    def selected_controllers(self) -> tuple[str, ...]:
+        """ツリーで選択中の編集対象を重複のない短名で選択順に返す。"""
+        return self.controller_tree.selected_controllers()
+
     def _select(self) -> None:
-        """グループの整理中はMayaの選択を保ち、個別の行選択だけを同期する。"""
-        self._update_buttons()
-        if self.controller_tree.selecting_for_menu:
-            return
-        items = self.controller_tree.selection()
-        if any(isinstance(item, Group) for item in items):
-            return
+        """明示的に外した行を含めず、有効なコントローラーだけを同期する。"""
         try:
-            self.editor.select_controllers(*items)
+            self.editor.select_controllers(*self.selected_controllers())
+            self.controller_tree.record_maya_selection()
         except (ValueError, RuntimeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             self.refresh()
@@ -231,6 +239,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             return
         self.refresh()
         self.controller_tree.edit_group(group)
+        self._update_buttons()
 
     def _create_child(self) -> None:
         """単独選択中のグループに空の子を追加して編集を始める。"""
@@ -239,6 +248,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             group = self.editor.create_group(parent=parent)
             self.refresh()
             self.controller_tree.edit_group(group)
+            self._update_buttons()
 
     def _ungroup(self) -> None:
         """指定したグループだけを解除し、名前の衝突時は階層を保つ。"""
