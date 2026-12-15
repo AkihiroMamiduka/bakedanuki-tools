@@ -204,10 +204,10 @@ class Editor:
                 stack.extend((item, child) for child in reversed(children))
         return tuple(rows)
 
-    def add_controllers(
-        self, *node_names: str, parent: Group | None = None
-    ) -> None:
-        """指定したリグ内のtransform系を追加する。全件の確認後に登録を確定する。"""
+    def _new_controllers(
+        self, node_names: tuple[str, ...]
+    ) -> dict[Registration, om.MObjectHandle]:
+        """全件を検証し、階層を変更せずに新規登録分だけを用意する。"""
         current = self._registered()
         additions: dict[Registration, om.MObjectHandle] = {}
         for name in node_names:
@@ -219,16 +219,33 @@ class Editor:
                 entry = Registration(absolute)
                 current[absolute] = entry
                 additions[entry] = om.MObjectHandle(node)
+        return additions
+
+    def add_controllers(
+        self, *node_names: str, parent: Group | None = None
+    ) -> None:
+        """指定したリグ内のtransform系を追加する。全件の確認後に登録を確定する。"""
+        additions = self._new_controllers(node_names)
         self._tree.append(additions, parent)
         self._handles.update(additions)
 
+    def _selection_names(self) -> tuple[str, ...]:
+        """Mayaの選択から現在のリグのtransform系だけを選択順で取り出す。"""
+        names = (_absolute_name(node) for node in _selected_transforms())
+        return tuple(
+            name for name in names if _namespace_of(name) == self._namespace
+        )
+
+    def can_add_selection(self) -> bool:
+        """現在の選択を一括で登録でき、未登録の対象がある場合にTrueを返す。"""
+        try:
+            return bool(self._new_controllers(self._selection_names()))
+        except ValueError:
+            return False
+
     def add_selection(self, *, parent: Group | None = None) -> None:
         """Mayaで選択した対象リグのtransform系だけを選択順で登録する。"""
-        names = (_absolute_name(node) for node in _selected_transforms())
-        targets = [
-            name for name in names if _namespace_of(name) == self._namespace
-        ]
-        self.add_controllers(*targets, parent=parent)
+        self.add_controllers(*self._selection_names(), parent=parent)
 
     def remove_controllers(self, *node_names: str) -> None:
         """シーンのノードを維持して対象リグの登録を解除する。"""
@@ -284,6 +301,17 @@ class Editor:
     def ungroup(self, *groups: Group) -> None:
         """コントローラーの登録を維持して指定したグループを解除する。"""
         self._tree.ungroup(groups)
+
+    def empty_groups(self) -> tuple[Group, ...]:
+        """現在のリグで欠損を含む登録が配下にないグループをツリー順に返す。"""
+        self.refresh_names()
+        return self._tree.empty_groups()
+
+    def remove_empty_groups(self) -> None:
+        """現在のリグの空グループと、その削除で空になる親を確認なしで削除する。"""
+        groups = self.empty_groups()
+        if groups:
+            self._tree.ungroup(groups)
 
     def _targets(
         self, items: tuple[str | Group, ...]

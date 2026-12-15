@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`の右クリックメニューを4つの見出しで分類し、利用できない項目を
+  グレーアウトします。「空の子グループを作成」は「空グループ」→「子に作成」に移りました。
+  コントローラーの登録・解除にも対応し、右クリック時はMaya側の登録候補を維持します。
+  toolsと一緒に、`bd_util.ui`の`add_menu_section`と`confirm_items_near`を含む
+  `bakedanuki-util`へ更新してください。
 - `bdCtrlShpEditor`の一覧をツリーに変更しました。ウィンドウを直接操作するコードは
   `window.controller_list`を`window.controller_tree`に変更してください。
   最上位の取得は`item(i)`から`topLevelItem(i)`へ、表示名は`text()`から`text(0)`へ移行します。
@@ -233,6 +238,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor`に現在のネームスペースの空グループを一括削除する機能を追加。
+  UIでは削除対象の件数とロングネームを表示し、Yesで実行します。
+  Pythonからは`Group.long_name`、`Editor.can_add_selection()`、`Editor.empty_groups()`、
+  確認画面を開かず削除する`Editor.remove_empty_groups()`を利用できます。
 - `bdCtrlShpEditor`のツリーに親グループと空の子グループの作成、改名、解除を追加。
   展開矢印のShiftクリックで配下をまとめて開閉できます。`Editor.tree_rows()`は
   直上の親と項目の組をツリー順に返します。

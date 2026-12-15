@@ -32,6 +32,68 @@ def test_empty_groups_and_sibling_names() -> None:
     assert tree.children(first) == (child,)
 
 
+def test_long_name_tracks_the_current_hierarchy() -> None:
+    """ロングネームは改名、移動、グループ化、解除のたびに現在の階層を表す。"""
+    tree = Hierarchy()
+    arm = tree.create("Arm", None)
+    left = tree.create("L", arm)
+    hand = tree.create("Hand", left)
+    assert arm.long_name == "Arm"
+    assert hand.long_name == "Arm / L / Hand"
+
+    # 祖先の名前や位置が変わっても同じグループを参照できる
+    left.rename("左")
+    assert hand.long_name == "Arm / 左 / Hand"
+    tree.move((left,), None, 0)
+    assert hand.long_name == "左 / Hand"
+    wrapper = tree.group((arm, left), "Body")
+    assert hand.long_name == "Body / 左 / Hand"
+    tree.ungroup((wrapper, left))
+    assert hand.long_name == "Hand"
+    with pytest.raises(ValueError):
+        _ = left.long_name
+
+
+def test_empty_groups_include_empty_parents_in_tree_order() -> None:
+    """登録を持つ枝を残し、空の兄弟と親だけを作成順に依存せずまとめて外す。"""
+    tree = Hierarchy()
+    arm = tree.create("Arm", None)
+    leg = tree.create("Leg", None)
+    other = tree.create("Other", None)
+    foot = Registration("foot")
+    tree.append((foot,), tree.create("L", leg))
+    leg_r = tree.create("R", leg)
+    arm_l = tree.create("L", arm)
+    arm_r = tree.create("R", arm)
+
+    # 親子をまとめて除いてもほかの枝とその登録はそのまま残す
+    empty = tree.empty_groups()
+    assert empty == (arm, arm_l, arm_r, leg_r, other)
+    assert [item.long_name for item in empty] == [
+        "Arm",
+        "Arm / L",
+        "Arm / R",
+        "Leg / R",
+        "Other",
+    ]
+    tree.ungroup(empty)
+    assert tree.empty_groups() == ()
+    assert tree.children() == (leg,)
+    assert tuple(tree.registrations(leg)) == (foot,)
+
+
+def test_empty_groups_at_great_depth() -> None:
+    """深い階層も再帰上限に依存せず末端の登録と空グループを判定する。"""
+    tree = Hierarchy()
+    groups = [tree.create("Root", None)]
+    for _ in range(1100):
+        groups.append(tree.create("Child", groups[-1]))
+    assert groups[-1].long_name == "Root" + " / Child" * 1100
+    assert tree.empty_groups() == tuple(groups)
+    tree.append((Registration("hand"),), groups[-1])
+    assert tree.empty_groups() == ()
+
+
 def test_group_across_branches_then_ungroup_nested_parents() -> None:
     """共通の親の先頭対象の枝に挿入し、解除では指定した階層だけを外す。"""
     tree = Hierarchy()
@@ -115,3 +177,5 @@ def test_invalid_edits_preserve_all_branches() -> None:
     assert tree.children(left) == (left_fk, hand)
     assert tree.children(right) == (right_fk,)
     assert tree.children(left_fk) == tree.children(right_fk) == ()
+    assert left_fk.long_name == "L / FK"
+    assert right_fk.long_name == "R / FK"

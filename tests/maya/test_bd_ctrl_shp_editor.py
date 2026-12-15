@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from typing import cast
 
 import pytest
@@ -15,7 +15,10 @@ from bd_tools.bd_ctrl_shp_editor import (
     Editor,
     Group,
 )
+from bd_tools.bd_ctrl_shp_editor import window as editor_window
 from bd_util.ui import qt
+
+_REMOVE_EMPTY = "空グループ/全ての空グループを削除"
 
 
 def _new_scene() -> None:
@@ -50,10 +53,52 @@ def _commit_name(tree: qt.QTreeWidget, name: str) -> None:
     _press(field, qt.Qt.Key.Key_Return)
 
 
-def _trigger(window: CtrlShpEditorWindow, label: str) -> None:
-    """現在の選択に対する右クリックメニューから指定した操作を実行する。"""
+def _click_row(
+    tree: qt.QTreeWidget,
+    item: qt.QTreeWidgetItem,
+    button: qt.Qt.MouseButton,
+    *,
+    double: bool = False,
+) -> None:
+    """ツリーの矢印を避けて表示行を押下・解放する。"""
+    viewport = tree.viewport()
+    position = tree.visualItemRect(item).center()
+    release = (qt.QEvent.Type.MouseButtonRelease, qt.Qt.MouseButton.NoButton)
+    events = [(qt.QEvent.Type.MouseButtonPress, button), release]
+    if double:
+        events.extend(((qt.QEvent.Type.MouseButtonDblClick, button), release))
+    for kind, buttons in events:
+        event = qt.QtGui.QMouseEvent(
+            kind,
+            qt.QPointF(position),
+            qt.QPointF(viewport.mapToGlobal(position)),
+            button,
+            buttons,
+            qt.Qt.KeyboardModifier.NoModifier,
+        )
+        qt.QApplication.sendEvent(viewport, event)
+    _events()
+
+
+def _menu_actions(window: CtrlShpEditorWindow) -> dict[str, qt.QAction]:
+    """見出しと項目名の組で、2種類の「解除」を区別する。"""
     menu = window.context_menu()
-    (action,) = [item for item in menu.actions() if item.text() == label]
+    actions: dict[str, qt.QAction] = {}
+    section = ""
+    for item in menu.actions():
+        if not item.isVisible():
+            continue
+        if isinstance(item, qt.QtWidgets.QWidgetAction):
+            assert not item.isEnabled()
+            section = item.text()
+        else:
+            actions[f"{section}/{item.text()}"] = item
+    return actions
+
+
+def _trigger(window: CtrlShpEditorWindow, path: str) -> None:
+    """現在の選択に対する右クリックメニューから指定した操作を実行する。"""
+    action = _menu_actions(window)[path]
     assert action.isEnabled()
     action.trigger()
     _events()
@@ -97,13 +142,16 @@ def test_editor_namespace_and_selection() -> None:
     assert editor.namespace == ":"
     assert {":", "Rig", "Rig:Sub"}.issubset(editor.namespaces())
     cmds.select("arm", "armMatrix", "Rig:arm", "hand", replace=True)
+    assert editor.can_add_selection()
     editor.add_selection()
+    assert not editor.can_add_selection()
     editor.add_controllers("arm")
     assert [row.name for row in editor.entries()] == ["arm", "hand"]
 
     # 子の名前空間も完全一致で区別し、短名から正しい実体を選択する
     editor.set_namespace("Rig")
     assert editor.entries() == ()
+    assert editor.can_add_selection()
     editor.add_selection()
     assert editor.selected_names() == ("arm",)
     editor.set_namespace("Rig:Sub")
@@ -137,6 +185,7 @@ def test_group_edits_leave_maya_unchanged() -> None:
     editor.move_items("hand", parent=left, index=0)
     editor.rename_group(left, "左")
     assert left.name == "左"
+    assert left.long_name == "Arm / 左"
     assert editor.children(parent=arm) == (left,)
     assert editor.tree_rows() == (
         (None, arm),
@@ -149,8 +198,12 @@ def test_group_edits_leave_maya_unchanged() -> None:
     # 親だけを解除し、子グループの中身をまとめて登録解除する
     editor.ungroup(arm)
     assert editor.children() == (left,)
+    assert left.long_name == "左"
     editor.remove_controllers(*names)
     assert editor.children(parent=left) == ()
+    assert editor.empty_groups() == (left,)
+    editor.remove_empty_groups()
+    assert editor.children() == ()
     assert cmds.ls(long=True) == before
     assert cmds.ls(selection=True) == ["armMatrix"]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -277,6 +330,8 @@ def test_reject_ambiguous_names_before_registering() -> None:
     group = cmds.createNode("transform", name="group1")
     cmds.createNode("transform", name="arm", parent=group)
     editor = Editor()
+    cmds.select("hand", "|group1|arm", replace=True)
+    assert not editor.can_add_selection()
     with pytest.raises(ValueError):
         editor.add_controllers("hand", "arm")
     assert editor.entries() == ()
@@ -332,6 +387,69 @@ def test_group_reorder_with_external_selection(
     assert cmds.ls(selection=True) == ["armMatrix"]
 
 
+def test_tree_menu_actions(window: CtrlShpEditorWindow) -> None:
+    """メニューの順番と、登録・解除の実行条件を選択に応じて確認する。"""
+    cmds.select("Rig:arm", "armMatrix", replace=True)
+    _events()
+    actions = _menu_actions(window)
+    assert list(actions) == [
+        "コントローラー/登録",
+        "コントローラー/解除",
+        "グループ/作成",
+        "グループ/解除",
+        "グループ/名前の変更",
+        _REMOVE_EMPTY,
+        "展開/全て展開",
+        "展開/全て折りたたむ",
+    ]
+    enabled = [name for name, action in actions.items() if action.isEnabled()]
+    assert enabled == ["グループ/作成"]
+
+    # 登録済みの行だけなら再登録できず、グループの解除とも区別する
+    cmds.select("arm", replace=True)
+    _events()
+    _trigger(window, "コントローラー/登録")
+    actions = _menu_actions(window)
+    assert not actions["コントローラー/登録"].isEnabled()
+    assert actions["コントローラー/解除"].isEnabled()
+    assert not actions["グループ/解除"].isEnabled()
+    _trigger(window, "グループ/作成")
+    _commit_name(window.controller_tree, "Arm")
+    actions = _menu_actions(window)
+    assert not actions["コントローラー/解除"].isEnabled()
+    assert actions["グループ/解除"].isEnabled()
+    assert actions["グループ/名前の変更"].isEnabled()
+    assert actions["空グループ/子に作成"].isEnabled()
+    assert not actions[_REMOVE_EMPTY].isEnabled()
+
+    # コントローラーの解除では親グループとシーンの実体を残す
+    tree = window.controller_tree
+    tree.setCurrentItem(tree.topLevelItem(0).child(0))
+    _trigger(window, "コントローラー/解除")
+    assert tree.topLevelItem(0).childCount() == 0
+    assert window.editor.entries() == () and cmds.objExists("arm")
+    assert _menu_actions(window)[_REMOVE_EMPTY].isEnabled()
+
+
+def test_tree_right_click_preserves_maya_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """別の登録行で右クリックしてもMayaで選んだ未登録のjointを登録できる。"""
+    tree = window.controller_tree
+    cmds.createNode("transform", name="wrist", skipSelect=True)
+    window.editor.add_controllers("arm", "wrist")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    cmds.select("hand", replace=True)
+    _events()
+    assert tree.selection() == ("arm",)
+
+    _click_row(tree, tree.topLevelItem(1), qt.Qt.MouseButton.RightButton)
+    assert cmds.ls(selection=True) == ["hand"]
+    _trigger(window, "コントローラー/登録")
+    assert tree.topLevelItem(2).text(0) == "hand"
+
+
 def test_tree_group_creation_and_ungroup(window: CtrlShpEditorWindow) -> None:
     """複数行も単独グループも親にまとめ、解除後に子の登録と順序を保つ。"""
     tree = window.controller_tree
@@ -350,7 +468,7 @@ def test_tree_group_creation_and_ungroup(window: CtrlShpEditorWindow) -> None:
     _commit_name(tree, "Arm")
     assert tree.topLevelItem(0).text(0) == "Arm"
     assert tree.topLevelItem(0).child(0).text(0) == "左腕"
-    _trigger(window, "グループ解除")
+    _trigger(window, "グループ/解除")
     assert window.editor.children() == (left,)
     assert tree.topLevelItem(0).text(0) == "左腕"
     assert window.editor.controller_names(left) == ("arm", "hand")
@@ -365,7 +483,7 @@ def test_tree_empty_child_and_registration(
     window.group_button.click()
     _commit_name(tree, "Arm")
     tree.topLevelItem(0).setExpanded(False)
-    _trigger(window, "空の子グループを作成")
+    _trigger(window, "空グループ/子に作成")
     _commit_name(tree, "L")
     parent = tree.topLevelItem(0)
     assert parent.isExpanded()
@@ -375,8 +493,7 @@ def test_tree_empty_child_and_registration(
     # 登録先を維持し、単独のグループ以外には子の作成を提示しない
     cmds.select("arm", replace=True)
     _events()
-    window.add_button.click()
-    _events()
+    _trigger(window, "コントローラー/登録")
     child = tree.topLevelItem(0).child(0)
     controller = child.child(0)
     assert controller.text(0) == "arm"
@@ -384,8 +501,11 @@ def test_tree_empty_child_and_registration(
     tree.setCurrentItem(controller)
     child.setSelected(True)
     assert not window.remove_button.isEnabled()
-    menu = window.context_menu()
-    assert "空の子グループを作成" not in [a.text() for a in menu.actions()]
+    actions = _menu_actions(window)
+    assert "空グループ/子に作成" not in actions
+    assert not actions["コントローラー/解除"].isEnabled()
+    assert actions["グループ/解除"].isEnabled()
+    assert not actions["グループ/名前の変更"].isEnabled()
     cmds.select("hand", replace=True)
     _events()
     window.add_button.click()
@@ -405,29 +525,14 @@ def test_tree_group_rename(window: CtrlShpEditorWindow) -> None:
     _press(tree, qt.Qt.Key.Key_F2)
     _commit_name(tree, "腕")
     assert group.name == "腕"
-    _trigger(window, "名前の変更")
+    _trigger(window, "グループ/名前の変更")
     _commit_name(tree, "Leg")
     assert group.name == tree.topLevelItem(0).text(0) == "腕"
 
     # 名前のダブルクリックで開閉せずに編集を始める
-    viewport = tree.viewport()
-    position = tree.visualItemRect(tree.topLevelItem(0)).center()
-    left = qt.Qt.MouseButton.LeftButton
-    for kind, buttons in (
-        (qt.QEvent.Type.MouseButtonPress, left),
-        (qt.QEvent.Type.MouseButtonRelease, qt.Qt.MouseButton.NoButton),
-        (qt.QEvent.Type.MouseButtonDblClick, left),
-        (qt.QEvent.Type.MouseButtonRelease, qt.Qt.MouseButton.NoButton),
-    ):
-        event = qt.QtGui.QMouseEvent(
-            kind,
-            qt.QPointF(position),
-            qt.QPointF(viewport.mapToGlobal(position)),
-            left,
-            buttons,
-            qt.Qt.KeyboardModifier.NoModifier,
-        )
-        qt.QApplication.sendEvent(viewport, event)
+    _click_row(
+        tree, tree.topLevelItem(0), qt.Qt.MouseButton.LeftButton, double=True
+    )
     _commit_name(tree, "")
     assert tree.topLevelItem(0).isExpanded()
     assert group.name == tree.topLevelItem(0).text(0) == "腕"
@@ -448,7 +553,7 @@ def test_tree_expansion_per_namespace(window: CtrlShpEditorWindow) -> None:
         window.refresh()
         assert tree.topLevelItem(0).isExpanded()
         if namespace == ":":
-            _trigger(window, "すべて折りたたむ")
+            _trigger(window, "展開/全て折りたたむ")
 
     # 別のリグを開いて戻っても折りたたみを維持する
     editor.set_namespace(":")
@@ -460,6 +565,96 @@ def test_tree_expansion_per_namespace(window: CtrlShpEditorWindow) -> None:
     assert root.isExpanded() and root.child(0).isExpanded()
     assert not root.child(1).isExpanded()
     assert tree.selectedItems() == [root.child(0).child(0)]
+    _trigger(window, "展開/全て折りたたむ")
+    _trigger(window, "展開/全て展開")
+    assert root.isExpanded() and root.child(0).isExpanded()
+
+
+def test_tree_remove_empty_groups(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """確認したリグの空の枝だけをまとめて削除し、欠損登録の親を保つ。"""
+    editor = window.editor
+    editor.set_namespace("Rig")
+    foreign = editor.create_group("Arm")
+    editor.set_namespace(":")
+    arm = editor.create_group("Arm")
+    editor.create_group("L", parent=arm)
+    editor.create_group("R", parent=arm)
+    leg = editor.create_group("Leg")
+    left = editor.create_group("L", parent=leg)
+    editor.create_group("R", parent=leg)
+    editor.create_group("Other")
+    editor.add_controllers("hand", parent=left)
+    editor.add_controllers("arm")
+    cmds.delete("hand")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    window.controller_tree.collapseAll()
+    before = editor.tree_rows()
+    nodes = cmds.ls(long=True)
+    cmds.flushUndo()
+    dialogs: list[tuple[str, tuple[str, ...], str, str]] = []
+
+    def confirm(
+        parent: qt.QWidget,
+        title: str,
+        text: str,
+        items: Sequence[str],
+        anchor: qt.QPoint,
+        *,
+        label: str,
+        warning: str,
+    ) -> bool:
+        """表示内容を記録し、初回はキャンセル、2回目だけ承認する。"""
+        dialogs.append((text, tuple(items), label, warning))
+        return len(dialogs) == 2
+
+    # 折りたたんだ枝も親からツリー順に提示し、Noなら構成を維持する
+    monkeypatch.setattr(editor_window, "confirm_items_near", confirm)
+    _trigger(window, _REMOVE_EMPTY)
+    ((message, names, label, warning),) = dialogs
+    assert message == "空グループを全て削除してよろしいですか？"
+    assert names == ("Arm", "Arm / L", "Arm / R", "Leg / R", "Other")
+    assert "5グループ" in label and "元に戻せません" in warning
+    assert editor.tree_rows() == before
+
+    # Yesの後も既存の選択、別リグ、MayaのDAGとUndo履歴を変更しない
+    _trigger(window, _REMOVE_EMPTY)
+    assert dialogs == [dialogs[0], dialogs[0]]
+    assert editor.tree_rows() == (
+        (None, leg),
+        (leg, left),
+        (left, ControllerEntry("hand", False)),
+        (None, ControllerEntry("arm", True)),
+    )
+    assert not _menu_actions(window)[_REMOVE_EMPTY].isEnabled()
+    assert window.controller_tree.selection() == ("arm",)
+    assert cmds.ls(selection=True) == ["arm"]
+    assert cmds.ls(long=True) == nodes
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    editor.set_namespace("Rig")
+    assert editor.empty_groups() == (foreign,)
+
+
+def test_tree_cancel_if_empty_groups_changed(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """確認中に同名の別グループへ置き換わったら、承認しても削除しない。"""
+    editor = window.editor
+    original = editor.create_group("Arm")
+    window.refresh()
+
+    def replace_group(*_args: object, **_kwargs: object) -> bool:
+        """ダイアログを開いている間のスクリプト操作を再現する。"""
+        editor.ungroup(original)
+        editor.create_group("Arm")
+        return True
+
+    monkeypatch.setattr(editor_window, "confirm_items_near", replace_group)
+    _trigger(window, _REMOVE_EMPTY)
+    (remaining,) = editor.empty_groups()
+    assert remaining is not original and remaining.name == "Arm"
 
 
 def test_root_namespace_label(window: CtrlShpEditorWindow) -> None:

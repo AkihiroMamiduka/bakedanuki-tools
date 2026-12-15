@@ -14,7 +14,7 @@ from bd_util.maya.ui import (
     register_open_tool,
     unregister_open_tool,
 )
-from bd_util.ui import qt
+from bd_util.ui import add_menu_section, confirm_items_near, qt
 
 from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from .controller_tree import ControllerTree
@@ -211,6 +211,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
     def _select(self) -> None:
         """グループの整理中はMayaの選択を保ち、個別の行選択だけを同期する。"""
         self._update_buttons()
+        if self.controller_tree.selecting_for_menu:
+            return
         items = self.controller_tree.selection()
         if any(isinstance(item, Group) for item in items):
             return
@@ -268,25 +270,80 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             item.setText(0, group.name)
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
+    def _remove_empty_groups(self) -> None:
+        """現在のリグで削除する全グループを表示し、承認された場合だけ削除する。"""
+        editor = self.editor
+        groups = editor.empty_groups()
+        if not groups:
+            return
+        names = tuple(group.long_name for group in groups)
+        if not confirm_items_near(
+            self,
+            "空グループの削除",
+            "空グループを全て削除してよろしいですか？",
+            names,
+            qt.QCursor.pos(),
+            label=f"削除対象（{len(groups)}グループ）",
+            warning="この操作は元に戻せません。",
+        ):
+            return
+
+        # 確認中のシーン変更や同名での作り直しも検出し、未確認の項目は削除しない
+        if self.is_disposed:
+            return
+        if (
+            editor is not self.editor
+            or groups != editor.empty_groups()
+            or names != tuple(group.long_name for group in groups)
+        ):
+            om.MGlobal.displayWarning(
+                "[bdCtrlShpEditor] 確認中に対象が変わったため削除を中止しました"
+            )
+        else:
+            editor.remove_empty_groups()
+        self.refresh()
+
     def context_menu(self) -> qt.QMenu:
-        """現在の選択で実行できる操作を並べた右クリックメニューを作成する。"""
+        """操作対象ごとに、現在の選択と登録に応じた右クリックメニューを作る。"""
         tree = self.controller_tree
         menu = qt.QMenu(tree)
-        add = cast(Callable[[str], qt.QAction], getattr(menu, "addAction"))
+        add_action = cast(
+            Callable[[str], qt.QAction], getattr(menu, "addAction")
+        )
+
+        def add(
+            label: str, callback: Callable[[], None], enabled: bool = True
+        ) -> None:
+            """同じ表示名の操作も個別のアクションに結び付ける。"""
+            action = add_action(label)
+            action.setEnabled(enabled)
+            action.triggered.connect(callback)
+
         selected = tree.selection()
+        has_group = any(isinstance(item, Group) for item in selected)
         single_group = tree.single_group() is not None
-        add("グループを作成").triggered.connect(self._group)
+        add_menu_section(menu, "コントローラー")
+        add("登録", self._add, self.editor.can_add_selection())
+        add("解除", self._remove, bool(selected) and not has_group)
+
+        add_menu_section(menu, "グループ")
+        add("作成", self._group)
+        add("解除", self._ungroup, has_group)
+        add("名前の変更", self._rename, single_group)
+
+        add_menu_section(menu, "空グループ")
         if single_group:
-            add("空の子グループを作成").triggered.connect(self._create_child)
-        if any(isinstance(item, Group) for item in selected):
-            add("グループ解除").triggered.connect(self._ungroup)
-            if single_group:
-                add("名前の変更").triggered.connect(self._rename)
-        elif selected:
-            add("登録解除").triggered.connect(self._remove)
-        menu.addSeparator()
-        add("すべて展開").triggered.connect(tree.expandAll)
-        add("すべて折りたたむ").triggered.connect(tree.collapseAll)
+            add("子に作成", self._create_child)
+        add(
+            "全ての空グループを削除",
+            self._remove_empty_groups,
+            bool(self.editor.empty_groups()),
+        )
+
+        add_menu_section(menu, "展開")
+        can_expand = tree.has_groups()
+        add("全て展開", tree.expandAll, can_expand)
+        add("全て折りたたむ", tree.collapseAll, can_expand)
         return menu
 
     def _show_context_menu(self, position: qt.QPoint) -> None:

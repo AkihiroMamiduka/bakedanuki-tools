@@ -216,6 +216,8 @@ Mayaで既存のtransformやjointを選び、「選択を登録」でツリー�
 複数行を選び「グループを作成」でまとめると、Mayaの階層を変えずにリグごとに整理できます。
 コントローラー行はMayaと選択を同期します。グループを含む行選択はMayaの選択を変えません。
 登録済みの行はMayaでの改名、削除、Undoに追従します。
+右クリックから登録・解除やグループ操作ができます。「空グループ」→「全ての空グループを削除」を
+選ぶと、現在のリグで削除されるグループの件数とロングネームを実行前に確認できます。
 
 ```python
 from bd_tools import bd_ctrl_shp_editor
@@ -223,7 +225,7 @@ from bd_tools import bd_ctrl_shp_editor
 window = bd_ctrl_shp_editor.show()
 ```
 
-`bd_util.ui.TreeWidget`を含むutilとtoolsを一緒に更新してください。起動中のMayaでは
+ツリー、メニュー見出し、一覧付き確認ダイアログを含むutilとtoolsを一緒に更新してください。起動中のMayaでは
 `bd_tools.reload_package(reload_util=True)`で反映します。登録はウィンドウを閉じるか、
 シーンを切り替えるか、reloadするまで有効です。
 [ツリーの操作とPythonの使用例](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#第2段階のツリー管理)も参照してください。

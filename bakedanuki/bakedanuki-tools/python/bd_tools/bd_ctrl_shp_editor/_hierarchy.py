@@ -25,6 +25,11 @@ class Group:
         """現在のグループ名を返す。"""
         return self._name
 
+    @property
+    def long_name(self) -> str:
+        """現在の最上位から自身までのグループ名を「 / 」でつないで返す。"""
+        return self._owner.long_name(self)
+
     def rename(self, name: str) -> None:
         """所属先で名前を検証し、同じグループのまま改名する。"""
         self._owner.check_rename(self, name)
@@ -85,6 +90,17 @@ class Hierarchy:
     def __init__(self) -> None:
         """最上位だけを用意する。"""
         self._children: _Children = {None: []}
+        self._group_parents: dict[Group, Group | None] = {}
+
+    def _replace_groups(self, updated: _Children) -> None:
+        """検証済みの階層と、ロングネーム取得用の親の対応を同時に更新する。"""
+        self._children = updated
+        self._group_parents = {
+            row: parent
+            for parent, rows in updated.items()
+            for row in rows
+            if isinstance(row, Group)
+        }
 
     def validate(self, group: object) -> None:
         """他のリグや解除済みのグループを使った操作を拒否する。"""
@@ -96,6 +112,16 @@ class Hierarchy:
         if parent is not None:
             self.validate(parent)
         return tuple(self._children[parent])
+
+    def long_name(self, group: Group) -> str:
+        """各グループの直上の親をたどり、改名や移動を反映した表示名を返す。"""
+        self.validate(group)
+        names = [group.name]
+        parent = self._group_parents[group]
+        while parent is not None:
+            names.append(parent.name)
+            parent = self._group_parents[parent]
+        return " / ".join(reversed(names))
 
     def append(
         self, entries: Iterable[Registration], parent: Group | None = None
@@ -160,6 +186,21 @@ class Hierarchy:
             if isinstance(row, Registration):
                 yield row
 
+    def empty_groups(self) -> tuple[Group, ...]:
+        """子孫に登録がないグループを、空の親も含めてツリー順に返す。"""
+        groups = [
+            row for row in self._walk(None, set()) if isinstance(row, Group)
+        ]
+        # 子から判定し、欠損を含めて登録が1つでもある枝は残す
+        empty: set[Group] = set()
+        for group in reversed(groups):
+            if all(
+                isinstance(row, Group) and row in empty
+                for row in self._children[group]
+            ):
+                empty.add(group)
+        return tuple(group for group in groups if group in empty)
+
     def create(self, name: str | None, parent: Group | None) -> Group:
         """空のグループを末尾に追加する。"""
         siblings = self.children(parent)
@@ -167,6 +208,7 @@ class Hierarchy:
         _check_siblings((*siblings, group))
         self._children[parent].append(group)
         self._children[group] = []
+        self._group_parents[group] = parent
         return group
 
     def _parents(self) -> dict[_Item, Group | None]:
@@ -181,7 +223,7 @@ class Hierarchy:
         """改名先が空欄や同じ親の別グループの名前でないことを確認する。"""
         self.validate(group)
         _check_name(name)
-        siblings = self._children[self._parents()[group]]
+        siblings = self._children[self._group_parents[group]]
         if any(
             isinstance(row, Group) and row is not group and row.name == name
             for row in siblings
@@ -222,7 +264,7 @@ class Hierarchy:
         updated[parent].insert(index, group)
         _check_siblings(updated[parent])
         updated[group] = roots
-        self._children = updated
+        self._replace_groups(updated)
         return group
 
     def move(
@@ -235,12 +277,11 @@ class Hierarchy:
         selected = set(items)
         if parent is not None:
             self.validate(parent)
-            ancestors = self._parents()
             target: Group | None = parent
             while target is not None:
                 if target in selected:
                     raise ValueError("自身や子孫には移動できません")
-                target = ancestors[target]
+                target = self._group_parents[target]
 
         # 移動先での位置と名前を検証し、失敗した場合は元の階層を維持する
         roots = self._roots(selected)
@@ -251,7 +292,7 @@ class Hierarchy:
             raise ValueError(f"挿入位置が範囲外です: {position}")
         rows[position:position] = roots
         _check_siblings(rows)
-        self._children = updated
+        self._replace_groups(updated)
 
     def ungroup(self, groups: Iterable[Group]) -> None:
         """指定グループだけを取り除き、子の順序と未指定の階層を保つ。"""
@@ -274,4 +315,4 @@ class Hierarchy:
                     promoted.append(row)
             _check_siblings(promoted)
             updated[parent] = promoted
-        self._children = updated
+        self._replace_groups(updated)

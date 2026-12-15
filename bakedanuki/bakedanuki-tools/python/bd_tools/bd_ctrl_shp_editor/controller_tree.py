@@ -86,6 +86,17 @@ class ControllerTree(TreeWidget):
         self._maya_selection: tuple[object, ...] = ()
         self._namespace = ":"
         self._collapsed: dict[str, set[Group]] = {}
+        self.selecting_for_menu = False
+
+    def mousePressEvent(self, event: qt.QtGui.QMouseEvent) -> None:
+        """右クリックではQtの行選択を保ち、登録元のMaya選択への書き戻しを防ぐ。"""
+        self.selecting_for_menu = (
+            event.button() == qt.Qt.MouseButton.RightButton
+        )
+        try:
+            super().mousePressEvent(event)
+        finally:
+            self.selecting_for_menu = False
 
     def selection(self) -> tuple[Group | str, ...]:
         """選択行をEditorへ渡せるグループと短名の組に変換する。"""
@@ -94,6 +105,10 @@ class ControllerTree(TreeWidget):
             for row in self.selectedItems()
             if isinstance(row, _Row)
         )
+
+    def has_groups(self) -> bool:
+        """開閉の対象となるグループが1つ以上あるか返す。"""
+        return any(isinstance(key, Group) for key in self._rows)
 
     def single_group(self) -> Group | None:
         """グループ1つだけを選んでいる場合にそのグループを返す。"""
