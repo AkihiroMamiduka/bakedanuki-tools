@@ -9,6 +9,9 @@ from bd_tools.bd_ctrl_shp_editor import (
     CtrlShpEditorWindow,
     Editor,
     Group,
+    GroupMove,
+    MoveConflict,
+    MovePreview,
 )
 from bd_util.ui import TreeWidget, qt
 
@@ -42,6 +45,17 @@ assert_type(editor.select_controllers(group, "arm"), None)
 assert_type(editor.selected_names(), tuple[str, ...])
 assert_type(editor.rename_group(group, "L"), None)
 assert_type(editor.move_items("arm", parent=group, index=0), None)
+preview = editor.preview_move(group, "hand", parent=None, index=0)
+assert_type(preview, MovePreview)
+assert_type(preview.has_conflicts, bool)
+assert_type(preview.would_change, bool)
+assert_type(preview.renames, tuple[GroupMove, ...])
+assert_type(preview.merges, tuple[GroupMove, ...])
+assert_type(preview.renames[0].source, str)
+assert_type(preview.merges[0].destination, str)
+policies: tuple[MoveConflict, ...] = ("error", "rename", "merge")
+for policy in policies:
+    assert_type(editor.move_items(group, "hand", conflict=policy), None)
 assert_type(editor.group_items(group, "hand", name="Body"), Group)
 assert_type(editor.ungroup(group), None)
 assert_type(editor.remove_controllers("arm", "hand"), None)

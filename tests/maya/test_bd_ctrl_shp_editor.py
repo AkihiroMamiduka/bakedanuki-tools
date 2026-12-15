@@ -14,6 +14,9 @@ from bd_tools.bd_ctrl_shp_editor import (
     CtrlShpEditorWindow,
     Editor,
     Group,
+    GroupMove,
+    MoveConflict,
+    MovePreview,
 )
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
 from bd_util.ui import qt
@@ -220,6 +223,91 @@ def test_group_edits_leave_maya_unchanged() -> None:
     assert cmds.ls(long=True) == before
     assert cmds.ls(selection=True) == ["armMatrix"]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.mark.parametrize("conflict", ("rename", "merge"))
+def test_move_preserves_missing_registration_and_maya(
+    conflict: MoveConflict,
+) -> None:
+    """複数移動後も欠損した登録を保ち、MayaのUndoで削除だけを戻せる。"""
+    editor = Editor()
+    source = editor.create_group("Source")
+    arm = editor.create_group("Arm", parent=source)
+    left = editor.create_group("L", parent=arm)
+    target = editor.create_group("Target")
+    existing = editor.create_group("Arm", parent=target)
+    existing_left = editor.create_group("L", parent=existing)
+    editor.add_controllers("hand", parent=left)
+    editor.add_controllers("arm", parent=existing_left)
+    cmds.createNode("transform", name="wrist", parent="arm", skipSelect=True)
+    editor.add_controllers("wrist")
+    keys = {row.name: row.key for row in editor.entries()}
+    cmds.select("wrist", "armMatrix", replace=True)
+    cmds.flushUndo()
+    cmds.delete("hand")
+
+    # 事前確認と既定のエラー処理は、同時に指定した単独の登録も動かさない
+    dag = cmds.ls(long=True)
+    rows = editor.tree_rows()
+    preview = editor.preview_move("wrist", arm, parent=target, index=0)
+    assert isinstance(preview, MovePreview)
+    assert preview.has_conflicts and preview.would_change
+    assert preview.renames == (GroupMove("Source / Arm", "Target / Arm1"),)
+    assert preview.merges == (
+        GroupMove("Source / Arm", "Target / Arm"),
+        GroupMove("Source / Arm / L", "Target / Arm / L"),
+    )
+    with pytest.raises(ValueError):
+        editor.move_items("wrist", arm, parent=target, index=0)
+    assert editor.tree_rows() == rows
+
+    # 指定順によらず、残る項目をツリー順で挿入する
+    editor.move_items("wrist", arm, parent=target, index=0, conflict=conflict)
+    wrist = ControllerEntry("wrist", True)
+    if conflict == "rename":
+        assert editor.children(parent=target) == (arm, wrist, existing)
+        assert arm.long_name == preview.renames[0].destination
+        owner = left
+    else:
+        assert editor.children(parent=target) == (wrist, existing)
+        assert existing_left.long_name == preview.merges[1].destination
+        owner = existing_left
+    assert editor.children(parent=source) == ()
+    assert editor.children(parent=owner)[-1] == ControllerEntry("hand", False)
+    assert cmds.ls(long=True) == dag
+    assert cmds.ls(selection=True) == ["wrist", "armMatrix"]
+
+    # 連番付与や統合はUndo履歴に入らず、復帰した登録は移動先に残る
+    cmds.undo()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.children(parent=owner)[-1] == ControllerEntry("hand", True)
+    assert {row.name: row.key for row in editor.entries()} == keys
+
+
+def test_move_rejects_invalid_items_before_editing() -> None:
+    """別リグや解除済みのグループ、未登録の実在ノードを含む一括操作を拒否する。"""
+    editor = Editor()
+    target = editor.create_group("Target")
+    removed = editor.create_group("Arm")
+    editor.ungroup(removed)
+    editor.add_controllers("arm")
+    editor.set_namespace("Rig")
+    foreign = editor.create_group("Arm")
+    editor.add_controllers("arm", parent=foreign)
+    editor.set_namespace(":")
+    rows = editor.tree_rows()
+    for item in (foreign, removed, "Rig:arm", "hand"):
+        with pytest.raises(ValueError):
+            editor.preview_move("arm", item, parent=target)
+        with pytest.raises(ValueError):
+            editor.move_items("arm", item, parent=target, conflict="merge")
+    with pytest.raises(ValueError):
+        editor.preview_move("arm", parent=foreign)
+    with pytest.raises(ValueError):
+        editor.move_items("arm", parent=foreign, conflict="rename")
+    assert editor.tree_rows() == rows
+    editor.set_namespace("Rig")
+    assert editor.controller_names(foreign) == ("arm",)
 
 
 def test_group_scope_and_registration() -> None:

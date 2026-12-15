@@ -5,8 +5,40 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from typing import Literal, TypeAlias
 
-__all__ = ["Group", "Hierarchy", "Registration"]
+__all__ = [
+    "Group",
+    "GroupMove",
+    "Hierarchy",
+    "MoveConflict",
+    "MovePreview",
+    "Registration",
+]
+
+MoveConflict: TypeAlias = Literal["error", "rename", "merge"]
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMove:
+    """事前確認時点の移動元と移動後のロングネームを保持する。"""
+
+    source: str
+    destination: str
+
+
+@dataclass(frozen=True, slots=True)
+class MovePreview:
+    """移動で構成が変わるかと、連番付与・統合それぞれの対象を示す。"""
+
+    would_change: bool
+    renames: tuple[GroupMove, ...]
+    merges: tuple[GroupMove, ...]
+
+    @property
+    def has_conflicts(self) -> bool:
+        """移動先で同名グループの処理を選ぶ必要があるか返す。"""
+        return bool(self.renames)
 
 
 @dataclass(eq=False, slots=True)
@@ -51,6 +83,27 @@ class Registration:
 
 _Item = Registration | Group
 _Children = dict[Group | None, list[_Item]]
+_Parents = dict[Group, Group | None]
+
+
+def _index_group_parents(children: _Children) -> _Parents:
+    """現在または移動後の階層から各グループの親を引けるようにする。"""
+    return {
+        row: parent
+        for parent, rows in children.items()
+        for row in rows
+        if isinstance(row, Group)
+    }
+
+
+def _long_name(group: Group, parents: _Parents) -> str:
+    """指定した階層のルートから対象までのグループ名を連結する。"""
+    names = [group.name]
+    parent = parents[group]
+    while parent is not None:
+        names.append(parent.name)
+        parent = parents[parent]
+    return " / ".join(reversed(names))
 
 
 def _check_siblings(items: Iterable[_Item]) -> None:
@@ -76,12 +129,62 @@ def _group_name(name: str | None, siblings: Iterable[_Item]) -> str:
         return name
 
     used = {item.name for item in siblings if isinstance(item, Group)}
-    number = 0
-    while True:
-        candidate = f"Group{number}" if number else "Group"
-        if candidate not in used:
-            return candidate
+    return _numbered_name("Group", used) if "Group" in used else "Group"
+
+
+def _numbered_name(name: str, used: set[str]) -> str:
+    """同じ親の下で空いている最初の正整数を末尾に付ける。"""
+    number = 1
+    while f"{name}{number}" in used:
         number += 1
+    return f"{name}{number}"
+
+
+def _conflicts(
+    existing: list[_Item], incoming: list[_Item]
+) -> dict[Group, Group]:
+    """移動先を優先し、移動元同士ではツリー順で先のグループを残す。"""
+    by_name = {row.name: row for row in existing if isinstance(row, Group)}
+    conflicts: dict[Group, Group] = {}
+    for row in incoming:
+        if isinstance(row, Group):
+            target = by_name.setdefault(row.name, row)
+            if target is not row:
+                conflicts[row] = target
+    return conflicts
+
+
+def _renames(
+    rows: list[_Item], conflicts: dict[Group, Group]
+) -> dict[Group, str]:
+    """同時に移動する非衝突の名前も予約し、グループ自体はまだ改名しない。"""
+    used = {row.name for row in rows if isinstance(row, Group)}
+    names: dict[Group, str] = {}
+    for source in conflicts:
+        name = _numbered_name(source.name, used)
+        names[source] = name
+        used.add(name)
+    return names
+
+
+def _merge_groups(
+    updated: _Children, parent: Group | None, conflicts: dict[Group, Group]
+) -> dict[Group, Group]:
+    """仮の階層で同名グループを統合し、移動元と統合先を親から順に返す。"""
+    updated[parent] = [row for row in updated[parent] if row not in conflicts]
+    merged: dict[Group, Group] = {}
+    pending = list(reversed(conflicts.items()))
+    while pending:
+        source, target = pending.pop()
+        merged[source] = target
+        incoming = updated.pop(source)
+        existing = updated[target]
+
+        # 同名の子だけをさらに統合し、その他は既存の項目の後ろに並べる
+        nested = _conflicts(existing, incoming)
+        existing.extend(row for row in incoming if row not in nested)
+        pending.extend(reversed(nested.items()))
+    return merged
 
 
 class Hierarchy:
@@ -95,12 +198,7 @@ class Hierarchy:
     def _replace_groups(self, updated: _Children) -> None:
         """検証済みの階層と、ロングネーム取得用の親の対応を同時に更新する。"""
         self._children = updated
-        self._group_parents = {
-            row: parent
-            for parent, rows in updated.items()
-            for row in rows
-            if isinstance(row, Group)
-        }
+        self._group_parents = _index_group_parents(updated)
 
     def validate(self, group: object) -> None:
         """他のリグや解除済みのグループを使った操作を拒否する。"""
@@ -116,12 +214,7 @@ class Hierarchy:
     def long_name(self, group: Group) -> str:
         """各グループの直上の親をたどり、改名や移動を反映した表示名を返す。"""
         self.validate(group)
-        names = [group.name]
-        parent = self._group_parents[group]
-        while parent is not None:
-            names.append(parent.name)
-            parent = self._group_parents[parent]
-        return " / ".join(reversed(names))
+        return _long_name(group, self._group_parents)
 
     def append(
         self, entries: Iterable[Registration], parent: Group | None = None
@@ -267,14 +360,17 @@ class Hierarchy:
         self._replace_groups(updated)
         return group
 
-    def move(
+    def _prepare_move(
         self,
         items: Iterable[_Item],
         parent: Group | None,
         index: int | None,
-    ) -> None:
-        """移動する枝を外した後の挿入位置に一括で移す。"""
+    ) -> tuple[_Children, dict[Group, Group]]:
+        """移動可能な枝を仮の階層に挿入し、同じ親の下での名前の衝突を返す。"""
         selected = set(items)
+        for item in selected:
+            if isinstance(item, Group):
+                self.validate(item)
         if parent is not None:
             self.validate(parent)
             target: Group | None = parent
@@ -290,9 +386,63 @@ class Hierarchy:
         position = len(rows) if index is None else index
         if not 0 <= position <= len(rows):
             raise ValueError(f"挿入位置が範囲外です: {position}")
+        # 移動先にあるグループを同時に並び替える場合も、そのグループを優先する
+        conflicts = _conflicts(self._children[parent], roots)
         rows[position:position] = roots
-        _check_siblings(rows)
+        return updated, conflicts
+
+    def preview_move(
+        self,
+        items: Iterable[_Item],
+        parent: Group | None,
+        index: int | None,
+    ) -> MovePreview:
+        """実際のグループ名や階層を変えず、2通りの移動結果を確認する。"""
+        updated, conflicts = self._prepare_move(items, parent, index)
+        if not conflicts:
+            return MovePreview(updated != self._children, (), ())
+
+        # 連番付与では移動先の直下だけが改名対象になる
+        prefix = "" if parent is None else parent.long_name + " / "
+        renames = tuple(
+            GroupMove(source.long_name, prefix + name)
+            for source, name in _renames(updated[parent], conflicts).items()
+        )
+
+        # 統合先自体が移動する場合も、最終的な階層から表示名を取得する
+        merged = _merge_groups(updated, parent, conflicts)
+        parents = _index_group_parents(updated)
+        merges = tuple(
+            GroupMove(source.long_name, _long_name(target, parents))
+            for source, target in merged.items()
+        )
+        return MovePreview(True, renames, merges)
+
+    def move(
+        self,
+        items: Iterable[_Item],
+        parent: Group | None,
+        index: int | None,
+        *,
+        conflict: MoveConflict = "error",
+    ) -> None:
+        """同名グループの処理を検証し、指定位置への移動を一括で確定する。"""
+        if conflict not in ("error", "rename", "merge"):
+            raise ValueError(f"未対応の同名グループ処理です: {conflict}")
+        updated, conflicts = self._prepare_move(items, parent, index)
+        names: dict[Group, str] = {}
+        if conflicts:
+            if conflict == "error":
+                _check_siblings(updated[parent])
+            elif conflict == "merge":
+                _merge_groups(updated, parent, conflicts)
+            else:
+                names = _renames(updated[parent], conflicts)
+
+        # 移動前の兄弟との衝突を避け、移動先で確保した名前を適用する
         self._replace_groups(updated)
+        for group, name in names.items():
+            group.rename(name)
 
     def ungroup(self, groups: Iterable[Group]) -> None:
         """指定グループだけを取り除き、子の順序と未指定の階層を保つ。"""

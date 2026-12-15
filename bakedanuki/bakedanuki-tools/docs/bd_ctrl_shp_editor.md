@@ -5,9 +5,10 @@
 適用できるようにします。
 
 **開発状態（2026-12-15）**　[開発計画](roadmap.md#bdctrlshpeditorの開発計画)の
-工程2-3まで実装しました。[ツリー](#ツリーでのグループ操作)と
-[Python](#pythonでのグループ操作)でグループを整理し、[配下の一括選択と部分解除](#グループ選択とmayaの同期)が
-できます。本体の操作は第3段階以降、シーンへの保存は第7段階で扱います。
+工程2-4-1まで実装しました。[ツリー](#ツリーでのグループ操作)でグループを整理し、
+[配下の一括選択と部分解除](#グループ選択とmayaの同期)ができます。
+[移動結果の事前確認と同名グループの処理](#移動結果の事前確認と同名グループの処理)は
+現在Pythonから利用できます。本体の操作は第3段階以降、シーンへの保存は第7段階で扱います。
 
 **更新時の注意**　`bd_util.ui`の`TreeWidget`、`add_menu_section`、`confirm_items_near`を含む
 `bakedanuki-util`が必要です。起動中のMayaでtoolsだけを更新した場合は`bd_tools.reload_package()`、
@@ -178,7 +179,8 @@ editor.select_controllers(arm)
 | `can_add_selection()` | 現在のリグでMayaの選択を一括登録でき、新たに追加する項目がある場合に`True` |
 | `add_controllers(*ctrls, parent=arm)`、`add_selection(parent=arm)` | 指定した名前またはMayaの選択から追加。登録済みの項目は現在の所属を維持 |
 | `group_items(*items, name="Arm")` | 既存の項目をツリー順にまとめて親グループを作成。対象の省略時は最上位に空のグループを作成 |
-| `move_items(*items, parent=arm, index=0)` | 移動する項目を取り除いた後の挿入先を0始まりで指定。`index`の省略時は末尾 |
+| `preview_move(*items, parent=arm, index=0)` | 階層を変えずに、移動による変更の有無と連番・統合の候補を取得 |
+| `move_items(*items, parent=arm, index=0, conflict="error")` | 移動する項目を取り除いた後の挿入先を0始まりで指定。`index`の省略時は末尾 |
 | `ungroup(*groups)` | グループを解除し、その位置に直下の項目を順に移動。登録は維持 |
 | `empty_groups()` | 配下に登録のないグループを、削除後に空になる親も含めてツリー順のタプルで取得 |
 | `remove_empty_groups()` | 現在のリグの空グループを一括削除。Pythonからは確認画面を開かず実行 |
@@ -191,12 +193,71 @@ editor.select_controllers(arm)
 例えば`editor.controller_names(arm, "L_wrist_ctrl")`でも、左手首の名前は1回だけ返ります。
 
 異なる親の項目をまとめると、最も近い共通の親の直下に新しいグループが入ります。
-挿入位置は、ツリー上で最も上にある対象を含む枝の位置です。移動や解除で同じ親の下に
-同名グループが生じる場合や、自身の子孫への移動を指定した場合は`ValueError`で元の構成を保ちます。
+挿入位置は、ツリー上で最も上にある対象を含む枝の位置です。グループ解除で同じ親の下に
+同名グループが生じる場合は`ValueError`で元の構成を保ちます。
 
 Mayaでコントローラーを別のネームスペースへ改名した場合、初めて移るリグでは最上位の
 末尾に登録します。改名をUndoして元のリグに戻ると、元の親と位置を復元します。
 元のグループを既に解除していれば最上位の末尾に戻します。
+
+#### 移動結果の事前確認と同名グループの処理
+
+工程2-4-1では、`Editor.preview_move()`で移動先を確認し、`Editor.move_items()`で実行できます。
+次の例はMayaでUIを開かずに試せます。`Source / Arm`と`Target / Arm`の両方に
+`L`と`R`があるため、連番を付けると親の改名が1件、統合すると親と子で3件になります。
+
+```python
+from bd_tools import bd_ctrl_shp_editor
+
+editor = bd_ctrl_shp_editor.Editor()
+source = editor.create_group("Source")
+target = editor.create_group("Target")
+arm = editor.create_group("Arm", parent=source)
+existing = editor.create_group("Arm", parent=target)
+for parent in (arm, existing):
+    editor.create_group("L", parent=parent)
+    editor.create_group("R", parent=parent)
+
+preview = editor.preview_move(arm, parent=target)
+print(preview.renames[0].destination)  # Target / Arm1
+for move in preview.merges:
+    print(move.source, "→", move.destination)
+
+editor.move_items(arm, parent=target, conflict="merge")
+print(existing.long_name)  # Target / Arm
+```
+
+`preview_move()`は`MovePreview`を返します。`would_change`は移動で構成や順序が変わるか、
+`has_conflicts`は同名グループが生じるかを示します。`renames`と`merges`は各処理の対象を
+並べた`tuple[GroupMove, ...]`です。`source`と`destination`は移動元と移動後のロングネームで、
+事前確認時の文字列を保持します。実行時はその時点の階層で再判定します。
+
+`move_items()`のキーワード引数`conflict`（型は`MoveConflict`）で一括移動全体の処理を指定します。
+`MoveConflict`、`MovePreview`、`GroupMove`は`bd_ctrl_shp_editor`から取得できます。
+
+| `conflict` | 同名グループが生じる場合の動作 |
+| --- | --- |
+| `"error"`（既定） | 従来どおり`ValueError`で移動全体を中止 |
+| `"rename"` | 移動元に`1`から順に連番を付け、空いている名前を使う |
+| `"merge"` | 移動先の同名グループを残し、配下の同名グループも再帰的に統合 |
+
+移動先に同名グループがあれば、そのグループを優先します。移動先になく、移動元同士で
+名前が重なる場合は、**移動前のツリー順で先のグループ**を残します。例えば上から
+`A / Arm`、`B / Arm`の順に並んでいれば、引数の順序にかかわらず`A`側の`Arm`が
+移動後も`Arm`です。`B`側の`Arm`に連番を付けるか、その中身を`A`側の`Arm`に統合します。
+
+連番を付けるときは、同時に移動するほかのグループの名前も確保します。例えば移動先に
+`Arm`があり、`Arm`と`Arm1`を一緒に移すと、`Arm1`を維持して`Arm`を`Arm2`に改名します。
+通常の移動と連番付与では、移動元の`Group`をそのまま使えます。
+
+統合では移動先の`Group`と既存の並び順を保ち、移動元の項目をツリー順に末尾へ追加します。
+同名の子グループがあればその中身を既存の子グループへ統合します。統合した移動元の
+`Group`は削除され、以後`long_name`の取得や再利用はできません。欠損を含む登録はすべて残り、
+移動や統合で空になった親も残ります。
+
+複数の項目を指定した場合は親子の重複を除き、元のツリー順に移動します。
+自身や子孫の中への移動、範囲外の挿入位置などは事前確認・実行ともに`ValueError`になります。
+1件でも移動できなければ、改名や統合も含めて元の構成を保ちます。
 
 ### ツリーでのグループ操作
 
@@ -354,30 +415,8 @@ Mayaで登録済みのコントローラーを選ぶと、必要な親を展開�
 
 #### 工程2-4 移動と並び替え
 
-**以下は実装予定の仕様です。** 現在は[Pythonからの移動](#pythonでのグループ操作)に対応し、
-同名グループが生じると移動を中止します。工程2-4では同名グループの扱いを選べるようにし、
-ツリー上でのドラッグ＆ドロップを追加します。
-
-##### 2-4-1 移動結果の事前確認と同名グループの処理
-
-`Editor.move_items(*items, parent=target, index=0)`にキーワード引数`conflict`を追加する予定です。
-同じ親の下に同名グループが生じる場合の処理を、一度の移動につき1つ指定します。
-`index`は従来どおり、移動対象を取り除いた後の挿入位置です。省略時は末尾に移動します。
-
-| `conflict`の予定値 | 同名グループが生じる場合の動作 |
-| --- | --- |
-| `"error"`（既定） | 従来どおり`ValueError`で移動全体を中止 |
-| `"rename"` | 「連番を付ける」。移動元の名前に`1`から順に番号を付け、空いている名前を使う |
-| `"merge"` | 「中身を統合する」。移動先の同名グループを残し、子グループにも同じ規則を再帰的に適用 |
-
-通常の移動と連番付与では、移動元の`Group`をそのまま使えます。統合では、移動先の
-`Group`と既存の並び順を保ちます。移動元の直下の項目は元のツリー順に末尾へ追加し、
-同名の子グループがあればその中身を既存の子グループへ統合します。統合した移動元の
-`Group`は削除し、コントローラーの登録はすべて残します。移動や統合で空になった親も残します。
-
-Pythonから、階層を変更せずに名前の衝突、連番付与後の名前、再帰的な統合先を確認できるようにします。
-全件の移動先を検証し、1件でも移動できなければ、改名や統合も含めて元の構成を保ちます。
-グループ解除時の同名チェックは従来どおりです。
+**以下は実装予定のUI操作です。** 工程2-4-1で実装した
+[移動用Python API](#移動結果の事前確認と同名グループの処理)をツリーから利用できるようにします。
 
 ##### 2-4-2 中ボタンドラッグによる移動
 

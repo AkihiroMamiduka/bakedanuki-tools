@@ -243,6 +243,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の`Editor.preview_move()`で、移動前に同名グループの連番付与と
+  再帰的な統合の結果を確認できます。`Editor.move_items()`に`conflict="rename"`または
+  `conflict="merge"`を指定して実行します。省略時は従来どおり同名グループが生じると
+  `ValueError`で中止します。既存スクリプト、設定、シーンの移行は不要です。
 - `bdCtrlShpEditor`の`window.selected_controllers()`で、ツリー上の選択から重複・欠損を除いた
   コントローラーの短名を選択順のタプルで取得できます。
 - `bdCtrlShpEditor`に現在のネームスペースの空グループを一括削除する機能を追加。

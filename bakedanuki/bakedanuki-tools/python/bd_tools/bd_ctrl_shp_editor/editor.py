@@ -12,7 +12,13 @@ from maya.api import OpenMaya as om
 
 from bd_util.maya.node import selected_node_names
 
-from ._hierarchy import Group, Hierarchy, Registration
+from ._hierarchy import (
+    Group,
+    Hierarchy,
+    MoveConflict,
+    MovePreview,
+    Registration,
+)
 
 __all__ = ["ControllerEntry", "Editor", "Group"]
 
@@ -289,14 +295,28 @@ class Editor:
         """選択項目を新しい親にまとめる。項目がない場合は最上位に作成する。"""
         return self._tree.group(self._resolve(items), name)
 
+    def preview_move(
+        self,
+        *items: str | Group,
+        parent: Group | None = None,
+        index: int | None = None,
+    ) -> MovePreview:
+        """移動せずに、並びの変化と同名グループの連番付与・統合先を返す。"""
+        return self._tree.preview_move(self._resolve(items), parent, index)
+
     def move_items(
         self,
         *items: str | Group,
         parent: Group | None = None,
         index: int | None = None,
+        conflict: MoveConflict = "error",
     ) -> None:
-        """対象を取り除いた後の指定位置に挿入する。位置の省略時は末尾に移す。"""
-        self._tree.move(self._resolve(items), parent, index)
+        """対象を取り除いた後の指定位置へ移す。位置の省略時は末尾に追加する。
+
+        同名のグループがある場合は既定で中止し、renameで移動元に連番を付け、
+        mergeで移動先に中身を再帰的に統合する。
+        """
+        self._tree.move(self._resolve(items), parent, index, conflict=conflict)
 
     def ungroup(self, *groups: Group) -> None:
         """コントローラーの登録を維持して指定したグループを解除する。"""
