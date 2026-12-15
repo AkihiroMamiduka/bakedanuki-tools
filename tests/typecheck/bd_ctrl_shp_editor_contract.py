@@ -10,6 +10,7 @@ from bd_tools.bd_ctrl_shp_editor import (
     Editor,
     Group,
 )
+from bd_util.ui import TreeWidget, qt
 
 editor = bd_ctrl_shp_editor.Editor()
 assert_type(editor, Editor)
@@ -26,6 +27,10 @@ assert_type(editor.create_group(parent=group), Group)
 assert_type(editor.add_selection(parent=group), None)
 assert_type(editor.add_controllers("arm", "hand", parent=group), None)
 assert_type(editor.children(parent=group), tuple[Group | ControllerEntry, ...])
+assert_type(
+    editor.tree_rows(),
+    tuple[tuple[Group | None, Group | ControllerEntry], ...],
+)
 assert_type(editor.entries(), tuple[ControllerEntry, ...])
 assert_type(editor.entries()[0].name, str)
 assert_type(editor.entries()[0].exists, bool)
@@ -39,7 +44,10 @@ assert_type(editor.group_items(group, "hand", name="Body"), Group)
 assert_type(editor.ungroup(group), None)
 assert_type(editor.remove_controllers("arm", "hand"), None)
 
-assert_type(bd_ctrl_shp_editor.show(), CtrlShpEditorWindow)
+window = bd_ctrl_shp_editor.show()
+assert_type(window, CtrlShpEditorWindow)
+tree: TreeWidget = window.controller_tree
+assert_type(window.context_menu(), qt.QMenu)
 assert_type(bd_ctrl_shp_editor.restore(), CtrlShpEditorWindow)
-assert_type(bd_ctrl_shp_editor.show().editor, Editor)
+assert_type(window.editor, Editor)
 assert_type(bd_ctrl_shp_editor.close(), None)

@@ -212,8 +212,10 @@ bd_rotation_preserving_pose.show("rotate")
 ## bdCtrlShpEditor
 
 `bakedanuki > tools > bdCtrlShpEditor`から開き、対象のネームスペースを選びます。
-Mayaで既存のtransformやjointを選び、「選択を登録」でリストに追加します。
-リグごとの登録・解除、複数選択、Mayaとの選択同期、改名・削除・Undoへの追従を利用できます。
+Mayaで既存のtransformやjointを選び、「選択を登録」でツリーに追加します。
+複数行を選び「グループを作成」でまとめると、Mayaの階層を変えずにリグごとに整理できます。
+コントローラー行はMayaと選択を同期します。グループを含む行選択はMayaの選択を変えません。
+登録済みの行はMayaでの改名、削除、Undoに追従します。
 
 ```python
 from bd_tools import bd_ctrl_shp_editor
@@ -221,9 +223,10 @@ from bd_tools import bd_ctrl_shp_editor
 window = bd_ctrl_shp_editor.show()
 ```
 
-登録はウィンドウを閉じるかシーンを切り替えるまで有効です。Pythonの`Editor`では、
-UIを開かずにグループ階層や並び順を編集できます。現在のリストにはコントローラーだけが並びます。
-[Pythonでのグループ操作](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#pythonでのグループ操作)に使用例があります。
+`bd_util.ui.TreeWidget`を含むutilとtoolsを一緒に更新してください。起動中のMayaでは
+`bd_tools.reload_package(reload_util=True)`で反映します。登録はウィンドウを閉じるか、
+シーンを切り替えるか、reloadするまで有効です。
+[ツリーの操作とPythonの使用例](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#第2段階のツリー管理)も参照してください。
 
 ## Verification
 

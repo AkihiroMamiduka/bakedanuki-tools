@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`の一覧をツリーに変更しました。ウィンドウを直接操作するコードは
+  `window.controller_list`を`window.controller_tree`に変更してください。
+  最上位の取得は`item(i)`から`topLevelItem(i)`へ、表示名は`text()`から`text(0)`へ移行します。
+  `bd_util.ui.TreeWidget`を含む`bakedanuki-util`と`bakedanuki-tools`を一緒に更新し、
+  起動中のMayaには`bd_tools.reload_package(reload_util=True)`で反映してください。
+  既存設定とシーンの移行は不要です。
 - `bdCtrlShpEditor`の`Editor.add_controllers()`、`select_controllers()`、`remove_controllers()`は
   操作対象を可変長位置引数で受け取ります。リストを直接渡す呼び出しは変更が必要です。
   `editor.add_controllers(ctrls)`は`editor.add_controllers(*ctrls)`に、
@@ -227,15 +233,16 @@
 
 ### Added
 
+- `bdCtrlShpEditor`のツリーに親グループと空の子グループの作成、改名、解除を追加。
+  展開矢印のShiftクリックで配下をまとめて開閉できます。`Editor.tree_rows()`は
+  直上の親と項目の組をツリー順に返します。
 - `bdCtrlShpEditor`のPython APIに`Group`とグループの作成・改名・解除、移動、並び替えを追加。
   ネームスペースごとに階層を管理し、配下のコントローラーをまとめて選択できます。
-  現在のウィンドウにはコントローラーだけをツリー順に表示します。
 - `bdCtrlShpEditor`の第1段階を追加。既存のtransform・jointをネームスペースごとに
   登録・解除し、リストとMayaで複数選択を同期できます。ルートネームスペースは先頭の空欄で選べます。
   欠損行と改名はUndo／Redoに追従します。
   `bd_tools.bd_ctrl_shp_editor.Editor`はUIを開かずに利用できます。
-  登録は編集インスタンス内に保持します。起動中のMayaには`bd_tools.reload_package()`で
-  メニューを反映できます。既存設定とシーンの移行は不要です。
+  登録は編集インスタンス内に保持します。
 - `bd_tools.help`へ変更不能な`HelpPage`、読み取り専用の`PAGES`、
   `get_url()`・`open_page()`を追加。初回読込で同梱`help/pages.json`を検証・保持し、
   URL生成・明示起動時だけ対応するutilのサイト・ブラウザーAPIを利用する。

@@ -175,12 +175,34 @@ class Editor:
         self, *, parent: Group | None = None
     ) -> tuple[Group | ControllerEntry, ...]:
         """指定した親の直下にあるグループと登録を並び順どおりに返す。"""
-        current = self._registered()
+        return self._children(parent, self._registered())
+
+    def _children(
+        self, parent: Group | None, current: dict[str, Registration]
+    ) -> tuple[Group | ControllerEntry, ...]:
+        """確認済みの登録から、現在の階層に表示する項目だけを取り出す。"""
         return tuple(
             row if isinstance(row, Group) else self._snapshot(row)
             for row in self._tree.children(parent)
             if isinstance(row, Group) or current.get(row.name) is row
         )
+
+    def tree_rows(
+        self,
+    ) -> tuple[tuple[Group | None, Group | ControllerEntry], ...]:
+        """シーンを一度照合し、直上の親と項目の組をツリー順に返す。"""
+        current = self._registered()
+        rows: list[tuple[Group | None, Group | ControllerEntry]] = []
+        stack: list[tuple[Group | None, Group | ControllerEntry]] = [
+            (None, row) for row in reversed(self._children(None, current))
+        ]
+        while stack:
+            parent, item = stack.pop()
+            rows.append((parent, item))
+            if isinstance(item, Group):
+                children = self._children(item, current)
+                stack.extend((item, child) for child in reversed(children))
+        return tuple(rows)
 
     def add_controllers(
         self, *node_names: str, parent: Group | None = None
