@@ -233,6 +233,10 @@ Ctrlクリックで個別の行や子グループを外せます。右クリッ�
 検索中も登録・登録解除、[グループの作成・改名と中ボタンドラッグ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-4-検索中のグループ操作と移動)ができます。
 `Arm`自体を移動すると、検索で隠れている子も一緒に移ります。
 
+検索欄の下で[「コントローラーをリストに表示する」](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-5-コントローラーの表示切り替え)を
+OFFにすると、グループだけを表示して整理できます。Maya上の表示は変わりません。
+グループをクリックすると、配下で検索条件に合うコントローラーを一括選択できます。
+
 ```python
 from bd_tools import bd_ctrl_shp_editor
 

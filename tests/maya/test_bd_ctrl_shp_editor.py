@@ -2347,6 +2347,241 @@ def test_tree_search_external_selection_commits_only_matches(
     assert not cmds.ls(selection=True)
 
 
+def test_tree_show_controllers_preference(window: CtrlShpEditorWindow) -> None:
+    """表示設定はリグやシーンをまたいで維持し、次のウィンドウにも復元する。"""
+    check = window.show_controllers_check
+    assert check.text() == "コントローラーをリストに表示する"
+    assert check.isChecked()
+    assert window.search_edit.geometry().bottom() < check.geometry().top()
+    assert check.geometry().bottom() < window.controller_tree.geometry().top()
+    check.click()
+    key = "preferences/main/show_controllers"
+    assert _editor_preferences().value(key) == "false"
+
+    # 別のリグで新しく登録した行にも同じ表示設定を適用する
+    combo = window.namespace_combo
+    combo.setCurrentIndex(combo.findText("Rig"))
+    cmds.select("Rig:arm", replace=True)
+    window.add_button.click()
+    assert not check.isChecked()
+    assert window.controller_tree.topLevelItem(0).isHidden()
+    _new_scene()
+    _events()
+    assert not check.isChecked()
+
+    window.dock_closed.emit()
+    reopened = CtrlShpEditorWindow()
+    try:
+        assert not reopened.show_controllers_check.isChecked()
+        reopened.show_controllers_check.click()
+        assert _editor_preferences().value(key) == "true"
+    finally:
+        reopened.dock_closed.emit()
+        reopened.deleteLater()
+        _events()
+
+
+def test_tree_show_controllers_preserves_partial_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """個別選択の順序、親から外した行、開閉状態を表示切り替え後も保つ。"""
+    arm = _register_search_arms(window)
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    _click_row(tree, root.child(5))
+    _click_row(tree, root, modifiers=_CTRL)
+    _click_row(tree, root.child(2), modifiers=_CTRL)
+    root.setExpanded(False)
+    before = ("R_hand", "L_shoulder", "R_shoulder", "R_elbow", "L_hand")
+    cmds.flushUndo()
+    window.show_controllers_check.click()
+    assert tree.selection() == (arm,)
+    assert all(root.child(i).isHidden() for i in range(6))
+    _assert_synced(window, *before)
+
+    # 表示設定を変えても検索対象と検索語、検索前の部分選択を失わない
+    window.search_target_combo.setCurrentIndex(1)
+    window.search_edit.setText("L_")
+    assert not root.isHidden()
+    assert window.selected_controllers() == ("L_shoulder", "L_hand")
+    window.show_controllers_check.click()
+    assert window.search_edit.text() == "L_"
+    assert window.search_target_combo.currentIndex() == 1
+    assert not root.child(0).isHidden() and root.child(1).isHidden()
+    window.search_edit.clear()
+    _events()
+    assert not root.isExpanded() and root.isSelected()
+    assert root.child(5).isSelected() and not root.child(2).isSelected()
+    assert tree.selection() == ("R_hand", arm)
+    _assert_synced(window, *before)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_tree_hidden_controllers_follow_search(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """グループだけの表示でも一致した子の祖先が残り、選択には検索条件が効く。"""
+    editor = window.editor
+    body = editor.create_group("Body")
+    left = editor.create_group("L", parent=body)
+    right = editor.create_group("R", parent=body)
+    editor.add_controllers("hand", parent=left)
+    editor.add_controllers("arm", parent=right)
+    window.refresh()
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    window.show_controllers_check.click()
+    _click_row(tree, root)
+    _assert_synced(window, "hand", "arm")
+
+    # 親の再選択もMayaからの個別選択も、絞り込んだ子だけを対象にする
+    window.search_target_combo.setCurrentIndex(1)
+    window.search_edit.setText("hand")
+    assert not root.isHidden() and not root.child(0).isHidden()
+    assert root.child(0).child(0).isHidden() and root.child(1).isHidden()
+    _click_row(tree, root)
+    _assert_synced(window, "hand")
+    assert not _menu_actions(window)["グループ/解除"].isEnabled()
+    cmds.select("arm", "hand", replace=True)
+    _events()
+    assert not tree.selection() and not root.isSelected()
+    assert window.selected_controllers() == ("hand",)
+    assert not window.group_button.isEnabled()
+    window.search_edit.clear()
+    assert not root.child(1).isHidden() and root.child(1).child(0).isHidden()
+    window.show_controllers_check.click()
+    assert tree.selection() == ("hand",)
+    assert cmds.ls(selection=True) == ["arm", "hand"]
+
+
+def test_tree_hidden_controllers_sync_without_scrolling(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """非表示中にMayaで選択しても、親を選択・展開せずに表示位置を保つ。"""
+    editor = window.editor
+    parent = editor.create_group("Body")
+    editor.add_controllers("arm", "hand", parent=parent)
+    for index in range(50):
+        editor.create_group(f"Extra{index}")
+    window.refresh()
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    root.setExpanded(False)
+    window.show_controllers_check.click()
+    tree.scrollToBottom()
+    _events()
+    before = tree.verticalScrollBar().value()
+    assert before > 0
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    _assert_synced(window, "hand", "arm")
+    assert not tree.selection() and not root.isSelected()
+    assert not root.isExpanded()
+    assert not window.show_controllers_check.isChecked()
+    assert tree.verticalScrollBar().value() == before
+
+    window.show_controllers_check.click()
+    assert not root.isExpanded() and tree.selection() == ("hand", "arm")
+    assert root.child(0).isSelected() and root.child(1).isSelected()
+    assert window.remove_button.isEnabled()
+
+
+def test_tree_hidden_controllers_excluded_from_group_creation(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """個別選択だけを隠した状態では登録解除できず、新規グループにも含めない。"""
+    tree = window.controller_tree
+    cmds.select("arm", "hand", replace=True)
+    window.add_button.click()
+    window.show_controllers_check.click()
+    label = tree.viewport().findChild(qt.QLabel, "search_empty_message")
+    assert isinstance(label, qt.QLabel)
+    assert label.isVisible() and label.text() == "表示するグループがありません"
+    assert not tree.selection() and not window.remove_button.isEnabled()
+    assert not _menu_actions(window)["コントローラー/解除"].isEnabled()
+    _assert_synced(window, "arm", "hand")
+    window.search_edit.setText("hand")
+    assert label.isVisible() and label.text() == "表示するグループがありません"
+    assert window.selected_controllers() == ("hand",)
+    window.search_edit.clear()
+    window.group_button.click()
+    _commit_name(tree, "Empty")
+    assert not label.isVisible()
+    (empty,) = window.editor.empty_groups()
+    assert window.editor.children() == (
+        ControllerEntry("arm", True),
+        ControllerEntry("hand", True),
+        empty,
+    )
+    assert empty.name == "Empty" and cmds.ls(selection=True) == ["arm", "hand"]
+
+
+def test_tree_hidden_controllers_register_and_ungroup(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """非表示のままグループへ登録し、親の作成・解除後も所属を保つ。"""
+    tree = window.controller_tree
+    check = window.show_controllers_check
+    check.click()
+    arm = window.editor.create_group("Arm")
+    window.refresh()
+    _click_row(tree, tree.topLevelItem(0))
+    cmds.select("hand", replace=True)
+    _events()
+    _trigger(window, "コントローラー/登録")
+    assert tree.topLevelItem(0).child(0).isHidden()
+    assert not window.editor.empty_groups()
+    _assert_synced(window, "hand")
+
+    # チェック欄にフォーカスがあるときも、検索と解除は表示設定から独立させる
+    window.search_edit.setText("hand")
+    check.setFocus()
+    _press(check, qt.Qt.Key.Key_F, _CTRL)
+    assert window.search_edit.selectedText() == "hand"
+    check.setFocus()
+    _press(check, qt.Qt.Key.Key_Escape)
+    assert not window.search_edit.text() and not check.isChecked()
+
+    _click_row(tree, tree.topLevelItem(0))
+    window.group_button.click()
+    _commit_name(tree, "Body")
+    assert arm.long_name == "Body / Arm"
+    _trigger(window, "グループ/解除")
+    assert window.editor.children() == (arm,)
+    assert window.editor.controller_names(arm) == ("hand",)
+    assert tree.topLevelItem(0).child(0).isHidden()
+
+
+def test_tree_hidden_controllers_group_toggle_and_drag(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Ctrlで枝だけを追加・解除し、移動時は枝に属さない非表示行を残す。"""
+    editor = window.editor
+    editor.add_controllers("hand")
+    arm = editor.create_group("Arm")
+    editor.add_controllers("arm", parent=arm)
+    target = editor.create_group("Target")
+    window.refresh()
+    tree = window.controller_tree
+    _click_row(tree, tree.topLevelItem(0))
+    window.show_controllers_check.click()
+    branch = tree.topLevelItem(1)
+    _click_row(tree, branch, modifiers=_CTRL)
+    _assert_synced(window, "hand", "arm")
+    _click_row(tree, branch, modifiers=_CTRL)
+    _assert_synced(window, "hand")
+    _click_row(tree, branch, modifiers=_CTRL)
+    assert tree.selection() == (arm,)
+
+    # 枝の中の非表示行は一緒に移動し、子のあるグループは空と判定しない
+    _drag_row(tree, branch, tree.visualItemRect(tree.topLevelItem(2)).center())
+    assert editor.children() == (ControllerEntry("hand", True), target)
+    assert editor.children(parent=target) == (arm,)
+    assert editor.controller_names(arm) == ("arm",)
+    assert not _menu_actions(window)[_REMOVE_EMPTY].isEnabled()
+    _assert_synced(window, "hand", "arm")
+
+
 def test_tree_remove_empty_groups(
     window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

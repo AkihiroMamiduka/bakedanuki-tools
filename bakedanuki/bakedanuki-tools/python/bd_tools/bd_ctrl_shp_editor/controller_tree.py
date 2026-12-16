@@ -131,6 +131,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self._views: dict[str, _ViewState] = {}
         self._query = ""
         self._target: SearchTarget = "all"
+        self._show_controllers = True
         self._matches: set[object] = set()
         self._new_group: Group | None = None
         # 0件の案内をツリーの行やマウス操作の対象に含めない
@@ -192,6 +193,49 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         ):
             bar.setValue(bar.value() - view.top)
 
+    def set_show_controllers(self, show: bool) -> None:
+        """検索結果や編集対象を変えず、コントローラー行の表示を切り替える。"""
+        if show == self._show_controllers:
+            return
+        self.cancel_reorder()
+        view = self._view_state()
+        blocked = self.blockSignals(True)
+        try:
+            self._show_controllers = show
+            self._update_controller_rows()
+            self._apply_selection()
+            self._restore_position(view)
+        finally:
+            self.blockSignals(blocked)
+
+    def _in_search(self, key: object) -> bool:
+        """グループは祖先も含め、コントローラーは表示設定にかかわらず照合する。"""
+        if not self.is_searching:
+            return True
+        if isinstance(key, Group):
+            return not self._rows[key].isHidden()
+        return key in self._matches
+
+    def _update_controller_rows(self) -> None:
+        """グループの開閉状態を保ち、表示設定と検索条件から行と空欄の案内を決める。"""
+        for key, row in self._rows.items():
+            if isinstance(key, Group):
+                continue
+            hidden = not self._show_controllers or not self._in_search(key)
+            if row.isHidden() != hidden:
+                row.setHidden(hidden)
+
+        if not self._show_controllers:
+            self._empty.setText("表示するグループがありません")
+            self._empty.setVisible(not self.has_groups())
+        else:
+            self._empty.setText(_EMPTY_MESSAGES[self._target])
+            self._empty.setVisible(
+                self.is_searching
+                and not self._matches
+                and self._new_group is None
+            )
+
     def set_search(self, query: str, target: SearchTarget) -> None:
         """条件の変更では通常表示の記録を維持し、解除時だけ元の状態に戻す。"""
         query = query.strip()
@@ -208,13 +252,13 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 return
 
             # 検索中に増えたグループは、通常の新規作成と同じく展開する
-            self._empty.hide()
             self._matches.clear()
             view = self._views.pop(self._namespace, _ViewState())
             for key, row in self._rows.items():
-                row.setHidden(False)
                 if isinstance(key, Group):
+                    row.setHidden(False)
                     row.setExpanded(key not in view.collapsed)
+            self._update_controller_rows()
             self._selected = dict(self._available_selection())
             self._apply_selection()
             self._restore_position(view)
@@ -247,14 +291,15 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 if key in reveal:
                     reveal.add(parent)
         for key, row in self._rows.items():
+            if not isinstance(key, Group):
+                continue
             hidden = key not in visible
             if row.isHidden() != hidden:
                 row.setHidden(hidden)
-            if isinstance(key, Group) and key in reveal:
+            if key in reveal:
                 row.setExpanded(True)
 
-        self._empty.setText(_EMPTY_MESSAGES[self._target])
-        self._empty.setVisible(not visible)
+        self._update_controller_rows()
         self._apply_selection()
         if restart:
             self.verticalScrollBar().setValue(0)
@@ -285,8 +330,10 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
     def keyPressEvent(self, event: qt.QtGui.QKeyEvent) -> None:
         """キーボードでの範囲選択と個別の追加・解除を区別する。"""
-        # 検索前の現在行が隠れているときは、その行をF2で編集しない
-        if self.is_searching and event.key() == qt.Qt.Key.Key_F2:
+        # 表示を絞った後は、以前の現在行ではなく整理対象のグループだけを改名する
+        if event.key() == qt.Qt.Key.Key_F2 and (
+            self.is_searching or not self._show_controllers
+        ):
             group = self.single_group()
             if group is not None:
                 self.edit_group(group)
@@ -299,26 +346,32 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self._modifiers = None
 
     def _available_selection(self) -> Iterator[tuple[object, bool]]:
-        """直近の確定内容から検索対象外と欠損だけを除き、折りたたんだ子は残す。"""
+        """検索対象外と欠損だけを除き、表示設定で隠した行も編集対象に残す。"""
         for key, direct in self._selected.items():
             row = self._rows[key]
-            if not row.isHidden() and not row.isDisabled():
+            if self._in_search(key) and not row.isDisabled():
                 yield key, direct
 
-    def _branches(self, keys: set[object]) -> dict[object, bool]:
+    def _branches(
+        self, keys: set[object], *, include_filtered: bool = False
+    ) -> dict[object, bool]:
         """親から順にたどり、指定行とその配下の有効行を重複なく返す。"""
         result: dict[object, bool] = {}
         for parent, key in self._layout:
             if key in keys or parent in result:
                 row = self._rows[key]
-                if not row.isDisabled() and not row.isHidden():
+                if not row.isDisabled() and (
+                    include_filtered or self._in_search(key)
+                ):
                     result[key] = parent not in result
         return result
 
     def _apply_selection(self) -> None:
-        """検索が変わっても確定内容は保ち、有効な行だけをQtで選択する。"""
+        """内部の選択順を保ち、ツリーに表示する行だけをQtで選択する。"""
         selection = qt.QtCore.QItemSelection()
         for key, _ in self._available_selection():
+            if self._rows[key].isHidden():
+                continue
             index = self.indexFromItem(self._rows[key])
             selection.select(index, index)
         blocked = self.blockSignals(True)
@@ -345,7 +398,10 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         }
         previous = self._selected.keys()
         added = keys - previous
-        removed = previous - keys
+        # Ctrlで別の枝を追加しても、表示設定で隠した個別選択は外さない
+        removed = {
+            key for key in previous - keys if not self._rows[key].isHidden()
+        }
         if self._modifiers is None:
             # setSelectedによる追加・解除とsetCurrentItemによる選び直しを区別する
             toggle = not removed or (not added and len(keys) > 1)
@@ -364,7 +420,11 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         else:
             self._selected = self._branches(keys)
         # 範囲選択でQtの内部に残る非表示行も選択から外す
-        if self.is_searching or keys != self._selected.keys():
+        if (
+            self.is_searching
+            or not self._show_controllers
+            or keys != self._selected.keys()
+        ):
             self._apply_selection()
 
         # 空グループの選択と、最後の有効な行を明示的に外す操作を区別する
@@ -392,11 +452,11 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self.selection_requested.emit()
 
     def selection(self) -> tuple[Group | str, ...]:
-        """グループ操作の対象になる直接選択した項目だけを返す。"""
+        """登録解除と階層の整理には、表示対象の直接選択だけを返す。"""
         return tuple(
             key if isinstance(key, Group) else self._rows[key].entry.name
             for key, direct in self._available_selection()
-            if direct
+            if direct and not self._rows[key].isHidden()
         )
 
     def selected_controllers(self) -> tuple[str, ...]:
@@ -454,7 +514,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 raise ValueError("移動先のグループがありません")
         items: list[Group | str] = []
         for row in request.items:
-            if not isinstance(row, _Row) or row.isDisabled():
+            if not isinstance(row, _Row) or row.isDisabled() or row.isHidden():
                 raise ValueError("移動できない項目が含まれています")
             entry = row.entry
             items.append(entry if isinstance(entry, Group) else entry.name)
@@ -499,7 +559,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         preview = editor.preview_move(*items, parent=parent, index=index)
         if preview.has_conflicts:
             namespace = editor.namespace
-            search = self._query, self._target
+            view = self._query, self._target, self._show_controllers
             before = _row_state(rows)
             choice = choose(preview)
             if not qt.isValid(self):
@@ -511,7 +571,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 editor is not self._editor
                 or namespace != self._namespace
                 or namespace != editor.namespace
-                or search != (self._query, self._target)
+                or view != (self._query, self._target, self._show_controllers)
                 or before != _row_state(editor.tree_rows())
             ):
                 raise ValueError(
@@ -590,7 +650,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self._selected.clear()
         else:
             retained = self._branches(
-                {key for key, direct in self._selected.items() if direct}
+                {key for key, direct in self._selected.items() if direct},
+                include_filtered=True,
             )
             self._selected = {
                 key: direct
@@ -600,6 +661,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         if self.is_searching:
             self._filter_rows(restart=switched)
         else:
+            self._update_controller_rows()
             self._apply_selection()
         if not switched and current_key in self._rows:
             # 現在行を閉じた親に移したとき、Qtの自動スクロールによる展開を防ぐ
@@ -663,19 +725,19 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             }
             active = tuple(by_name[name] for name in editor.selected_names())
             if active and active != self._maya_selection:
-                visible = tuple(
-                    key for key in active if not self._rows[key].isHidden()
-                )
-                if visible:
-                    self._select_controllers(visible)
+                matched = tuple(key for key in active if self._in_search(key))
+                if matched:
+                    self._select_controllers(matched)
             self._maya_selection = active
         finally:
             self.blockSignals(blocked)
 
     def _select_controllers(self, keys: tuple[object, ...]) -> None:
-        """選択対象の祖先だけを展開し、最後のコントローラーへスクロールする。"""
+        """Mayaの選択を取り込み、行を表示する場合だけ選択先まで移動する。"""
         self._selected = dict.fromkeys(keys, True)
         self._apply_selection()
+        if not self._show_controllers:
+            return
         for key in keys:
             row = self._rows[key]
             self._reveal(row)
@@ -739,7 +801,6 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self._matches.clear()
         self._new_group = None
         self._query = ""
-        self._empty.hide()
         self._selected.clear()
         self._maya_selection = ()
         self._rows.clear()
@@ -747,5 +808,6 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         blocked = self.blockSignals(True)
         try:
             self.clear()
+            self._update_controller_rows()
         finally:
             self.blockSignals(blocked)

@@ -75,7 +75,17 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         )
         self.search_target_combo = qt.QComboBox(self)
         self.search_edit = qt.QLineEdit(self)
+        self.show_controllers_check = qt.QCheckBox(
+            "コントローラーをリストに表示する", self
+        )
+        self.show_controllers_check.setToolTip(
+            "チェックを外すと、グループのみを表示します。\n"
+            "コントローラーの選択・編集やMaya上の表示状態には影響しません。"
+        )
+        show = read_preference("show_controllers", "true") != "false"
+        self.show_controllers_check.setChecked(show)
         self.controller_tree = ControllerTree(self)
+        self.controller_tree.set_show_controllers(show)
         namespace_row = qt.QHBoxLayout()
         namespace_row.addWidget(qt.QLabel("ネームスペース", self))
         namespace_row.addWidget(self.namespace_combo, 1)
@@ -87,6 +97,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         layout.addLayout(namespace_row)
         layout.addLayout(actions)
         layout.addLayout(self._search_row())
+        layout.addWidget(self.show_controllers_check)
         layout.addWidget(self.controller_tree, 1)
 
         # Qtからの明示操作とMayaからの表示更新を分ける
@@ -100,6 +111,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.search_edit.textChanged.connect(self._filter_tree)
         self.search_target_combo.currentIndexChanged.connect(
             self._target_changed
+        )
+        self.show_controllers_check.toggled.connect(
+            self._controller_visibility_changed
         )
         self.controller_tree.itemSelectionChanged.connect(self._update_buttons)
         self.controller_tree.selection_requested.connect(self._select)
@@ -153,6 +167,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.group_button,
             combo,
             self.search_edit,
+            self.show_controllers_check,
             self.controller_tree,
         ):
             widget.installEventFilter(self)
@@ -197,6 +212,19 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         target = _SEARCH_TARGETS[self.search_target_combo.currentIndex()][0]
         self.controller_tree.set_search(self.search_edit.text(), target)
         self._update_buttons()
+
+    def _controller_visibility_changed(self, show: bool) -> None:
+        """直前のMaya選択を反映してから、リストでの表示だけを切り替える。"""
+        if self._selection_pending:
+            self.refresh()
+        self.controller_tree.set_show_controllers(show)
+        self._update_buttons()
+        if not save_preference(
+            "show_controllers", "true" if show else "false"
+        ):
+            om.MGlobal.displayWarning(
+                "[bdCtrlShpEditor] コントローラーの表示設定を保存できませんでした"
+            )
 
     @property
     def is_disposed(self) -> bool:
