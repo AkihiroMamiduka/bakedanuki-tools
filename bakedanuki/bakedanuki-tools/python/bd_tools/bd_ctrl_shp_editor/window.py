@@ -11,12 +11,15 @@ from maya.api import OpenMaya as om
 from bd_util.maya.ui import (
     MayaCallbackRegistry,
     MayaDockableWindow,
+    maya_standard_control_height,
     register_open_tool,
     unregister_open_tool,
 )
 from bd_util.ui import (
+    GroupBox,
     TreeReorderRequest,
     add_menu_section,
+    apply_standard_control_style,
     confirm_items_near,
     qt,
 )
@@ -33,6 +36,8 @@ __all__ = ["CtrlShpEditorWindow"]
 
 INITIAL_WIDTH = 340
 INITIAL_HEIGHT = 480
+# 最長の検索対象名と矢印領域のほかに確保する余白（論理px）
+_SEARCH_TARGET_EXTRA_WIDTH = 4
 _SEARCH_TARGETS: tuple[tuple[SearchTarget, str], ...] = (
     ("all", "全て"),
     ("controller", "コントローラー"),
@@ -65,18 +70,21 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._sent_selection: tuple[str, ...] | None = None
         self._reopen_token = object()
 
-        # 名前空間の切替と登録操作を一覧の上部にまとめる
+        # リグの切替はフィルターの外に置き、単行の入力欄は共通の高さに揃える
         self.namespace_combo = _NamespaceCombo(self)
-        self.add_button = qt.QPushButton("選択を登録", self)
-        self.remove_button = qt.QPushButton("登録解除", self)
-        self.group_button = qt.QPushButton("グループを作成", self)
-        self.group_button.setToolTip(
-            "選択項目をまとめます。選択がなければ最上位に空のグループを作ります"
+        self.filter_group = GroupBox("フィルター", self)
+        self.search_target_combo = qt.QComboBox(self.filter_group)
+        self.search_edit = qt.QLineEdit(self.filter_group)
+        controls = (
+            self.namespace_combo,
+            self.search_target_combo,
+            self.search_edit,
         )
-        self.search_target_combo = qt.QComboBox(self)
-        self.search_edit = qt.QLineEdit(self)
+        height = max(maya_standard_control_height(w) for w in controls)
+        for control in controls:
+            apply_standard_control_style(control, height=height)
         self.show_controllers_check = qt.QCheckBox(
-            "コントローラーをリストに表示する", self
+            "コントローラーをリストに表示する", self.filter_group
         )
         # bdChannelBoxと同じMaya標準の目を使い、チェック欄の描画だけを変える
         self.show_controllers_check.setStyleSheet(
@@ -95,15 +103,15 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         namespace_row = qt.QHBoxLayout()
         namespace_row.addWidget(qt.QLabel("ネームスペース", self))
         namespace_row.addWidget(self.namespace_combo, 1)
-        actions = qt.QHBoxLayout()
-        actions.addWidget(self.add_button)
-        actions.addWidget(self.remove_button)
-        actions.addWidget(self.group_button)
+        filters = qt.QVBoxLayout(self.filter_group)
+        filters.setContentsMargins(6, 4, 6, 4)
+        filters.setSpacing(4)
+        filters.addLayout(self._search_row())
+        filters.addWidget(self.show_controllers_check)
         layout = qt.QVBoxLayout(self)
+        layout.setSpacing(5)
         layout.addLayout(namespace_row)
-        layout.addLayout(actions)
-        layout.addLayout(self._search_row())
-        layout.addWidget(self.show_controllers_check)
+        layout.addWidget(self.filter_group)
         layout.addWidget(self.controller_tree, 1)
 
         # Qtからの明示操作とMayaからの表示更新を分ける
@@ -111,9 +119,6 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.namespace_combo.currentIndexChanged.connect(
             self._switch_namespace
         )
-        self.add_button.clicked.connect(self._add)
-        self.remove_button.clicked.connect(self._remove)
-        self.group_button.clicked.connect(self._group)
         self.search_edit.textChanged.connect(self._filter_tree)
         self.search_target_combo.currentIndexChanged.connect(
             self._target_changed
@@ -121,13 +126,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.show_controllers_check.toggled.connect(
             self._controller_visibility_changed
         )
-        self.controller_tree.itemSelectionChanged.connect(self._update_buttons)
         self.controller_tree.selection_requested.connect(self._select)
         self.controller_tree.reorder_requested.connect(self._reorder)
         self.controller_tree.itemChanged.connect(self._name_changed)
-        self.controller_tree.itemDelegate().closeEditor.connect(
-            self._update_buttons
-        )
         self.controller_tree.customContextMenuRequested.connect(
             self._show_context_menu
         )
@@ -153,7 +154,25 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             combo.addItem(label, target)
             if saved == target:
                 combo.setCurrentIndex(combo.count() - 1)
-        combo.setFixedWidth(combo.sizeHint().width())
+        # 使用中のスタイルから矢印と枠の幅を取得し、最長の候補が収まる幅にする
+        combo.ensurePolished()
+        option = qt.QtWidgets.QStyleOptionComboBox()
+        combo.initStyleOption(option)
+        style = qt.QtWidgets.QStyle
+        field = combo.style().subControlRect(
+            style.ComplexControl.CC_ComboBox,
+            option,
+            style.SubControl.SC_ComboBoxEditField,
+            combo,
+        )
+        text_width = max(
+            combo.fontMetrics().horizontalAdvance(label)
+            for _, label in _SEARCH_TARGETS
+        )
+        frame_width = combo.width() - field.width()
+        combo.setFixedWidth(
+            text_width + frame_width + _SEARCH_TARGET_EXTRA_WIDTH
+        )
         self.search_edit.setAccessibleName("コントローラーとグループの検索")
         self.search_edit.setPlaceholderText("検索 (Ctrl+F)")
         self.search_edit.setClearButtonEnabled(True)
@@ -161,6 +180,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             "空白で区切ったすべての語を含む名前を検索します。Escで解除します"
         )
         layout = qt.QHBoxLayout()
+        layout.setSpacing(4)
         layout.addWidget(combo)
         layout.addWidget(self.search_edit, 1)
 
@@ -168,9 +188,6 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         for widget in (
             self,
             self.namespace_combo,
-            self.add_button,
-            self.remove_button,
-            self.group_button,
             combo,
             self.search_edit,
             self.show_controllers_check,
@@ -217,14 +234,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.refresh()
         target = _SEARCH_TARGETS[self.search_target_combo.currentIndex()][0]
         self.controller_tree.set_search(self.search_edit.text(), target)
-        self._update_buttons()
 
     def _controller_visibility_changed(self, show: bool) -> None:
         """直前のMaya選択を反映してから、リストでの表示だけを切り替える。"""
         if self._selection_pending:
             self.refresh()
         self.controller_tree.set_show_controllers(show)
-        self._update_buttons()
         if not save_preference(
             "show_controllers", "true" if show else "false"
         ):
@@ -342,17 +357,6 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 self._sent_selection = None
                 self.controller_tree.invalidate_maya_selection()
         self.controller_tree.sync(self.editor, edited=edited)
-        self._update_buttons()
-
-    def _update_buttons(self) -> None:
-        """検索中の空グループ作成と、グループを含む選択の一括登録解除を防ぐ。"""
-        items = self.controller_tree.selection()
-        self.group_button.setEnabled(
-            bool(items) or not self.controller_tree.is_searching
-        )
-        self.remove_button.setEnabled(
-            bool(items) and all(isinstance(item, str) for item in items)
-        )
 
     def _add(self) -> None:
         """グループ単独選択時はその中へ、それ以外は最上位へ登録する。"""
@@ -416,8 +420,6 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 "[bdCtrlShpEditor] 移動は完了しましたが、"
                 "同名グループの解決方法を保存できませんでした"
             )
-        if not self.is_disposed:
-            self._update_buttons()
 
     def _group(self) -> None:
         """選択項目の親を作成し、通常表示でのみ選択なしの作成も受け付ける。"""
@@ -431,7 +433,6 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             return
         self.refresh(edited=True)
         self.controller_tree.edit_group(group)
-        self._update_buttons()
 
     def _create_child(self) -> None:
         """単独選択中のグループに空の子を追加して編集を始める。"""
@@ -440,7 +441,6 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             group = self.editor.create_group(parent=parent)
             self.refresh()
             self.controller_tree.edit_group(group)
-            self._update_buttons()
 
     def _ungroup(self) -> None:
         """指定したグループだけを解除し、名前の衝突時は階層を保つ。"""
@@ -475,7 +475,6 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
         else:
             self.controller_tree.group_renamed()
-            self._update_buttons()
 
     def _remove_empty_groups(self) -> None:
         """現在のリグで削除する全グループを表示し、承認された場合だけ削除する。"""

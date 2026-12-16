@@ -9,6 +9,13 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`の検索と表示設定を「フィルター」にまとめ、上部の3ボタンを撤去しました。
+  登録・登録解除・グループ作成にはツリーの右クリックメニューを使います。ツリーが空のときは
+  中央に登録方法を表示します。`window.add_button`、`window.remove_button`、`window.group_button`を
+  操作していたスクリプトでは、`window.editor`の`add_selection()`、`remove_controllers()`、
+  `group_items()`に対象を指定し、変更後に`window.refresh(edited=True)`を呼んでください。
+  「フィルター」のタイトルとメニューの見出しは不透明度70%で表示します。
+  `bd_util.ui.GroupBox`を利用するため、`bakedanuki-util`も更新してください。設定とシーンの移行は不要です。
 - `bdCtrlShpEditor`でグループ名をクリックすると配下の行も選択し、有効なコントローラーを
   Mayaでまとめて選択します。Ctrlクリックで一部を外せます。登録先の指定やグループ解除には
   直接選んだ行だけを使います。ウィンドウを直接操作するコードで`controller_tree.selectedItems()`

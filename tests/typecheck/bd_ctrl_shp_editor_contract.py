@@ -14,7 +14,7 @@ from bd_tools.bd_ctrl_shp_editor import (
     MovePreview,
     SearchTarget,
 )
-from bd_util.ui import TreeWidget, qt
+from bd_util.ui import GroupBox, TreeWidget, qt
 
 editor = bd_ctrl_shp_editor.Editor()
 assert_type(editor, Editor)
@@ -75,6 +75,7 @@ assert_type(editor.remove_empty_groups(), None)
 
 window = bd_ctrl_shp_editor.show()
 assert_type(window, CtrlShpEditorWindow)
+assert_type(window.filter_group, GroupBox)
 assert_type(window.search_target_combo, qt.QComboBox)
 assert_type(window.search_edit, qt.QLineEdit)
 assert_type(window.show_controllers_check, qt.QCheckBox)

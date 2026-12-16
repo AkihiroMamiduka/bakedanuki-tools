@@ -20,8 +20,8 @@ from bd_tools.bd_ctrl_shp_editor import (
 )
 from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
-from bd_util.maya.ui import get_ui_settings_file
-from bd_util.ui import qt
+from bd_util.maya.ui import get_ui_settings_file, maya_standard_control_height
+from bd_util.ui import GroupBox, qt
 
 _REMOVE_EMPTY = "空グループ/全ての空グループを削除"
 _CONFLICT_KEY = "preferences/main/move_conflict"
@@ -578,8 +578,7 @@ def test_tree_selection_sync(window: CtrlShpEditorWindow) -> None:
     tree = window.controller_tree
     cmds.select("arm", "hand", replace=True)
     _events()
-    window.add_button.click()
-    _events()
+    _trigger(window, "コントローラー/登録")
     assert tree.topLevelItemCount() == 2
 
     # 別リグの同名ノードや接続元だけを選んだ場合には編集対象を保つ
@@ -601,8 +600,7 @@ def test_tree_selection_sync(window: CtrlShpEditorWindow) -> None:
     tree.topLevelItem(0).setSelected(True)
     _events()
     assert set(cmds.ls(selection=True)) == {"arm", "hand"}
-    window.remove_button.click()
-    _events()
+    _trigger(window, "コントローラー/解除")
     assert tree.topLevelItemCount() == 0
     assert cmds.objExists("arm") and cmds.objExists("hand")
 
@@ -629,7 +627,7 @@ def test_tree_ctrl_toggles_group_and_descendants(
     _assert_synced(window, "arm", "hand", "wrist")
     assert tree.selection() == (arm,)
     assert len(tree.selectedItems()) == 6
-    assert not window.remove_button.isEnabled()
+    assert not _menu_actions(window)["コントローラー/解除"].isEnabled()
 
     # Ctrlで1行、次に子グループ全体を外す
     _click_row(tree, hand, modifiers=_CTRL)
@@ -671,7 +669,7 @@ def test_tree_mixed_selection_preserves_first_occurrence(
     # 親配下の直接選択も解除し、枝の外の個別選択だけを残す
     _click_row(tree, root, modifiers=_CTRL)
     _assert_synced(window, "pelvis", "head")
-    assert window.remove_button.isEnabled()
+    assert _menu_actions(window)["コントローラー/解除"].isEnabled()
 
     # 親のグループを解体しても、直接選んだ行とMayaの選択は保持する
     _click_row(tree, root, modifiers=_CTRL)
@@ -1475,17 +1473,17 @@ def test_tree_group_creation_and_ungroup(window: CtrlShpEditorWindow) -> None:
     """複数行も単独グループも親にまとめ、解除後に子の登録と順序を保つ。"""
     tree = window.controller_tree
     cmds.select("arm", "hand", replace=True)
-    window.add_button.click()
-    window.group_button.click()
+    _trigger(window, "コントローラー/登録")
+    _trigger(window, "グループ/作成")
     _commit_name(tree, "左腕")
     (left,) = window.editor.children()
     assert isinstance(left, Group) and left.name == "左腕"
     assert tree.selection() == (left,) and tree.topLevelItem(0).isSelected()
-    assert not window.remove_button.isEnabled()
+    assert not _menu_actions(window)["コントローラー/解除"].isEnabled()
     assert window.editor.controller_names(left) == ("arm", "hand")
 
     # 単独のグループを選んだときも通常の作成では新しい親で包む
-    window.group_button.click()
+    _trigger(window, "グループ/作成")
     _commit_name(tree, "Arm")
     assert tree.topLevelItem(0).text(0) == "Arm"
     assert tree.topLevelItem(0).child(0).text(0) == "左腕"
@@ -1548,7 +1546,7 @@ def test_tree_empty_child_and_registration(
 ) -> None:
     """閉じた親を展開して空の子を作り、Mayaの未登録の選択をそこに追加する。"""
     tree = window.controller_tree
-    window.group_button.click()
+    _trigger(window, "グループ/作成")
     _commit_name(tree, "Arm")
     tree.topLevelItem(0).setExpanded(False)
     _trigger(window, "空グループ/子に作成")
@@ -1568,7 +1566,6 @@ def test_tree_empty_child_and_registration(
     assert not controller.flags() & qt.Qt.ItemFlag.ItemIsEditable
     tree.setCurrentItem(controller)
     child.setSelected(True)
-    assert not window.remove_button.isEnabled()
     actions = _menu_actions(window)
     assert "空グループ/子に作成" not in actions
     assert not actions["コントローラー/解除"].isEnabled()
@@ -1576,8 +1573,7 @@ def test_tree_empty_child_and_registration(
     assert not actions["グループ/名前の変更"].isEnabled()
     cmds.select("hand", replace=True)
     _events()
-    window.add_button.click()
-    _events()
+    _trigger(window, "コントローラー/登録")
     assert tree.topLevelItem(1).text(0) == "hand"
 
 
@@ -1638,6 +1634,78 @@ def test_tree_expansion_per_namespace(window: CtrlShpEditorWindow) -> None:
     assert root.isExpanded() and root.child(0).isExpanded()
 
 
+def test_tree_compact_filter_layout(window: CtrlShpEditorWindow) -> None:
+    """検索と表示切り替えを一枠にまとめ、名前空間と検索欄の高さを揃える。"""
+    namespace = window.namespace_combo
+    group = window.filter_group
+    combo = window.search_target_combo
+    field = window.search_edit
+    check = window.show_controllers_check
+    assert type(group) is GroupBox
+    assert group.title() == "フィルター"
+    assert not group.isAncestorOf(namespace)
+    assert all(group.isAncestorOf(w) for w in (combo, field, check))
+    assert namespace.geometry().bottom() < group.geometry().top()
+    assert group.geometry().bottom() < window.controller_tree.geometry().top()
+    assert combo.y() == field.y()
+    assert field.geometry().bottom() < check.geometry().top()
+    buttons = {
+        w.text() for w in window.children() if isinstance(w, qt.QPushButton)
+    }
+    assert buttons.isdisjoint({"選択を登録", "登録解除", "グループを作成"})
+
+    # 共通の高さを使い、矢印を除いた領域に最長の候補が収まることを確認する
+    controls = namespace, combo, field
+    height = max(maya_standard_control_height(w) for w in controls)
+    assert all(w.height() == height for w in controls)
+    option = qt.QtWidgets.QStyleOptionComboBox()
+    option.initFrom(combo)
+    style = qt.QtWidgets.QStyle
+    rect = combo.style().subControlRect(
+        style.ComplexControl.CC_ComboBox,
+        option,
+        style.SubControl.SC_ComboBoxEditField,
+        combo,
+    )
+    text_width = combo.fontMetrics().horizontalAdvance("コントローラー")
+    assert combo.minimumWidth() == combo.maximumWidth()
+    assert rect.width() >= text_width
+
+
+def test_tree_empty_registration_message(window: CtrlShpEditorWindow) -> None:
+    """空のリグだけに登録方法を示し、検索や表示設定による0件と区別する。"""
+    tree = window.controller_tree
+    message = tree.viewport().findChild(qt.QLabel, "search_empty_message")
+    assert isinstance(message, qt.QLabel)
+    guide = "コントローラーを選択し、\n右クリックメニューから登録してください"
+    assert message.isVisible() and message.text().startswith(guide)
+    assert message.testAttribute(
+        qt.Qt.WidgetAttribute.WA_TransparentForMouseEvents
+    )
+    assert tree.topLevelItemCount() == 0
+
+    # 登録済みの行がすべて隠れた場合も、空リグの案内と混同しない
+    cmds.select("arm", replace=True)
+    _trigger(window, "コントローラー/登録")
+    assert not message.isVisible()
+    window.search_edit.setText("missing")
+    assert message.isVisible() and message.text() == "該当する項目がありません"
+    window.search_edit.clear()
+    window.show_controllers_check.click()
+    assert message.isVisible()
+    assert message.text() == "表示するグループがありません"
+    window.show_controllers_check.click()
+    _trigger(window, "コントローラー/解除")
+    assert message.isVisible() and message.text().startswith(guide)
+
+    # コントローラーがなくても空グループがあればツリーを使える
+    _trigger(window, "グループ/作成")
+    _commit_name(tree, "Arm")
+    assert not message.isVisible()
+    _trigger(window, "グループ/解除")
+    assert message.isVisible() and message.text().startswith(guide)
+
+
 def test_tree_search_filters_existing_rows(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -1672,8 +1740,9 @@ def test_tree_search_filters_existing_rows(
     assert root.isExpanded() and branch.isExpanded()
     assert not branch.child(0).isHidden() and branch.child(1).isHidden()
     assert branch.child(2).isHidden() and root.child(1).isHidden()
-    assert not window.group_button.isEnabled()
-    assert not _menu_actions(window)[_REMOVE_EMPTY].isEnabled()
+    actions = _menu_actions(window)
+    assert not actions["グループ/作成"].isEnabled()
+    assert not actions[_REMOVE_EMPTY].isEnabled()
     _trigger(window, "展開/全て折りたたむ")
     assert not root.isExpanded()
     _trigger(window, "展開/全て展開")
@@ -1690,7 +1759,7 @@ def test_tree_search_filters_existing_rows(
     field.setText("　 ")
     assert tree.topLevelItem(0) is root and not root.child(1).isHidden()
     assert not root.isExpanded() and not branch.isExpanded()
-    assert window.group_button.isEnabled()
+    assert _menu_actions(window)["グループ/作成"].isEnabled()
 
 
 def test_tree_search_empty_message_and_keys(
@@ -1744,19 +1813,17 @@ def test_tree_search_registration_and_actions(
     cmds.select("hand", replace=True)
     window.refresh()
     window.search_edit.setText("arm")
-    assert not window.group_button.isEnabled()
     assert not _menu_actions(window)["グループ/作成"].isEnabled()
 
     # 右クリックで親を指定し、検索条件に合わないjointもその中に登録する
     _click_row(tree, tree.topLevelItem(0), qt.Qt.MouseButton.RightButton)
     actions = _menu_actions(window)
-    assert window.add_button.isEnabled() and window.group_button.isEnabled()
+    assert actions["コントローラー/登録"].isEnabled()
     assert actions["グループ/作成"].isEnabled()
     assert actions["グループ/名前の変更"].isEnabled()
     assert not actions["グループ/解除"].isEnabled()
     assert not actions["空グループ/子に作成"].isEnabled()
     assert not actions[_REMOVE_EMPTY].isEnabled()
-    assert not window.remove_button.isEnabled()
     assert not actions["コントローラー/解除"].isEnabled()
     _trigger(window, "コントローラー/登録")
     assert editor.controller_names(group) == ("arm", "hand")
@@ -1777,11 +1844,9 @@ def test_tree_search_unregisters_only_visible_selection(
     cmds.select("arm", "hand", replace=True)
     window.refresh()
     window.search_edit.setText("arm")
-    assert window.remove_button.isEnabled()
-    assert _menu_actions(window)["コントローラー/解除"].isEnabled()
-    window.remove_button.click()
+    _trigger(window, "コントローラー/解除")
     assert window.editor.entries() == (ControllerEntry("hand", True),)
-    assert not window.remove_button.isEnabled()
+    assert not _menu_actions(window)["コントローラー/解除"].isEnabled()
     window.search_edit.clear()
     _events()
     assert not window.controller_tree.selectedItems()
@@ -1800,7 +1865,7 @@ def test_tree_search_groups_the_whole_selected_branch(
     tree = window.controller_tree
     window.search_edit.setText("hand")
     _click_row(tree, tree.topLevelItem(0))
-    window.group_button.click()
+    _trigger(window, "グループ/作成")
     _commit_name(tree, "Body")
     (body,) = editor.children()
     assert isinstance(body, Group) and body.name == "Body"
@@ -1849,7 +1914,7 @@ def test_tree_search_shows_new_group_until_edit_ends(
     assert wrapper.name == ("Group" if cancel else "BothArms")
     assert tree.topLevelItem(0).isHidden() == cancel
     assert tree.topLevelItem(0).child(0).isHidden() == cancel
-    assert window.group_button.isEnabled() != cancel
+    assert _menu_actions(window)["グループ/作成"].isEnabled() != cancel
     window.search_edit.clear()
     assert tree.selection() == (() if cancel else (wrapper,))
     assert cmds.ls(selection=True) == ["hand", "otherHand"]
@@ -1893,7 +1958,9 @@ def test_tree_search_commits_selection_only_on_actual_edit(
     window.refresh()
     _click_row(tree, tree.topLevelItem(0))
     window.search_edit.setText("hand")
-    window.add_button.click()
+    add = _menu_actions(window)["コントローラー/登録"]
+    assert not add.isEnabled()
+    add.trigger()
     _press(tree, qt.Qt.Key.Key_F2)
     _commit_name(tree, "Leg")
     window.search_edit.clear()
@@ -2162,7 +2229,7 @@ def test_tree_search_drop_outside_matching_parent(
         ControllerEntry("hand", True),
     )
     assert tree.topLevelItem(1).child(2).isHidden()
-    assert not window.remove_button.isEnabled()
+    assert not _menu_actions(window)["コントローラー/解除"].isEnabled()
     window.search_edit.clear()
     assert not window.selected_controllers()
     assert cmds.ls(selection=True) == ["hand"]
@@ -2352,8 +2419,6 @@ def test_tree_show_controllers_preference(window: CtrlShpEditorWindow) -> None:
     check = window.show_controllers_check
     assert check.text() == "コントローラーをリストに表示する"
     assert check.isChecked()
-    assert window.search_edit.geometry().bottom() < check.geometry().top()
-    assert check.geometry().bottom() < window.controller_tree.geometry().top()
 
     # Maya標準の目が表示と非表示で切り替わることを描画範囲で確認する
     option = qt.QtWidgets.QStyleOptionButton()
@@ -2371,7 +2436,7 @@ def test_tree_show_controllers_preference(window: CtrlShpEditorWindow) -> None:
     combo = window.namespace_combo
     combo.setCurrentIndex(combo.findText("Rig"))
     cmds.select("Rig:arm", replace=True)
-    window.add_button.click()
+    _trigger(window, "コントローラー/登録")
     assert not check.isChecked()
     assert window.controller_tree.topLevelItem(0).isHidden()
     _new_scene()
@@ -2455,7 +2520,7 @@ def test_tree_hidden_controllers_follow_search(
     _events()
     assert not tree.selection() and not root.isSelected()
     assert window.selected_controllers() == ("hand",)
-    assert not window.group_button.isEnabled()
+    assert not _menu_actions(window)["グループ/作成"].isEnabled()
     window.search_edit.clear()
     assert not root.child(1).isHidden() and root.child(1).child(0).isHidden()
     window.show_controllers_check.click()
@@ -2492,7 +2557,7 @@ def test_tree_hidden_controllers_sync_without_scrolling(
     window.show_controllers_check.click()
     assert not root.isExpanded() and tree.selection() == ("hand", "arm")
     assert root.child(0).isSelected() and root.child(1).isSelected()
-    assert window.remove_button.isEnabled()
+    assert _menu_actions(window)["コントローラー/解除"].isEnabled()
 
 
 def test_tree_hidden_controllers_excluded_from_group_creation(
@@ -2501,19 +2566,19 @@ def test_tree_hidden_controllers_excluded_from_group_creation(
     """個別選択だけを隠した状態では登録解除できず、新規グループにも含めない。"""
     tree = window.controller_tree
     cmds.select("arm", "hand", replace=True)
-    window.add_button.click()
+    _trigger(window, "コントローラー/登録")
     window.show_controllers_check.click()
     label = tree.viewport().findChild(qt.QLabel, "search_empty_message")
     assert isinstance(label, qt.QLabel)
     assert label.isVisible() and label.text() == "表示するグループがありません"
-    assert not tree.selection() and not window.remove_button.isEnabled()
+    assert not tree.selection()
     assert not _menu_actions(window)["コントローラー/解除"].isEnabled()
     _assert_synced(window, "arm", "hand")
     window.search_edit.setText("hand")
     assert label.isVisible() and label.text() == "表示するグループがありません"
     assert window.selected_controllers() == ("hand",)
     window.search_edit.clear()
-    window.group_button.click()
+    _trigger(window, "グループ/作成")
     _commit_name(tree, "Empty")
     assert not label.isVisible()
     (empty,) = window.editor.empty_groups()
@@ -2552,7 +2617,7 @@ def test_tree_hidden_controllers_register_and_ungroup(
     assert not window.search_edit.text() and not check.isChecked()
 
     _click_row(tree, tree.topLevelItem(0))
-    window.group_button.click()
+    _trigger(window, "グループ/作成")
     _commit_name(tree, "Body")
     assert arm.long_name == "Body / Arm"
     _trigger(window, "グループ/解除")
@@ -2705,8 +2770,7 @@ def test_tree_namespace_and_scene_change(window: CtrlShpEditorWindow) -> None:
     tree = window.controller_tree
     cmds.select("arm", "Rig:arm", replace=True)
     _events()
-    window.add_button.click()
-    _events()
+    _trigger(window, "コントローラー/登録")
     assert tree.topLevelItemCount() == 1
     combo.setCurrentIndex(combo.findText("Rig"))
     _events()
@@ -2714,8 +2778,7 @@ def test_tree_namespace_and_scene_change(window: CtrlShpEditorWindow) -> None:
     assert tree.topLevelItemCount() == 0
     cmds.select("Rig:arm", replace=True)
     _events()
-    window.add_button.click()
-    _events()
+    _trigger(window, "コントローラー/登録")
     assert tree.topLevelItemCount() == 1
 
     # Pythonから同名のルート登録へ切り替えても別リグの選択を引き継がない
@@ -2738,7 +2801,7 @@ def test_rename_then_delete_without_event_loop(
 ) -> None:
     """一連のスクリプト内で改名・削除した場合も最後の名前を保持する。"""
     cmds.select("arm", replace=True)
-    window.add_button.click()
+    _trigger(window, "コントローラー/登録")
     cmds.rename("arm", "upperArm")
     cmds.delete("upperArm")
     _events()

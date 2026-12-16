@@ -375,7 +375,7 @@ controllerの`values_attribute_filter`を正本とし、ほかのモードの表
 [bdCtrlShpEditor](bd_ctrl_shp_editor.md)の`editor.py`はネームスペースごとの登録と
 Maya選択を扱います。`Editor`はQtから独立しており、スクリプトから単独で利用できます。
 各コントローラーの所属と並び順、最後の絶対名を保持し、`MObjectHandle`で実体を追跡します。
-`window.py`はボタンや右クリックメニューの操作を同じAPIに渡し、Mayaの通知を受けて表示を更新します。
+`window.py`は右クリックメニューの操作を`Editor`に渡し、Mayaの通知を受けて表示を更新します。
 `ui.py`はdockの表示・復元・破棄を担当します。
 
 ツール固有の登録・置換・継承の規則は`bd_tools`、汎用のMaya操作と属性入力基盤は
@@ -396,6 +396,14 @@ Maya選択を扱います。`Editor`はQtから独立しており、スクリプ
 展開矢印のShiftクリックによる一括開閉を利用します。
 `Group`と`ControllerEntry.key`で各行を識別し、ネームスペースごとに開閉状態を保ちます。
 ツリーの再構築はリグや構成が変わったときに限り、改名や欠損は該当行に反映します。
+
+工程2-6-1の[リストの配置と登録案内](bd_ctrl_shp_editor.md#工程2-6-1-リストの配置と登録案内)では、
+ネームスペースを切り替える行の下に、検索と表示設定をまとめた「フィルター」を置きます。
+`bd_util.ui.GroupBox`を使い、タイトルにはメニューの見出しと共通の不透明度を適用します。
+上部の入力欄にはbdChannelBoxと同じ`maya_standard_control_height()`と
+`apply_standard_control_style()`を使います。検索対象の幅は最長の候補の文字幅に、
+Qtのスタイルが枠と矢印に使う幅と、`_SEARCH_TARGET_EXTRA_WIDTH`の余白を足して決めます。
+未登録時の案内は`ControllerTree`の表示領域に重ね、行選択や右クリックを妨げないようにします。
 
 空グループの判定は`_hierarchy.py`で子から親へ進め、配下に欠損を含む登録がない枝を
 親からツリー順に返します。`Group.long_name`は現在の親をたどった表示名です。
@@ -526,6 +534,9 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 UI 基盤は `bd_util.ui` と `bd_util.maya.ui` を利用します。
 
 - Qt class は `bd_util.ui.qt` 経由で使用する。
+- Qt標準のウィジェットに対応する共通クラスが`bd_util.ui`にあれば、原則としてそちらを使う。
+  例えば、項目を枠でまとめるときは`GroupBox`、ツリーには`TreeWidget`を使う。
+  複数のツールで揃えたい外観や操作は、共通クラスに実装する。
 - 通常 Window は `MayaWindowController` で重複表示を防ぐ。
 - dockable UI は `MayaDockableWindowController` と固定 `control_id` を使用する。
 - `settings_path` はツール名を先頭にした固定 path にする。

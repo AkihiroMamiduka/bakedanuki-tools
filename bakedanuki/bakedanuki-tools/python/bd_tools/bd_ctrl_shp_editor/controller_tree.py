@@ -134,7 +134,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self._show_controllers = True
         self._matches: set[object] = set()
         self._new_group: Group | None = None
-        # 0件の案内をツリーの行やマウス操作の対象に含めない
+        # 登録方法や検索結果の案内をツリーの行やマウス操作の対象に含めない
         self._empty = qt.QLabel(self.viewport())
         self._empty.setObjectName("search_empty_message")
         self._empty.setAlignment(qt.Qt.AlignmentFlag.AlignCenter)
@@ -143,7 +143,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             qt.Qt.WidgetAttribute.WA_TransparentForMouseEvents
         )
         self._empty.setForegroundRole(qt.QPalette.ColorRole.PlaceholderText)
-        self._empty.hide()
+        self._update_controller_rows()
         self._selecting_for_menu = False
         self._changed_on_click = False
         self.itemSelectionChanged.connect(self._selection_changed)
@@ -151,7 +151,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.itemDelegate().closeEditor.connect(self._end_group_edit)
 
     def resizeEvent(self, event: qt.QtGui.QResizeEvent) -> None:
-        """検索結果が空の場合も案内を表示領域の中央に保つ。"""
+        """登録や検索の案内を表示領域の中央に保つ。"""
         super().resizeEvent(event)
         self._empty.setGeometry(self.viewport().rect())
 
@@ -225,7 +225,13 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             if row.isHidden() != hidden:
                 row.setHidden(hidden)
 
-        if not self._show_controllers:
+        # 空グループも含めて登録がない場合だけ、操作の入口を案内する
+        if not self._rows:
+            self._empty.setText(
+                "コントローラーを選択し、\n右クリックメニューから登録してください"
+            )
+            self._empty.show()
+        elif not self._show_controllers:
             self._empty.setText("表示するグループがありません")
             self._empty.setVisible(not self.has_groups())
         else:
