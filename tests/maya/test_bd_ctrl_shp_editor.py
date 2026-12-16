@@ -1,5 +1,5 @@
 # coding: utf-8
-"""コントローラーのグループ管理、双方向選択、シーン変更への追従を検証する。"""
+"""コントローラーのグループ管理、検索、双方向選択、シーン変更への追従を検証する。"""
 
 from __future__ import annotations
 
@@ -220,6 +220,105 @@ def test_editor_namespace_and_selection() -> None:
     assert [row.name for row in editor.entries()] == ["arm"]
     editor.set_namespace(":")
     assert [row.name for row in editor.entries()] == ["arm", "hand"]
+
+
+def test_editor_search_uses_tree_order_without_changing_maya() -> None:
+    """登録順やDAG階層に依存せず、選択とUndo履歴を維持して検索する。"""
+    editor = Editor()
+    body = editor.create_group("Body")
+    left = editor.create_group("L", parent=body)
+    empty = editor.create_group("Empty", parent=body)
+    cmds.createNode("transform", name="palm", parent="arm", skipSelect=True)
+    editor.add_controllers("arm")
+    editor.add_controllers("palm", "hand", parent=left)
+    cmds.select("armMatrix", "arm", replace=True)
+    cmds.flushUndo()
+    before = editor.tree_rows()
+    branch = ("palm", "hand")
+
+    # グループの祖先と短名にまたがる検索でも、DAGの親は照合しない
+    assert editor.search_controllers("") == ("palm", "hand", "arm")
+    assert editor.search_controllers("HAND body") == ("hand",)
+    assert editor.search_controllers("body", target="controller") == ()
+    assert editor.search_controllers("body", target="group") == branch
+    assert editor.search_controllers("arm") == ("arm",)
+    assert editor.search_controllers("body", parent=left) == branch
+    assert editor.search_groups("body", parent=body) == (left, empty)
+    assert editor.search_groups("hand") == ()
+
+    assert editor.tree_rows() == before
+    assert editor.controller_names(body) == branch
+    assert cmds.ls(selection=True) == ["armMatrix", "arm"]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_editor_search_respects_namespace_and_parent_identity() -> None:
+    """同名の登録とグループをリグごとに区別し、対象外の親を拒否する。"""
+    editor = Editor()
+    root = editor.create_group("Body")
+    editor.add_controllers("arm", "hand", parent=root)
+    editor.set_namespace("Rig:Sub")
+    body = editor.create_group("Body")
+    editor.add_controllers("arm", parent=body)
+    assert editor.search_controllers("body") == ("arm",)
+    assert editor.search_controllers("Rig") == ()
+    assert editor.search_groups("") == (body,)
+
+    removed = editor.create_group("Old")
+    editor.ungroup(removed)
+    for parent in (root, removed, Editor().create_group("Body")):
+        with pytest.raises(ValueError):
+            editor.search_controllers("", parent=parent)
+        with pytest.raises(ValueError):
+            editor.search_groups("", parent=parent)
+
+
+def test_editor_search_follows_moves_renames_and_undo() -> None:
+    """グループの改名・移動と、名前空間をまたぐノードの改名を検索に反映する。"""
+    editor = Editor()
+    body = editor.create_group("Body")
+    limb = editor.create_group("Limb")
+    editor.add_controllers("hand", parent=limb)
+    assert editor.search_controllers("body") == ()
+    editor.move_items(limb, parent=body)
+    editor.rename_group(limb, "Upper")
+    assert editor.search_groups("body upper") == (limb,)
+    assert editor.search_controllers("upper hand", parent=body) == ("hand",)
+
+    # UIの改名通知がなくても、Undoで元のリグと所属を復元する
+    cmds.rename("hand", ":Rig:wrist")
+    assert editor.search_controllers("", include_missing=True) == ()
+    editor.set_namespace("Rig")
+    assert editor.search_controllers("wrist") == ("wrist",)
+    cmds.undo()
+    editor.set_namespace(":")
+    assert editor.search_controllers("body hand", parent=limb) == ("hand",)
+
+
+def test_editor_search_skips_shadowed_missing_registration() -> None:
+    """欠損名を別の登録が使う間は、欠損を含む検索でも元の枝に重複させない。"""
+    editor = Editor()
+    old = editor.create_group("Old")
+    editor.add_controllers("arm", parent=old)
+    editor.add_controllers("hand")
+    cmds.delete("arm")
+    assert editor.search_controllers("old") == ()
+    assert editor.search_controllers("old", include_missing=True) == ("arm",)
+    cmds.rename("hand", "arm")
+    assert editor.search_controllers("", include_missing=True) == ("arm",)
+    assert (
+        editor.search_controllers("", parent=old, include_missing=True) == ()
+    )
+
+    # 改名だけを戻すと欠損行が再び現れ、削除も戻すと通常の検索に復帰する
+    cmds.undo()
+    assert editor.search_controllers("") == ("hand",)
+    assert editor.search_controllers("", include_missing=True) == (
+        "arm",
+        "hand",
+    )
+    cmds.undo()
+    assert editor.search_controllers("old") == ("arm",)
 
 
 def test_group_edits_leave_maya_unchanged() -> None:

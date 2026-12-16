@@ -246,6 +246,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor`に`Editor.search_controllers()`、`Editor.search_groups()`と検索対象の型
+  `SearchTarget`を追加しました。コントローラーの短名と所属グループの階層にまたがる
+  AND検索、`parent`による範囲指定、`include_missing=True`での欠損登録の取得に対応します。
+  既存スクリプト、設定、シーンの移行は不要です。
 - `bdCtrlShpEditor`のツリーで、中ボタンドラッグによる並び替えとグループ間の移動に対応しました。
   左ドラッグによる複数選択を維持し、未選択の行も選択を変えずに移動できます。
   同名グループが生じる場合は、プルダウンで連番付与と再帰的な統合の結果を切り替え、

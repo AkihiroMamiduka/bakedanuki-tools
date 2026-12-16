@@ -6,8 +6,15 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from . import icon
-    from ._hierarchy import Group, GroupMove, MoveConflict, MovePreview
-    from .editor import ControllerEntry, Editor
+    from ._hierarchy import (
+        ControllerEntry,
+        Group,
+        GroupMove,
+        MoveConflict,
+        MovePreview,
+    )
+    from ._search import SearchTarget
+    from .editor import Editor
     from .ui import WORKSPACE_CONTROL_NAME, close, dispose, restore, show
     from .window import CtrlShpEditorWindow
 
@@ -19,6 +26,7 @@ __all__ = [
     "GroupMove",
     "MoveConflict",
     "MovePreview",
+    "SearchTarget",
     "WORKSPACE_CONTROL_NAME",
     "close",
     "dispose",
@@ -32,9 +40,17 @@ def __getattr__(name: str) -> object:
     """スクリプトからの利用時にはUIを読み込まず、公開名ごとに解決する。"""
     if name == "icon":
         return import_module(".icon", __name__)
-    if name in {"Group", "GroupMove", "MoveConflict", "MovePreview"}:
+    if name in {
+        "ControllerEntry",
+        "Group",
+        "GroupMove",
+        "MoveConflict",
+        "MovePreview",
+    }:
         module_name = "._hierarchy"
-    elif name in {"ControllerEntry", "Editor"}:
+    elif name == "SearchTarget":
+        module_name = "._search"
+    elif name == "Editor":
         module_name = ".editor"
     elif name == "CtrlShpEditorWindow":
         module_name = ".window"

@@ -230,7 +230,12 @@ from bd_tools import bd_ctrl_shp_editor
 
 window = bd_ctrl_shp_editor.show()
 print(window.selected_controllers())  # ツリーで選択中の有効なコントローラーの短名
+print(window.editor.search_controllers("Arm hand"))  # グループ名と短名を組み合わせて検索
 ```
+
+[検索用Python API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)は
+UIを開かずに`Editor`からも使えます。検索だけではMayaの選択やツリーの表示は変わりません。
+ウィンドウの検索欄は次の工程で追加する予定です。
 
 自動展開前の点滅に対応した`bd_util.ui.MiddleDragReorderTreeWidget`を含むutilを利用してください。
 起動中のMayaでtoolsだけを更新した場合は`bd_tools.reload_package()`、utilも更新した場合は

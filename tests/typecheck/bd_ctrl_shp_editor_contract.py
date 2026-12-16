@@ -12,6 +12,7 @@ from bd_tools.bd_ctrl_shp_editor import (
     GroupMove,
     MoveConflict,
     MovePreview,
+    SearchTarget,
 )
 from bd_util.ui import TreeWidget, qt
 
@@ -41,6 +42,16 @@ assert_type(editor.entries()[0].name, str)
 assert_type(editor.entries()[0].exists, bool)
 assert_type(editor.entries()[0].key, object)
 assert_type(editor.controller_names(group, "arm"), tuple[str, ...])
+assert_type(editor.search_controllers("hand"), tuple[str, ...])
+targets: tuple[SearchTarget, ...] = ("all", "controller", "group")
+for target in targets:
+    assert_type(
+        editor.search_controllers(
+            "arm hand", target=target, parent=group, include_missing=True
+        ),
+        tuple[str, ...],
+    )
+assert_type(editor.search_groups("arm", parent=group), tuple[Group, ...])
 assert_type(editor.select_controllers(group, "arm"), None)
 assert_type(editor.selected_names(), tuple[str, ...])
 assert_type(editor.rename_group(group, "L"), None)

@@ -1,11 +1,10 @@
 # coding: utf-8
-"""リグごとにコントローラーを登録・整理し、Mayaで選択する。"""
+"""リグごとにコントローラーを登録・整理・検索し、Mayaで選択する。"""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass, field
 from typing import cast
 
 from maya.api import OpenMaya as om
@@ -13,23 +12,16 @@ from maya.api import OpenMaya as om
 from bd_util.maya.node import selected_node_names
 
 from ._hierarchy import (
+    ControllerEntry,
     Group,
     Hierarchy,
     MoveConflict,
     MovePreview,
     Registration,
 )
+from ._search import SearchTarget, matching_items
 
 __all__ = ["ControllerEntry", "Editor", "Group"]
-
-
-@dataclass(frozen=True)
-class ControllerEntry:
-    """短名、シーン上の存在状態と、改名や移動に依存しない登録の識別子。"""
-
-    name: str
-    exists: bool
-    key: object = field(default_factory=object, compare=False, repr=False)
 
 
 def _namespace_of(name: str) -> str:
@@ -193,22 +185,65 @@ class Editor:
             if isinstance(row, Group) or current.get(row.name) is row
         )
 
+    def _iter_rows(
+        self, parent: Group | None
+    ) -> Iterator[tuple[Group | None, Group | ControllerEntry]]:
+        """シーンを一度照合し、指定した親の子孫を親から順にたどる。"""
+        current = self._registered()
+        stack: list[tuple[Group | None, Group | ControllerEntry]] = [
+            (parent, row) for row in reversed(self._children(parent, current))
+        ]
+        while stack:
+            owner, item = stack.pop()
+            yield owner, item
+            if isinstance(item, Group):
+                children = self._children(item, current)
+                stack.extend((item, child) for child in reversed(children))
+
     def tree_rows(
         self,
     ) -> tuple[tuple[Group | None, Group | ControllerEntry], ...]:
         """シーンを一度照合し、直上の親と項目の組をツリー順に返す。"""
-        current = self._registered()
-        rows: list[tuple[Group | None, Group | ControllerEntry]] = []
-        stack: list[tuple[Group | None, Group | ControllerEntry]] = [
-            (None, row) for row in reversed(self._children(None, current))
-        ]
-        while stack:
-            parent, item = stack.pop()
-            rows.append((parent, item))
-            if isinstance(item, Group):
-                children = self._children(item, current)
-                stack.extend((item, child) for child in reversed(children))
-        return tuple(rows)
+        return tuple(self._iter_rows(None))
+
+    def search_controllers(
+        self,
+        query: str,
+        *,
+        target: SearchTarget = "all",
+        parent: Group | None = None,
+        include_missing: bool = False,
+    ) -> tuple[str, ...]:
+        """現在のリグで条件に合う短名を、Mayaの選択を変えずにツリー順で返す。
+
+        空白区切りの全語を大小文字を区別せず部分一致で探す。空欄は全件に一致する。
+        `target`は短名のみの`"controller"`、所属グループのロングネームのみの
+        `"group"`、両方にまたがる`"all"`から選ぶ。
+        `parent`で検索範囲を配下に絞っても祖先名は照合に含める。
+        `include_missing=True`で欠損した登録も返す。
+        """
+        matches = matching_items(
+            self._iter_rows(parent),
+            query,
+            target=target,
+            include_missing=include_missing,
+        )
+        return tuple(
+            row.name for row in matches if isinstance(row, ControllerEntry)
+        )
+
+    def search_groups(
+        self, query: str, *, parent: Group | None = None
+    ) -> tuple[Group, ...]:
+        """ロングネームが全検索語に一致するグループを空の枝も含めツリー順で返す。
+
+        `parent`を指定すると、親自身を除いた子孫を検索する。
+        空欄は範囲内の全グループに一致する。
+        """
+        matches = matching_items(
+            self._iter_rows(parent), query, target="group"
+        )
+        return tuple(row for row in matches if isinstance(row, Group))
 
     def _new_controllers(
         self, node_names: tuple[str, ...]

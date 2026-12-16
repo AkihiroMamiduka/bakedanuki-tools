@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Literal, TypeAlias
 
 __all__ = [
+    "ControllerEntry",
     "Group",
     "GroupMove",
     "Hierarchy",
@@ -17,6 +18,15 @@ __all__ = [
 ]
 
 MoveConflict: TypeAlias = Literal["error", "rename", "merge"]
+
+
+@dataclass(frozen=True)
+class ControllerEntry:
+    """短名、シーン上の存在状態と、改名や移動に依存しない登録の識別子。"""
+
+    name: str
+    exists: bool
+    key: object = field(default_factory=object, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
