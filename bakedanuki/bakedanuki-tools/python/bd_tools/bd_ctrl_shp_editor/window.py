@@ -61,6 +61,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.resize(INITIAL_WIDTH, INITIAL_HEIGHT)
         self.editor = Editor()
         self._namespaces: tuple[str, ...] = ()
+        self._selection_pending = False
+        self._sent_selection: tuple[str, ...] | None = None
         self._reopen_token = object()
 
         # 名前空間の切替と登録操作を一覧の上部にまとめる
@@ -186,7 +188,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             )
 
     def _filter_tree(self) -> None:
-        """シーンを再照合せず、表示済みの登録に検索条件を適用する。"""
+        """Mayaの選択通知が先に届いていれば、変更前の検索条件で反映する。"""
+        if self._selection_pending:
+            self.refresh()
         target = _SEARCH_TARGETS[self.search_target_combo.currentIndex()][0]
         self.controller_tree.set_search(self.search_edit.text(), target)
         self._update_buttons()
@@ -229,12 +233,19 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             )
 
     def _maya_selected(self, *_args: object) -> None:
-        """Mayaの選択変更を通知し、ツリーの更新を予約する。"""
-        self.controller_tree.invalidate_maya_selection()
+        """同じ操作中の選択通知をまとめ、確定した選択との照合を予約する。"""
+        self._selection_pending = True
         self._schedule()
+
+    @staticmethod
+    def _scene_selection() -> tuple[str, ...]:
+        """登録外の追加も区別できるよう、Mayaの選択全体を順序付きで取得する。"""
+        return tuple(om.MGlobal.getActiveSelectionList().getSelectionStrings())
 
     def _scene_changed(self, *_args: object) -> None:
         """新しいシーンには以前の登録を持ち込まない。"""
+        self._selection_pending = False
+        self._sent_selection = None
         self.editor = Editor()
         self.controller_tree.reset_scene()
         self.search_edit.clear()
@@ -284,6 +295,15 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             return
         self._timer.stop()
         self._update_namespaces()
+        # 自分が送った選択の再通知で、親や部分選択を個別選択に変換しない
+        if self._selection_pending:
+            self._selection_pending = False
+            if (
+                self._sent_selection is None
+                or self._sent_selection != self._scene_selection()
+            ):
+                self._sent_selection = None
+                self.controller_tree.invalidate_maya_selection()
         self.controller_tree.sync(self.editor)
         self._update_buttons()
 
@@ -318,7 +338,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.refresh()
 
     def selected_controllers(self) -> tuple[str, ...]:
-        """ツリーで選択中の編集対象を重複のない短名で選択順に返す。"""
+        """検索に一致した有効な編集対象を、重複のない短名で選択順に返す。"""
         return self.controller_tree.selected_controllers()
 
     def _select(self) -> None:
@@ -326,6 +346,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             self.editor.select_controllers(*self.selected_controllers())
             self.controller_tree.record_maya_selection()
+            self._sent_selection = self._scene_selection()
+            self._selection_pending = False
         except (ValueError, RuntimeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             self.refresh()

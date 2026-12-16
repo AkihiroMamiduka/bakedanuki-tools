@@ -227,7 +227,10 @@ Ctrlクリックで個別の行や子グループを外せます。右クリッ�
 
 **Ctrl＋F**で[検索欄](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-2-検索欄と表示の復元)に移動します。
 「全て」で`Arm hand`と入力すると、グループ名とコントローラー名を組み合わせて絞り込めます。
-**Esc**で検索前の開閉状態とスクロール位置に戻ります。登録やグループの整理は検索を解除してから行います。
+この状態で`Arm`をクリックすると、配下で条件に合うコントローラーだけを[Mayaでも一括選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-3-選択の復元とmayaとの同期)できます。
+**Esc**で検索前の開閉状態とスクロール位置に戻ります。
+検索しただけなら選択も元に戻り、検索中に選び直した場合はその選択が残ります。
+登録やグループの整理は検索を解除してから行います。
 
 ```python
 from bd_tools import bd_ctrl_shp_editor

@@ -1893,6 +1893,135 @@ def test_tree_search_restores_scroll_when_first_row_disappears(
         assert scroll.value() == 173
 
 
+def _register_search_arms(window: CtrlShpEditorWindow) -> Group:
+    """左右を交互に登録し、選択範囲の途中にも検索で隠れる行を用意する。"""
+    arm = window.editor.create_group("Arm")
+    for part in ("shoulder", "elbow", "hand"):
+        for side in ("L", "R"):
+            name = f"{side}_{part}"
+            cmds.createNode("transform", name=name, skipSelect=True)
+            window.editor.add_controllers(name, parent=arm)
+    window.refresh()
+    return arm
+
+
+def test_tree_search_restores_partial_selection_in_order(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """0件を経ても個別に選んだ順序と、親から外した行をそのまま復元する。"""
+    arm = _register_search_arms(window)
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    _click_row(tree, root.child(5))
+    _click_row(tree, root, modifiers=_CTRL)
+    _click_row(tree, root.child(2), modifiers=_CTRL)
+    before = ("R_hand", "L_shoulder", "R_shoulder", "R_elbow", "L_hand")
+    _assert_synced(window, *before)
+    cmds.flushUndo()
+
+    # 表示から外した行はQtでも選択を外し、Mayaの選択だけは維持する
+    window.search_edit.setText("L_")
+    assert tree.selection() == (arm,)
+    assert window.selected_controllers() == ("L_shoulder", "L_hand")
+    assert not root.child(5).isSelected() and not root.child(2).isSelected()
+    assert tuple(cmds.ls(selection=True)) == before
+    window.search_target_combo.setCurrentIndex(2)
+    assert not tree.selectedItems() and not root.isSelected()
+    assert not window.selected_controllers()
+    window.search_edit.clear()
+    _events()
+    assert tree.selection() == ("R_hand", arm)
+    assert root.isSelected() and root.child(5).isSelected()
+    assert not root.child(2).isSelected()
+    _assert_synced(window, *before)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_tree_search_reselects_only_matching_descendants(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """折りたたんで親を選び直し、解除後も絞り込んだ枝だけを選択する。"""
+    arm = _register_search_arms(window)
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    _click_row(tree, root)
+    window.search_edit.setText("L_")
+    root.setExpanded(False)
+    _click_row(tree, root)
+    assert not root.isExpanded()
+    _assert_synced(window, "L_shoulder", "L_elbow", "L_hand")
+
+    # 部分解除の結果は検索終了後も残し、再クリックで初めて左右を選び直す
+    root.setExpanded(True)
+    _click_row(tree, root.child(2), modifiers=_CTRL)
+    window.search_edit.clear()
+    _events()
+    assert tree.selection() == (arm,)
+    assert root.isSelected() and not root.child(2).isSelected()
+    assert all(not root.child(i).isSelected() for i in (1, 3, 5))
+    _assert_synced(window, "L_shoulder", "L_hand")
+    _click_row(tree, root)
+    _assert_synced(window, *window.editor.controller_names(arm))
+
+
+@pytest.mark.parametrize("drag", (False, True))
+def test_tree_search_range_skips_filtered_rows(
+    window: CtrlShpEditorWindow, drag: bool
+) -> None:
+    """Shiftと左ドラッグのどちらでも範囲内の非表示行を選択に含めない。"""
+    _register_search_arms(window)
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    window.search_edit.setText("L_")
+    if drag:
+        _drag_row(
+            tree,
+            root.child(0),
+            tree.visualItemRect(root.child(4)).center(),
+            button=qt.Qt.MouseButton.LeftButton,
+        )
+    else:
+        _click_row(tree, root.child(0))
+        _press(tree, qt.Qt.Key.Key_Down, _SHIFT)
+        _press(tree, qt.Qt.Key.Key_Down, _SHIFT)
+    _assert_synced(window, "L_shoulder", "L_elbow", "L_hand")
+    window.search_edit.clear()
+    assert not root.child(1).isSelected() and not root.child(3).isSelected()
+    assert tree.selection() == ("L_shoulder", "L_elbow", "L_hand")
+
+
+def test_tree_search_external_selection_commits_only_matches(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Mayaから一致した行だけを選択順に受け取り、検索前の親選択は戻さない。"""
+    _register_search_arms(window)
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    _click_row(tree, root)
+    window.search_edit.setText("L_")
+    mixed = ("L_hand", "R_hand", "armMatrix", "L_shoulder")
+    cmds.select(*mixed, replace=True)
+    _events()
+    expected = ("L_hand", "L_shoulder")
+    assert tree.selection() == expected and not root.isSelected()
+    assert tuple(cmds.ls(selection=True)) == mixed
+
+    # 非表示の登録だけ、未登録だけ、選択なしの通知は直前の有効な選択を保つ
+    for name in ("R_hand", "armMatrix", None):
+        if name is None:
+            cmds.select(clear=True)
+        else:
+            cmds.select(name, replace=True)
+        _events()
+        assert window.search_edit.text() == "L_"
+        assert window.selected_controllers() == expected
+    window.search_edit.clear()
+    _events()
+    assert tree.selection() == expected
+    assert window.selected_controllers() == expected
+    assert not cmds.ls(selection=True)
+
+
 def test_tree_remove_empty_groups(
     window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2048,6 +2177,110 @@ def test_rename_then_delete_without_event_loop(
     cmds.createNode("joint", name="upperArm")
     _events()
     assert window.editor.entries()[0].exists
+
+
+def test_tree_search_single_row_click_commits_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """絞り込んだ1件の選び直しを、Qtの選択変更がなくても確定する。"""
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    tree = window.controller_tree
+    window.search_edit.setText("hand")
+    _click_row(tree, tree.topLevelItem(1))
+    window.search_edit.setText("missing")
+    window.search_edit.clear()
+    _events()
+    assert tree.selection() == ("hand",)
+    _assert_synced(window, "hand")
+
+
+def test_tree_search_handles_queued_maya_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Mayaの選択直後に検索を解除しても、選んだ時点での一致行だけを残す。"""
+    window.editor.add_controllers("arm", "hand")
+    window.refresh()
+    window.search_edit.setText("hand")
+    cmds.select("arm", "hand", replace=True)
+    window.search_edit.clear()
+    _events()
+    assert window.selected_controllers() == ("hand",)
+    assert cmds.ls(selection=True) == ["arm", "hand"]
+
+
+def test_tree_search_repeated_selection_notification(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """ツリー発の選択の再通知と、登録外の選択が加わる外部操作を区別する。"""
+    arm = _register_search_arms(window)
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    _click_row(tree, root)
+    names = window.editor.controller_names(arm)
+    window.search_edit.setText("L_")
+    root.setExpanded(False)
+    cmds.select(*names, replace=True)
+    _events()
+    assert tree.selection() == (arm,) and not root.isExpanded()
+    window.search_edit.clear()
+    _assert_synced(window, *names)
+
+    # 登録行が同じでも、未登録のノードを追加した場合はMayaの選択を採用する
+    window.search_edit.setText("L_")
+    cmds.select("armMatrix", add=True)
+    _events()
+    window.search_edit.clear()
+    assert tree.selection() == ("L_shoulder", "L_elbow", "L_hand")
+    assert tuple(cmds.ls(selection=True)) == (*names, "armMatrix")
+
+
+def test_tree_search_selection_tracks_rename_and_undo(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """改名と欠損は登録単位で再評価し、解除時も存在する行だけを選択する。"""
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("hand", "arm", replace=True)
+    window.refresh()
+    cmds.select("armMatrix", replace=True)
+    _events()
+    window.search_edit.setText("arm")
+    cmds.rename("hand", "otherArm")
+    _events()
+    assert window.selected_controllers() == ("otherArm", "arm")
+    cmds.delete("otherArm")
+    _events()
+    assert window.selected_controllers() == ("arm",)
+    cmds.undo()
+    _events()
+    assert window.selected_controllers() == ("otherArm", "arm")
+    cmds.redo()
+    _events()
+    window.search_edit.clear()
+    assert window.controller_tree.selection() == ("arm",)
+    assert cmds.ls(selection=True) == ["armMatrix"]
+
+
+def test_tree_search_does_not_transfer_selection_between_rigs(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """同名の登録が別リグにもあっても、元の選択を別の行へ復元しない。"""
+    editor = window.editor
+    editor.set_namespace("Rig")
+    editor.add_controllers("arm")
+    editor.set_namespace(":")
+    editor.add_controllers("arm", "hand")
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    window.search_edit.setText("arm")
+    combo = window.namespace_combo
+    combo.setCurrentIndex(combo.findText("Rig"))
+    window.search_edit.clear()
+    _events()
+    assert not window.controller_tree.selectedItems()
+    assert not window.selected_controllers()
+    assert cmds.ls(selection=True) == ["arm", "hand"]
 
 
 def test_tree_rename_delete_undo_and_close(
