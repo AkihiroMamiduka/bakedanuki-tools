@@ -18,6 +18,7 @@ from bd_tools.bd_ctrl_shp_editor import (
     MoveConflict,
     MovePreview,
 )
+from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
 from bd_util.ui import qt
 
@@ -830,9 +831,9 @@ def test_tree_middle_drag_unselected_child_and_root_space(
 
 
 def test_tree_middle_drag_rejects_invalid_or_cancelled_move(
-    window: CtrlShpEditorWindow,
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """循環・同名・欠損行単体・Escでは構成を保ち、欠損を含む枝は移動できる。"""
+    """同名確認の取消し・循環・欠損行単体・Escでは構成を保つ。"""
     editor = window.editor
     source = editor.create_group("Source")
     arm = editor.create_group("Arm", parent=source)
@@ -848,9 +849,17 @@ def test_tree_middle_drag_rejects_invalid_or_cancelled_move(
     _click_row(tree, tree.topLevelItem(2), modifiers=_CTRL)
     before = editor.tree_rows()
     point = tree.visualItemRect(tree.topLevelItem(1)).center()
+    dialogs: list[MovePreview] = []
 
-    # 同名の枝と一緒に指定したコントローラーだけが移動することもない
+    def cancel(parent: qt.QWidget, preview: MovePreview) -> None:
+        """確認を取り消し、同名グループがある場合だけ表示されたか記録する。"""
+        dialogs.append(preview)
+
+    # 確認を取り消すと、衝突のないコントローラーも元の位置に残る
+    monkeypatch.setattr(editor_window, "choose_move_conflict", cancel)
+    expected = editor.preview_move(arm, "arm", parent=target)
     _drag_row(tree, branch.child(0), point)
+    assert dialogs == [expected]
     assert editor.tree_rows() == before
     branch = tree.topLevelItem(0)
     _drag_row(tree, branch, tree.visualItemRect(branch.child(0)).center())
@@ -866,10 +875,193 @@ def test_tree_middle_drag_rejects_invalid_or_cancelled_move(
     _assert_synced(window, "arm")
 
     _drag_row(tree, tree.topLevelItem(0), point)
+    assert dialogs == [expected]
     assert arm.long_name == "Target / Source / Arm"
     assert editor.children(parent=arm) == (ControllerEntry("hand", False),)
     assert tree.selection() == (arm, "arm")
     _assert_synced(window, "arm")
+
+
+@pytest.mark.parametrize(
+    ("button", "expected"),
+    (("連番を付ける", "rename"), ("中身を統合する", "merge"), ("Enter", None)),
+)
+def test_move_conflict_dialog(
+    window: CtrlShpEditorWindow,
+    monkeypatch: pytest.MonkeyPatch,
+    button: str,
+    expected: MoveConflict | None,
+) -> None:
+    """長い移動先も確認でき、明示的に処理を選んだ場合だけその操作を返す。"""
+    destination = "Body / " * 20 + "Arm"
+    preview = MovePreview(
+        True,
+        (GroupMove("Arm", destination + "1"),),
+        (
+            GroupMove("Arm", destination),
+            GroupMove("Arm / L", destination + " / L"),
+        ),
+    )
+
+    def interact(
+        dialog: qt.QDialog, anchor: qt.QPoint, *, track_child_messages: bool
+    ) -> int:
+        """モーダル待機を省き、実際の候補一覧とボタンを操作する。"""
+        assert not track_child_messages
+        dialog.show()
+        _events()
+        lists = [w for w in dialog.children() if isinstance(w, qt.QTreeWidget)]
+        assert len(lists) == 2
+        for view, moves in zip(lists, (preview.renames, preview.merges)):
+            assert view.topLevelItemCount() == len(moves)
+            for i, move in enumerate(moves):
+                item = view.topLevelItem(i)
+                assert (item.text(0), item.text(1)) == (
+                    move.source,
+                    move.destination,
+                )
+            assert view.horizontalScrollBar().maximum() > 0
+        buttons = {
+            w.text(): w
+            for w in dialog.children()
+            if isinstance(w, qt.QPushButton)
+        }
+        assert buttons["キャンセル"].isDefault()
+        if button == "Enter":
+            _press(dialog, qt.Qt.Key.Key_Return)
+        else:
+            buttons[button].click()
+        assert not dialog.isVisible()
+        return dialog.result()
+
+    monkeypatch.setattr(move_dialog, "exec_dialog_near", interact)
+    assert move_dialog.choose_move_conflict(window, preview) == expected
+
+
+@pytest.mark.parametrize("conflict", ("rename", "merge"))
+def test_middle_drag_resolves_all_group_conflicts_once(
+    window: CtrlShpEditorWindow,
+    monkeypatch: pytest.MonkeyPatch,
+    conflict: MoveConflict,
+) -> None:
+    """複数の同名グループを一度に確認し、連番付与・再帰統合後も部分選択を保つ。"""
+    editor = window.editor
+    for name in ("head", "foot", "pelvis"):
+        cmds.createNode("transform", name=name, skipSelect=True)
+    source = editor.create_group("Source")
+    arm = editor.create_group("Arm", parent=source)
+    left = editor.create_group("L", parent=arm)
+    editor.add_controllers("arm", "hand", parent=left)
+    leg = editor.create_group("Leg", parent=source)
+    editor.add_controllers("foot", parent=leg)
+    target = editor.create_group("Target")
+    existing_arm = editor.create_group("Arm", parent=target)
+    existing_left = editor.create_group("L", parent=existing_arm)
+    editor.add_controllers("pelvis", parent=existing_left)
+    existing_leg = editor.create_group("Leg", parent=target)
+    editor.add_controllers("head")
+    window.refresh()
+
+    # ツリー順と逆に選び、再帰統合で消えるLの配下からhandだけを外す
+    tree = window.controller_tree
+    branch = tree.topLevelItem(0)
+    destination = tree.topLevelItem(1)
+    destination.setExpanded(False)
+    _click_row(tree, tree.topLevelItem(2))
+    _click_row(tree, branch.child(1), modifiers=_CTRL)
+    _click_row(tree, branch.child(0), modifiers=_CTRL)
+    _click_row(tree, branch.child(0).child(0).child(1), modifiers=_CTRL)
+    _assert_synced(window, "head", "foot", "arm")
+    dag = cmds.ls(long=True)
+    cmds.flushUndo()
+    dialogs: list[MovePreview] = []
+
+    def choose(parent: qt.QWidget, preview: MovePreview) -> MoveConflict:
+        """処理ごとの候補を記録し、全件共通の操作を選ぶ。"""
+        dialogs.append(preview)
+        return conflict
+
+    monkeypatch.setattr(editor_window, "choose_move_conflict", choose)
+    _drag_row(tree, branch.child(0), tree.visualItemRect(destination).center())
+    (preview,) = dialogs
+    assert preview.renames == (
+        GroupMove("Source / Arm", "Target / Arm1"),
+        GroupMove("Source / Leg", "Target / Leg1"),
+    )
+    assert preview.merges == (
+        GroupMove("Source / Arm", "Target / Arm"),
+        GroupMove("Source / Arm / L", "Target / Arm / L"),
+        GroupMove("Source / Leg", "Target / Leg"),
+    )
+
+    # 既存の枝を選び直さず、衝突しないheadも含めて移動する
+    assert editor.children(parent=source) == ()
+    head = ControllerEntry("head", True)
+    destination = tree.topLevelItem(1)
+    assert not destination.isExpanded()
+    assert not destination.child(0).isSelected()
+    assert not destination.child(0).child(0).isSelected()
+    assert not destination.child(1).isSelected()
+    if conflict == "rename":
+        assert (arm.name, leg.name) == ("Arm1", "Leg1")
+        assert editor.children(parent=target) == (
+            existing_arm,
+            existing_leg,
+            arm,
+            leg,
+            head,
+        )
+        assert tree.selection() == ("head", leg, arm)
+    else:
+        assert editor.children(parent=target) == (
+            existing_arm,
+            existing_leg,
+            head,
+        )
+        assert editor.controller_names(existing_left) == (
+            "pelvis",
+            "arm",
+            "hand",
+        )
+        assert editor.controller_names(existing_leg) == ("foot",)
+        merged_left = destination.child(0).child(0)
+        assert not merged_left.child(0).isSelected()
+        assert merged_left.child(1).isSelected()
+        assert not merged_left.child(2).isSelected()
+        assert destination.child(1).child(0).isSelected()
+    _assert_synced(window, "head", "foot", "arm")
+    assert cmds.ls(long=True) == dag
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_middle_drag_cancel_if_merge_target_replaced(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """確認中に同名の統合先が作り直されたら、表示名が変わらなくても中止する。"""
+    editor = window.editor
+    arm = editor.create_group("Arm")
+    editor.add_controllers("hand", parent=arm)
+    target = editor.create_group("Target")
+    original = editor.create_group("Arm", parent=target)
+    window.refresh()
+
+    def replace_group(
+        parent: qt.QWidget, preview: MovePreview
+    ) -> MoveConflict:
+        """確認中にスクリプトが統合先を置換し、表示を更新する状況を再現する。"""
+        editor.ungroup(original)
+        editor.create_group("Arm", parent=target)
+        window.refresh()
+        return "merge"
+
+    monkeypatch.setattr(editor_window, "choose_move_conflict", replace_group)
+    tree = window.controller_tree
+    point = tree.visualItemRect(tree.topLevelItem(1)).center()
+    _drag_row(tree, tree.topLevelItem(0), point)
+    (replacement,) = editor.children(parent=target)
+    assert replacement is not original and replacement.name == "Arm"
+    assert editor.children() == (arm, target)
+    assert editor.controller_names(arm) == ("hand",)
 
 
 def test_middle_drag_preserves_scrolled_closed_group(

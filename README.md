@@ -218,6 +218,8 @@ Mayaで既存のtransformやjointを選び、「選択を登録」でツリー�
 Ctrlクリックで個別の行や子グループを外せます。右クリックではMayaの選択を維持します。
 中ボタンで行をドラッグすると、挿入ラインの位置や枠で囲まれたグループに移動できます。
 選択中の行から始めると選択全体が、未選択の行から始めるとその項目だけが移動します。
+閉じたグループの中央で少し待つと配下を表示し、ツリーの上下端で自動スクロールします。
+同名グループがある場合は、連番を付けた結果と中身を統合した結果を比較してから選べます。
 登録済みの行はMayaでの改名、削除、Undoに追従します。
 右クリックから登録・解除やグループ操作ができます。「空グループ」→「全ての空グループを削除」を
 選ぶと、現在のリグで削除されるグループの件数とロングネームを実行前に確認できます。
@@ -229,7 +231,7 @@ window = bd_ctrl_shp_editor.show()
 print(window.selected_controllers())  # ツリーで選択中の有効なコントローラーの短名
 ```
 
-中ボタンドラッグ対応の`bd_util.ui.MiddleDragReorderTreeWidget`を含むutilを利用してください。
+自動展開・スクロールに対応した`bd_util.ui.MiddleDragReorderTreeWidget`を含むutilを利用してください。
 起動中のMayaでtoolsだけを更新した場合は`bd_tools.reload_package()`、utilも更新した場合は
 `bd_tools.reload_package(reload_util=True)`で反映します。登録はウィンドウを閉じるか、
 シーンを切り替えるか、reloadするまで有効です。

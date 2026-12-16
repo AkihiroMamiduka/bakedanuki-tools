@@ -248,8 +248,12 @@
 
 - `bdCtrlShpEditor`のツリーで、中ボタンドラッグによる並び替えとグループ間の移動に対応しました。
   左ドラッグによる複数選択を維持し、未選択の行も選択を変えずに移動できます。
-  同名グループが生じる位置へのドロップはできません。
-  `MiddleDragReorderTreeWidget`と`TreeReorderRequest`を含む`bakedanuki-util`も更新し、
+  同名グループが生じる場合は移動前後の名前を比較し、連番付与・再帰的な統合・キャンセルを
+  一括で選べます。ドラッグ中の自動展開と上下端でのスクロールに対応し、キャンセル時には
+  開閉状態とスクロール位置を戻します。
+  `ControllerTree.apply_reorder(request)`を直接使う場合は、`MovePreview`を受け取って
+  `"rename"`、`"merge"`、キャンセル時は`None`を返す関数を第2引数に追加してください。
+  自動展開と`exec_dialog_near()`の`track_child_messages`に対応した`bakedanuki-util`も更新し、
   起動中のMayaには`bd_tools.reload_package(reload_util=True)`で反映してください。
   設定とシーンの移行は不要です。
 - `bdCtrlShpEditor`の`Editor.preview_move()`で、移動前に同名グループの連番付与と

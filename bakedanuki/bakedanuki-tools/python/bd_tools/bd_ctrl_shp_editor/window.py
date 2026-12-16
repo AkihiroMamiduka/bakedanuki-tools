@@ -22,8 +22,10 @@ from bd_util.ui import (
 )
 
 from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
+from ._hierarchy import MoveConflict, MovePreview
 from .controller_tree import ControllerTree
 from .editor import Editor, Group
+from .move_dialog import choose_move_conflict
 
 __all__ = ["CtrlShpEditorWindow"]
 
@@ -236,17 +238,26 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             self.refresh()
 
+    def _choose_conflict(self, preview: MovePreview) -> MoveConflict | None:
+        """ウィンドウが確認中に閉じられたときは移動を取り消す。"""
+        choice = choose_move_conflict(self, preview)
+        return None if self.is_disposed else choice
+
     def _reorder(self, request: TreeReorderRequest) -> None:
         """中ボタンで指定した移動を、Mayaの選択に書き戻さずに反映する。"""
         if self.is_disposed:
             return
         try:
-            self.controller_tree.apply_reorder(request)
+            self.controller_tree.apply_reorder(request, self._choose_conflict)
         except (ValueError, RuntimeError) as error:
+            if self.is_disposed:
+                return
+            self.controller_tree.cancel_reorder()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             self.refresh()
             return
-        self._update_buttons()
+        if not self.is_disposed:
+            self._update_buttons()
 
     def _group(self) -> None:
         """選択項目の親を作成し、選択なしなら最上位に空のグループを作る。"""

@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import cast
 
 from bd_util.ui import MiddleDragReorderTreeWidget, TreeReorderRequest, qt
 
+from ._hierarchy import MoveConflict, MovePreview
 from .editor import ControllerEntry, Editor, Group
 
 __all__ = ["ControllerTree"]
@@ -18,6 +20,21 @@ _Rows = tuple[tuple[Group | None, _Entry], ...]
 def _key(entry: _Entry) -> object:
     """同じ表示名の行も区別して改名・並び替えに追従する。"""
     return entry if isinstance(entry, Group) else entry.key
+
+
+def _row_state(
+    rows: _Rows,
+) -> tuple[tuple[Group | None, object, str, bool], ...]:
+    """確認中の改名や同名での作り直しを検出できるよう、名前と識別子を残す。"""
+    return tuple(
+        (
+            parent,
+            _key(entry),
+            entry.name,
+            isinstance(entry, Group) or entry.exists,
+        )
+        for parent, entry in rows
+    )
 
 
 class _Row(qt.QTreeWidgetItem):
@@ -72,6 +89,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.setHeaderHidden(True)
         self.setUniformRowHeights(True)
         self.setAccessibleName("コントローラー")
+        self.setAutoExpandDelay(600)
         self.setExpandsOnDoubleClick(False)
         triggers = qt.QAbstractItemView.EditTrigger
         self.setEditTriggers(triggers.DoubleClicked | triggers.EditKeyPressed)
@@ -266,7 +284,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         return tuple(items), parent
 
     def can_reorder(self, request: TreeReorderRequest) -> bool:
-        """同名グループが生じる移動や構成の変わらない移動を除外する。"""
+        """同名グループの処理を選べる位置も含め、移動で構成が変わるか返す。"""
         editor = self._editor
         if editor is None or editor.namespace != self._namespace:
             return False
@@ -277,14 +295,20 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             )
         except (ValueError, RuntimeError):
             return False
-        return preview.would_change and not preview.has_conflicts
+        return preview.would_change
 
-    def apply_reorder(self, request: TreeReorderRequest) -> None:
-        """表示と登録の対応を再確認し、移動後も閉じた親の表示位置を保つ。"""
+    def apply_reorder(
+        self,
+        request: TreeReorderRequest,
+        choose: Callable[[MovePreview], MoveConflict | None],
+    ) -> None:
+        """同名の処理を一括で確認し、承認された構成にだけ移動を適用する。"""
         editor = self._editor
         if editor is None or editor.namespace != self._namespace:
+            self.cancel_reorder()
             return
         items, parent = self._move_arguments(request)
+        index = request.index
 
         # Mayaの通知やスクリプトによる変更がまだ表示に届いていない場合は中止する
         rows = editor.tree_rows()
@@ -293,11 +317,36 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 "ドラッグ中に登録内容が変わったため移動を中止しました"
             )
 
+        # モーダル画面を開く前に、再構築で無効になるQtの行から情報を取り出す
+        conflict: MoveConflict = "error"
+        preview = editor.preview_move(*items, parent=parent, index=index)
+        if preview.has_conflicts:
+            namespace = editor.namespace
+            before = _row_state(rows)
+            choice = choose(preview)
+            if not qt.isValid(self):
+                return
+            if choice is None:
+                self.cancel_reorder()
+                return
+            if (
+                editor is not self._editor
+                or namespace != self._namespace
+                or namespace != editor.namespace
+                or before != _row_state(editor.tree_rows())
+            ):
+                raise ValueError(
+                    "確認中に登録内容が変わったため移動を中止しました"
+                )
+            conflict = choice
+
         top = None
         if parent is not None and not self._rows[parent].isExpanded():
             top = self.visualItemRect(self._rows[parent]).top()
-        editor.move_items(*items, parent=parent, index=request.index)
-        self.sync(editor)
+        editor.move_items(
+            *items, parent=parent, index=index, conflict=conflict
+        )
+        self.sync(editor, merged=conflict == "merge")
 
         # 元の行が親より上から消えても、展開矢印をカーソルの近くに残す
         if top is not None and parent is not None:
@@ -376,14 +425,22 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 self.setAutoScroll(auto_scroll)
         self.verticalScrollBar().setValue(0 if switched else scroll)
 
-    def sync(self, editor: Editor) -> None:
-        """所属と表示名を更新し、Mayaで選択された登録があれば追従する。"""
+    def sync(self, editor: Editor, *, merged: bool = False) -> None:
+        """所属と表示名を更新し、統合では移動元の選択を残る行に引き継ぐ。"""
         self._editor = editor
         rows = editor.tree_rows()
         layout = tuple((parent, _key(entry)) for parent, entry in rows)
         blocked = self.blockSignals(True)
         try:
             if self._namespace != editor.namespace or layout != self._layout:
+                # 統合で選択中の親が消えた枝だけ、最上位に残った選択行を直接選択にする
+                if merged:
+                    for parent, key in layout:
+                        if (
+                            key in self._selected
+                            and parent not in self._selected
+                        ):
+                            self._selected[key] = True
                 self._layout = layout
                 self._rebuild(rows, editor.namespace)
             else:
