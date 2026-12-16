@@ -22,10 +22,6 @@ _EMPTY_MESSAGES: dict[SearchTarget, str] = {
     "controller": "該当するコントローラーがありません",
     "group": "該当するグループがありません",
 }
-_GROUP_EDIT_TRIGGERS = (
-    qt.QAbstractItemView.EditTrigger.DoubleClicked
-    | qt.QAbstractItemView.EditTrigger.EditKeyPressed
-)
 
 
 @dataclass(frozen=True)
@@ -114,7 +110,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.setAutoExpandBlinkInterval(100)
         self.setAutoExpandBlinkCount(2)
         self.setExpandsOnDoubleClick(False)
-        self.setEditTriggers(_GROUP_EDIT_TRIGGERS)
+        # F2は現在行に依存させず、右クリックと同じ選択条件で処理する
+        self.setEditTriggers(qt.QAbstractItemView.EditTrigger.DoubleClicked)
         self.setContextMenuPolicy(qt.Qt.ContextMenuPolicy.CustomContextMenu)
         # Mayaが起動時に差し替えるスタイルから独立してアイコンを取得する
         self._icon = qt.QtWidgets.QCommonStyle().standardIcon(
@@ -228,7 +225,9 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         # 空グループも含めて登録がない場合だけ、操作の入口を案内する
         if not self._rows:
             self._empty.setText(
-                "コントローラーを選択し、\n右クリックメニューから登録してください"
+                "コントローラーを選択し、\n"
+                "右クリックメニューから登録してください\n"
+                "（Ctrl + R）"
             )
             self._empty.show()
         elif not self._show_controllers:
@@ -311,7 +310,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self.verticalScrollBar().setValue(0)
 
     def mousePressEvent(self, event: qt.QtGui.QMouseEvent) -> None:
-        """中ボタンは移動に使い、右クリックはMayaの選択に書き戻さない。"""
+        """移動、登録先の右クリック、空白からのフォーカス取得を区別する。"""
         # 中ボタンの解放は基底クラスが追跡するため、選択用の状態を変更しない
         if event.button() == qt.Qt.MouseButton.MiddleButton:
             super().mousePressEvent(event)
@@ -322,6 +321,15 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         )
         self._modifiers = event.modifiers()
         try:
+            # 登録候補をMayaに残したまま、空白から最上位への登録を始められる
+            if (
+                event.button() == qt.Qt.MouseButton.LeftButton
+                and not self._modifiers
+                and not self.indexAt(event.position().toPoint()).isValid()
+            ):
+                self.setFocus(qt.Qt.FocusReason.MouseFocusReason)
+                self._selected.clear()
+                self._apply_selection()
             super().mousePressEvent(event)
         finally:
             self._selecting_for_menu = False
@@ -336,15 +344,6 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
     def keyPressEvent(self, event: qt.QtGui.QKeyEvent) -> None:
         """キーボードでの範囲選択と個別の追加・解除を区別する。"""
-        # 表示を絞った後は、以前の現在行ではなく整理対象のグループだけを改名する
-        if event.key() == qt.Qt.Key.Key_F2 and (
-            self.is_searching or not self._show_controllers
-        ):
-            group = self.single_group()
-            if group is not None:
-                self.edit_group(group)
-            event.accept()
-            return
         self._modifiers = event.modifiers()
         try:
             super().keyPressEvent(event)
@@ -388,6 +387,29 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             )
         finally:
             self.blockSignals(blocked)
+
+    def _selectable_roots(self) -> Iterator[object]:
+        """全選択の起点になる、表示対象の最上位の有効行を返す。"""
+        for parent, key in self._layout:
+            if parent is None:
+                row = self._rows[key]
+                if not row.isHidden() and not row.isDisabled():
+                    yield key
+
+    def can_select_all(self) -> bool:
+        """現在のフィルターで選択可能な行があるか返す。"""
+        return next(self._selectable_roots(), None) is not None
+
+    def selectAll(self) -> None:
+        """開閉と表示位置を保ち、最上位と検索対象の子孫をツリー順に選択する。"""
+        roots = set(self._selectable_roots())
+        if not roots:
+            return
+        # 以前の部分選択や検索で隠れた選択を引き継がず、配下は自動選択にする
+        self._selected = self._branches(roots)
+        self._apply_selection()
+        if self.selected_controllers():
+            self.selection_requested.emit()
 
     def _commit_search_selection(self) -> None:
         """選択や編集を確定した時点で、検索で隠れていた以前の選択を外す。"""

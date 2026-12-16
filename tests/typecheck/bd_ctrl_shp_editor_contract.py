@@ -81,6 +81,8 @@ assert_type(window.search_edit, qt.QLineEdit)
 assert_type(window.show_controllers_check, qt.QCheckBox)
 assert_type(window.selected_controllers(), tuple[str, ...])
 tree: TreeWidget = window.controller_tree
+assert_type(window.controller_tree.can_select_all(), bool)
+assert_type(window.controller_tree.selectAll(), None)
 assert_type(window.context_menu(), qt.QMenu)
 assert_type(bd_ctrl_shp_editor.restore(), CtrlShpEditorWindow)
 assert_type(window.editor, Editor)

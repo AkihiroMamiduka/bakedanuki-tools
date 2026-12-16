@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from enum import Enum
 from typing import cast
 
 from maya.api import OpenMaya as om
@@ -43,6 +44,34 @@ _SEARCH_TARGETS: tuple[tuple[SearchTarget, str], ...] = (
     ("controller", "コントローラー"),
     ("group", "グループ"),
 )
+
+
+class _TreeCommand(Enum):
+    """表示順とキー割り当てを右クリックメニューとツリーで共有する。"""
+
+    REGISTER = "コントローラー", "登録", "Ctrl+R"
+    UNREGISTER = "コントローラー", "解除", "Ctrl+Shift+R"
+    GROUP = "グループ", "作成", "Ctrl+G"
+    UNGROUP = "グループ", "解除", "Ctrl+Shift+G"
+    RENAME = "グループ", "名前の変更", "F2"
+    CREATE_CHILD = "空グループ", "子に作成", "Ctrl+Alt+G"
+    REMOVE_EMPTY = "空グループ", "全ての空グループを削除", ""
+    SELECT_ALL = "選択", "全て選択する", "Ctrl+A"
+    EXPAND = "展開", "全て展開", "Ctrl+E"
+    COLLAPSE = "展開", "全て折りたたむ", "Ctrl+Shift+E"
+
+    def __init__(self, section: str, label: str, shortcut: str) -> None:
+        """Qtのキー表現に揃え、修飾キーも含めて一致を判定できるようにする。"""
+        self.section = section
+        self.label = label
+        self.shortcut = qt.QKeySequence(shortcut)
+
+
+_TREE_SHORTCUTS = {
+    command.shortcut: command
+    for command in _TreeCommand
+    if not command.shortcut.isEmpty()
+}
 
 
 class _NamespaceCombo(qt.QComboBox):
@@ -197,11 +226,18 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         return layout
 
     def eventFilter(self, watched: qt.QObject, event: qt.QEvent) -> bool:
-        """Ctrl+Fで全文を選択し、検索中のEscで通常の表示に戻す。"""
+        """ツリーの操作キーと、ウィンドウ共通の検索キーを処理する。"""
         if isinstance(event, qt.QtGui.QKeyEvent) and event.type() in (
             qt.QEvent.Type.ShortcutOverride,
             qt.QEvent.Type.KeyPress,
         ):
+            if watched is self.controller_tree:
+                command = _TREE_SHORTCUTS.get(
+                    qt.QKeySequence(event.keyCombination())
+                )
+                if command is not None:
+                    return self._tree_shortcut(event, command)
+
             find = (
                 event.key() == qt.Qt.Key.Key_F
                 and event.modifiers() == qt.Qt.KeyboardModifier.ControlModifier
@@ -219,6 +255,28 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                         self.search_edit.clear()
                 return True
         return super().eventFilter(watched, event)
+
+    def _tree_shortcut(
+        self, event: qt.QtGui.QKeyEvent, command: _TreeCommand
+    ) -> bool:
+        """ツリーにフォーカスがある間だけ、押下ごとに1回実行する。"""
+        tree = self.controller_tree
+        if (
+            not tree.hasFocus()
+            or tree.state() == qt.QAbstractItemView.State.EditingState
+        ):
+            # インライン編集欄が使わなかったキーでツリーを操作しない
+            event.ignore()
+            return True
+
+        # 無効な操作もMayaの同名キーやQt標準の全選択に渡さない
+        event.accept()
+        if event.type() != qt.QEvent.Type.KeyPress or event.isAutoRepeat():
+            return True
+        callback = self._tree_callback(command, tree.selection())
+        if callback is not None:
+            callback()
+        return True
 
     def _target_changed(self, index: int) -> None:
         """入力中の文字列で再検索し、選んだ対象だけを個人設定に残す。"""
@@ -458,7 +516,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.refresh()
 
     def _rename(self) -> None:
-        """右クリックしたグループの名前を編集する。"""
+        """単独で選択したグループの名前を編集する。"""
         group = self.controller_tree.single_group()
         if group is not None:
             self.controller_tree.edit_group(group)
@@ -511,48 +569,68 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             editor.remove_empty_groups()
         self.refresh()
 
+    def _tree_callback(
+        self, command: _TreeCommand, selected: tuple[Group | str, ...]
+    ) -> Callable[[], None] | None:
+        """指定した操作の実行条件だけを判定し、利用できないときは無効にする。"""
+        tree = self.controller_tree
+        editable = not tree.is_searching
+        single_group = len(selected) == 1 and isinstance(selected[0], Group)
+        match command:
+            case _TreeCommand.REGISTER:
+                return self._add if self.editor.can_add_selection() else None
+            case _TreeCommand.UNREGISTER:
+                if selected and all(isinstance(i, str) for i in selected):
+                    return self._remove
+            case _TreeCommand.GROUP:
+                return self._group if editable or selected else None
+            case _TreeCommand.UNGROUP:
+                if editable and any(isinstance(i, Group) for i in selected):
+                    return self._ungroup
+            case _TreeCommand.RENAME:
+                return self._rename if single_group else None
+            case _TreeCommand.CREATE_CHILD:
+                if editable and single_group:
+                    return self._create_child
+            case _TreeCommand.REMOVE_EMPTY:
+                if editable and self.editor.empty_groups():
+                    return self._remove_empty_groups
+            case _TreeCommand.SELECT_ALL:
+                return tree.selectAll if tree.can_select_all() else None
+            case _TreeCommand.EXPAND:
+                return tree.expandAll if tree.has_groups() else None
+            case _TreeCommand.COLLAPSE:
+                return tree.collapseAll if tree.has_groups() else None
+        return None
+
     def context_menu(self) -> qt.QMenu:
-        """操作対象ごとに、現在の選択と登録に応じた右クリックメニューを作る。"""
+        """ツリーと同じ実行条件で項目を並べ、右端に操作キーを表示する。"""
         tree = self.controller_tree
         menu = qt.QMenu(tree)
         add_action = cast(
             Callable[[str], qt.QAction], getattr(menu, "addAction")
         )
-
-        def add(
-            label: str, callback: Callable[[], None], enabled: bool = True
-        ) -> None:
-            """同じ表示名の操作も個別のアクションに結び付ける。"""
-            action = add_action(label)
-            action.setEnabled(enabled)
-            action.triggered.connect(callback)
-
+        section = ""
         selected = tree.selection()
-        editable = not tree.is_searching
-        has_group = any(isinstance(item, Group) for item in selected)
-        single_group = tree.single_group() is not None
-        add_menu_section(menu, "コントローラー")
-        add("登録", self._add, self.editor.can_add_selection())
-        add("解除", self._remove, bool(selected) and not has_group)
-
-        add_menu_section(menu, "グループ")
-        add("作成", self._group, editable or bool(selected))
-        add("解除", self._ungroup, editable and has_group)
-        add("名前の変更", self._rename, single_group)
-
-        add_menu_section(menu, "空グループ")
-        if single_group:
-            add("子に作成", self._create_child, editable)
-        add(
-            "全ての空グループを削除",
-            self._remove_empty_groups,
-            editable and bool(self.editor.empty_groups()),
-        )
-
-        add_menu_section(menu, "展開")
-        can_expand = tree.has_groups()
-        add("全て展開", tree.expandAll, can_expand)
-        add("全て折りたたむ", tree.collapseAll, can_expand)
+        for command in _TreeCommand:
+            if (
+                command is _TreeCommand.CREATE_CHILD
+                and tree.single_group() is None
+            ):
+                continue
+            if section != command.section:
+                section = command.section
+                add_menu_section(menu, section)
+            action = add_action(command.label)
+            if not command.shortcut.isEmpty():
+                action.setShortcutContext(qt.Qt.ShortcutContext.WidgetShortcut)
+                action.setShortcut(command.shortcut)
+                action.setShortcutVisibleInContextMenu(True)
+                action.setAutoRepeat(False)
+            callback = self._tree_callback(command, selected)
+            action.setEnabled(callback is not None)
+            if callback is not None:
+                action.triggered.connect(callback)
         return menu
 
     def _show_context_menu(self, position: qt.QPoint) -> None:

@@ -10,7 +10,7 @@
 ### Changed
 
 - `bdCtrlShpEditor`の検索と表示設定を「フィルター」にまとめ、上部の3ボタンを撤去しました。
-  登録・登録解除・グループ作成にはツリーの右クリックメニューを使います。ツリーが空のときは
+  登録・登録解除・グループ作成にはツリーの右クリックメニューやショートカットを使います。ツリーが空のときは
   中央に登録方法を表示します。`window.add_button`、`window.remove_button`、`window.group_button`を
   操作していたスクリプトでは、`window.editor`の`add_selection()`、`remove_controllers()`、
   `group_items()`に対象を指定し、変更後に`window.refresh(edited=True)`を呼んでください。
@@ -21,7 +21,7 @@
   直接選んだ行だけを使います。ウィンドウを直接操作するコードで`controller_tree.selectedItems()`
   からグループ操作の対象を取得していた場合は、`controller_tree.selection()`で
   直接選んだ`Group`とコントローラーの短名を取得してください。設定とシーンの移行は不要です。
-- `bdCtrlShpEditor`の右クリックメニューを4つの見出しで分類し、利用できない項目を
+- `bdCtrlShpEditor`の右クリックメニューを操作対象ごとに分類し、利用できない項目を
   グレーアウトします。「空の子グループを作成」は「空グループ」→「子に作成」に移りました。
   コントローラーの登録・解除にも対応し、右クリック時はMaya側の登録候補を維持します。
   toolsと一緒に、`bd_util.ui`の`add_menu_section`と`confirm_items_near`を含む
@@ -253,6 +253,11 @@
 
 ### Added
 
+- `bdCtrlShpEditor`に「選択」→「全て選択する」（Ctrl＋A）を追加しました。検索条件に従い、
+  折りたたんだ枝も含めてツリー順に選択します。コントローラーの表示がOFFのときは、
+  表示対象のグループとその配下だけを選択します。登録・解除、グループ操作、展開・折りたたみにも
+  ツリー専用の[ショートカット](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#右クリックメニュー)を用意し、
+  右クリックメニューの各項目に表示します。設定とシーンの移行は不要です。
 - `bdCtrlShpEditor`の検索欄の下に「コントローラーをリストに表示する」を追加しました。
   `bdChannelBox`のカスタムフィルターと同じ目のアイコンで表示状態を示します。
   初期状態はONです。OFFにするとグループだけを表示し、検索条件に合うコントローラーの

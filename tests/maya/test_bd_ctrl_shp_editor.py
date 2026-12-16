@@ -24,9 +24,11 @@ from bd_util.maya.ui import get_ui_settings_file, maya_standard_control_height
 from bd_util.ui import GroupBox, qt
 
 _REMOVE_EMPTY = "空グループ/全ての空グループを削除"
+_SELECT_ALL = "選択/全て選択する"
 _CONFLICT_KEY = "preferences/main/move_conflict"
 _CTRL = qt.Qt.KeyboardModifier.ControlModifier
 _SHIFT = qt.Qt.KeyboardModifier.ShiftModifier
+_ALT = qt.Qt.KeyboardModifier.AltModifier
 
 
 def _new_scene() -> None:
@@ -65,17 +67,24 @@ def _commit_name(tree: qt.QTreeWidget, name: str) -> None:
 
 def _click_row(
     tree: qt.QTreeWidget,
-    item: qt.QTreeWidgetItem,
+    item: qt.QTreeWidgetItem | None,
     button: qt.Qt.MouseButton = qt.Qt.MouseButton.LeftButton,
     *,
     modifiers: qt.Qt.KeyboardModifier = qt.Qt.KeyboardModifier.NoModifier,
     double: bool = False,
 ) -> None:
-    """ツリーの矢印を避けて表示行を押下・解放する。"""
+    """矢印を避けて表示行を押下・解放し、未指定ならツリー下端の空白を押す。"""
     viewport = tree.viewport()
-    rect = tree.visualItemRect(item)
-    assert rect.isValid()
-    position = rect.center()
+    if item is None:
+        position = viewport.rect().center()
+        position.setY(viewport.height() - 8)
+        assert not tree.indexAt(position).isValid()
+    else:
+        # 合成マウス入力では実クリックに伴うフォーカス移動も再現する
+        tree.setFocus(qt.Qt.FocusReason.MouseFocusReason)
+        rect = tree.visualItemRect(item)
+        assert rect.isValid()
+        position = rect.center()
     release = (qt.QEvent.Type.MouseButtonRelease, qt.Qt.MouseButton.NoButton)
     events = [(qt.QEvent.Type.MouseButtonPress, button), release]
     if double:
@@ -1418,6 +1427,7 @@ def test_tree_menu_actions(window: CtrlShpEditorWindow) -> None:
         "グループ/解除",
         "グループ/名前の変更",
         _REMOVE_EMPTY,
+        _SELECT_ALL,
         "展開/全て展開",
         "展開/全て折りたたむ",
     ]
@@ -1440,6 +1450,25 @@ def test_tree_menu_actions(window: CtrlShpEditorWindow) -> None:
     assert actions["グループ/名前の変更"].isEnabled()
     assert actions["空グループ/子に作成"].isEnabled()
     assert not actions[_REMOVE_EMPTY].isEnabled()
+    assert {name: a.shortcut().toString() for name, a in actions.items()} == {
+        "コントローラー/登録": "Ctrl+R",
+        "コントローラー/解除": "Ctrl+Shift+R",
+        "グループ/作成": "Ctrl+G",
+        "グループ/解除": "Ctrl+Shift+G",
+        "グループ/名前の変更": "F2",
+        "空グループ/子に作成": "Ctrl+Alt+G",
+        _REMOVE_EMPTY: "",
+        _SELECT_ALL: "Ctrl+A",
+        "展開/全て展開": "Ctrl+E",
+        "展開/全て折りたたむ": "Ctrl+Shift+E",
+    }
+    for action in actions.values():
+        if not action.shortcut().isEmpty():
+            assert action.isShortcutVisibleInContextMenu()
+            assert (
+                action.shortcutContext()
+                == qt.Qt.ShortcutContext.WidgetShortcut
+            )
 
     # コントローラーの解除では親グループとシーンの実体を残す
     tree = window.controller_tree
@@ -1448,6 +1477,227 @@ def test_tree_menu_actions(window: CtrlShpEditorWindow) -> None:
     assert tree.topLevelItem(0).childCount() == 0
     assert window.editor.entries() == () and cmds.objExists("arm")
     assert _menu_actions(window)[_REMOVE_EMPTY].isEnabled()
+
+
+def test_tree_shortcuts_register_from_blank(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """空白クリックから登録し、登録解除してもシーンの実体を維持する。"""
+    tree = window.controller_tree
+    cmds.select("arm", replace=True)
+    _events()
+    window.search_edit.setFocus()
+    _click_row(tree, None)
+    assert tree.hasFocus() and cmds.ls(selection=True) == ["arm"]
+    _press(tree, qt.Qt.Key.Key_R, _CTRL)
+    _assert_synced(window, "arm")
+    _press(tree, qt.Qt.Key.Key_G, _CTRL)
+    _commit_name(tree, "Arm")
+    (group,) = window.editor.children()
+    assert isinstance(group, Group)
+
+    # グループの選択を外してもMayaの登録候補は維持する
+    cmds.select("hand", replace=True)
+    _events()
+    assert tree.single_group() is group
+    _click_row(tree, None)
+    assert not tree.selection() and cmds.ls(selection=True) == ["hand"]
+    _press(tree, qt.Qt.Key.Key_R, _CTRL)
+    assert window.editor.children() == (group, ControllerEntry("hand", True))
+    _press(tree, qt.Qt.Key.Key_R, _CTRL | _SHIFT)
+    assert window.editor.children() == (group,)
+    assert cmds.objExists("hand") and cmds.ls(selection=True) == ["hand"]
+
+
+def test_tree_shortcuts_group_and_expand(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """子の作成、展開、折りたたみ、単独グループの改名と解除に対応する。"""
+    tree = window.controller_tree
+    tree.setFocus()
+    _press(tree, qt.Qt.Key.Key_G, _CTRL)
+    _commit_name(tree, "Body")
+    _press(tree, qt.Qt.Key.Key_G, _CTRL | _ALT)
+    _commit_name(tree, "Arm")
+    _press(tree, qt.Qt.Key.Key_F2)
+    _commit_name(tree, "Left")
+    parent = tree.topLevelItem(0)
+    assert parent.child(0).text(0) == "Left"
+    cmds.select("arm", "hand", replace=True)
+    _events()
+    _press(tree, qt.Qt.Key.Key_R, _CTRL)
+    parent = tree.topLevelItem(0)
+    child = parent.child(0)
+    assert child.childCount() == 2
+    _press(tree, qt.Qt.Key.Key_E, _CTRL | _SHIFT)
+    assert not parent.isExpanded() and not child.isExpanded()
+    _press(tree, qt.Qt.Key.Key_E, _CTRL)
+    assert parent.isExpanded() and child.isExpanded()
+    _assert_synced(window, "arm", "hand")
+
+    # 全選択からの解除は直接選んだ最上位だけに作用する
+    _press(tree, qt.Qt.Key.Key_A, _CTRL)
+    assert tree.single_group() is tree.group_for(parent)
+    _press(tree, qt.Qt.Key.Key_G, _CTRL | _SHIFT)
+    assert tree.topLevelItem(0).text(0) == "Left"
+    assert tree.topLevelItem(0).childCount() == 2
+
+
+def test_tree_shortcuts_respect_focus_and_editing(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """入力欄の文字選択や、親へ伝わる未処理のキーでツリーを操作しない。"""
+    tree = window.controller_tree
+    group = window.editor.create_group("Body")
+    window.editor.add_controllers("arm", "hand", parent=group)
+    cmds.select("arm", replace=True)
+    window.refresh()
+    field = window.search_edit
+    field.setText("arm")
+    field.setFocus()
+    _press(field, qt.Qt.Key.Key_A, _CTRL)
+    assert field.selectedText() == "arm"
+    _press(field, qt.Qt.Key.Key_G, _CTRL)
+    assert window.editor.children() == (group,)
+    _assert_synced(window, "arm")
+    field.clear()
+
+    _click_row(tree, tree.topLevelItem(0))
+    _press(tree, qt.Qt.Key.Key_F2)
+    edit = tree.findChild(qt.QLineEdit)
+    assert isinstance(edit, qt.QLineEdit) and edit.hasFocus()
+    edit.deselect()
+    _press(edit, qt.Qt.Key.Key_A, _CTRL)
+    assert edit.selectedText() == "Body"
+    _press(edit, qt.Qt.Key.Key_G, _CTRL | _SHIFT)
+    _press(edit, qt.Qt.Key.Key_E, _CTRL | _SHIFT)
+    assert tree.topLevelItem(0).isExpanded()
+    assert window.editor.children() == (group,)
+    _commit_name(tree, "Arm")
+    assert group.name == "Arm"
+
+
+def test_tree_shortcuts_ignore_disabled_and_repeated_keys(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """検索中に無効なキーはMayaに渡さず、押し続けても操作を繰り返さない。"""
+    tree = window.controller_tree
+    group = window.editor.create_group("Body")
+    window.editor.add_controllers("arm", parent=group)
+    window.refresh()
+    _click_row(tree, tree.topLevelItem(0))
+    window.search_edit.setText("arm")
+    actions = _menu_actions(window)
+    for path, modifiers in (
+        ("グループ/解除", _CTRL | _SHIFT),
+        ("空グループ/子に作成", _CTRL | _ALT),
+    ):
+        assert not actions[path].isEnabled()
+        for kind in (qt.QEvent.Type.ShortcutOverride, qt.QEvent.Type.KeyPress):
+            event = qt.QtGui.QKeyEvent(kind, qt.Qt.Key.Key_G, modifiers)
+            event.ignore()
+            qt.QApplication.sendEvent(tree, event)
+            assert event.isAccepted()
+    window.search_edit.clear()
+    repeat = qt.QtGui.QKeyEvent(
+        qt.QEvent.Type.KeyPress, qt.Qt.Key.Key_G, _CTRL, "g", True
+    )
+    qt.QApplication.sendEvent(tree, repeat)
+    _events()
+    assert window.editor.children() == (group,)
+    assert window.editor.children(parent=group) == (
+        ControllerEntry("arm", True),
+    )
+    assert tree.findChild(qt.QLineEdit) is None
+    _assert_synced(window, "arm")
+
+
+def test_tree_select_all_preserves_view_and_order(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """先に選んだ行や欠損に影響されず、閉じた枝を含めツリー順に選ぶ。"""
+    editor = window.editor
+    tree = window.controller_tree
+    root = editor.create_group("Body")
+    arm = editor.create_group("Arm", parent=root)
+    cmds.createNode("transform", name="missing", skipSelect=True)
+    editor.add_controllers("arm", "missing", parent=arm)
+    editor.add_controllers("hand")
+    for i in range(32):
+        editor.create_group(f"Empty{i}")
+    cmds.delete("missing")
+    cmds.select("hand", replace=True)
+    window.refresh()
+    tree.collapseAll()
+    tree.setFocus()
+    _events()
+    bar = tree.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    scroll = bar.value()
+    assert scroll > 0
+    _press(tree, qt.Qt.Key.Key_A, _CTRL)
+    _assert_synced(window, "arm", "hand")
+    body = tree.topLevelItem(0)
+    assert not body.isExpanded() and not body.child(0).isExpanded()
+    assert bar.value() == scroll
+    assert tree.selection()[:2] == (root, "hand")
+    assert body.child(0).child(0).isSelected()
+    assert not body.child(0).child(1).isSelected()
+    assert tree.topLevelItem(33).isSelected()
+    _press(tree, qt.Qt.Key.Key_F2)
+    assert tree.findChild(qt.QLineEdit) is None
+
+
+@pytest.mark.parametrize("show", [True, False])
+def test_tree_select_all_filtered(
+    window: CtrlShpEditorWindow, show: bool
+) -> None:
+    """検索対象の子だけを選び、表示OFFなら無所属の最上位行は選ばない。"""
+    tree = window.controller_tree
+    root = window.editor.create_group("Body")
+    window.editor.add_controllers("arm", "hand", parent=root)
+    cmds.createNode("transform", name="armLoose", skipSelect=True)
+    window.editor.add_controllers("armLoose")
+    cmds.select("hand", "armLoose", replace=True)
+    window.refresh()
+    window.show_controllers_check.setChecked(show)
+    window.search_target_combo.setCurrentIndex(1)
+    window.search_edit.setText("arm")
+    tree.collapseAll()
+    _trigger(window, _SELECT_ALL)
+    names = ("arm", "armLoose") if show else ("arm",)
+    _assert_synced(window, *names)
+    assert not tree.topLevelItem(0).isExpanded()
+    assert tree.selection() == ((root, "armLoose") if show else (root,))
+
+    window.search_edit.clear()
+    window.show_controllers_check.setChecked(True)
+    _events()
+    _assert_synced(window, *names)
+    assert tree.topLevelItem(0).child(0).isSelected()
+    assert not tree.topLevelItem(0).child(1).isSelected()
+    assert tree.topLevelItem(1).isSelected() == show
+
+
+def test_tree_select_all_without_controllers(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """対象なしなら何も変えず、空グループだけの全選択ではMayaの選択を保つ。"""
+    tree = window.controller_tree
+    window.editor.add_controllers("arm")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    window.show_controllers_check.setChecked(False)
+    tree.setFocus()
+    assert not _menu_actions(window)[_SELECT_ALL].isEnabled()
+    _press(tree, qt.Qt.Key.Key_A, _CTRL)
+    _assert_synced(window, "arm")
+    empty = window.editor.create_group("Empty")
+    window.refresh()
+    _press(tree, qt.Qt.Key.Key_A, _CTRL)
+    assert tree.selection() == (empty,)
+    assert not window.selected_controllers()
+    assert cmds.ls(selection=True) == ["arm"]
 
 
 def test_tree_right_click_preserves_maya_selection(
@@ -1677,8 +1927,8 @@ def test_tree_empty_registration_message(window: CtrlShpEditorWindow) -> None:
     tree = window.controller_tree
     message = tree.viewport().findChild(qt.QLabel, "search_empty_message")
     assert isinstance(message, qt.QLabel)
-    guide = "コントローラーを選択し、\n右クリックメニューから登録してください"
-    assert message.isVisible() and message.text().startswith(guide)
+    guide = "コントローラーを選択し、\n右クリックメニューから登録してください\n（Ctrl + R）"
+    assert message.isVisible() and message.text() == guide
     assert message.testAttribute(
         qt.Qt.WidgetAttribute.WA_TransparentForMouseEvents
     )
