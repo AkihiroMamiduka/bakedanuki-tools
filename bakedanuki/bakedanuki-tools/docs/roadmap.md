@@ -466,9 +466,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
 - [ ] **3. [Cubeでの基本操作](bd_ctrl_shp_editor.md#第3段階-cubeでの基本操作)**
   [共通操作とEditorの分担](architecture.md#第3段階のシェイプ操作の分担)に沿って実装し、
   工程ごとに[操作と復元を検証する](testing.md#第3段階の検証計画)。
-  - [ ] **3-1-1. 形状定義と既存シェイプの認識（util）**
-    `bd_util.maya.ctrl_shp`を新設。通常版と変形版の対応、本体とFocusBoundingBoxの識別、
-    対象外のshapeや未対応の構成を確認する。
+  - [x] **3-1-1. [形状定義と既存シェイプの認識](bd_ctrl_shp_editor.md#工程3-1-1と3-1-2-既存のシェイプの認識)（util）**
+    `bd_util.maya.ctrl_shp`で個別形状32種類の通常版と変形版を識別。
+    既存の親の直下から本体とFocusBoundingBoxを取得し、複数候補も役割ごとに確認できる。
   - [ ] **3-1-2. 登録済みコントローラーの照会（tools）**
     `Editor`から登録名やグループを指定して形状、変形可能状態、FocusBoundingBoxの有無を取得する。
   - [ ] **3-2. Cubeの作成と事前確認（util・tools）**

@@ -247,8 +247,9 @@ util側の`tests/ui/test_middle_drag_reorder_tree.py`では、グループの中
 
 ### 第3段階の検証計画
 
-[第3段階「Cubeでの基本操作」](bd_ctrl_shp_editor.md#第3段階-cubeでの基本操作)は未実装です。
-各工程で次の挙動を検証する予定です。
+[第3段階「Cubeでの基本操作」](bd_ctrl_shp_editor.md#第3段階-cubeでの基本操作)の工程3-1-1は、
+util側の`tests/maya/ctrl_shp`で既存シェイプの認識を検証しました。
+工程3-1-2以降は次の挙動を検証する予定です。
 
 - **Editorの対象と事前確認**　UIを開かずに、別リグの同名コントローラー、既存のCube、
   本体のないjointを用意します。個別指定とグループ指定を重ね、変更予定と実際の結果を
