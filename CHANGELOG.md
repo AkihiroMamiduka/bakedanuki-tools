@@ -247,6 +247,7 @@
 ### Added
 
 - `bdCtrlShpEditor`の検索欄の下に「コントローラーをリストに表示する」を追加しました。
+  `bdChannelBox`のカスタムフィルターと同じ目のアイコンで表示状態を示します。
   初期状態はONです。OFFにするとグループだけを表示し、検索条件に合うコントローラーの
   一括選択とMayaとの選択同期を維持します。設定は`bd_ctrl_shp_editor/ui.ini`の
   `preferences/main/show_controllers`に保存します。既存スクリプト、設定、シーンの移行は不要です。

@@ -78,8 +78,14 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.show_controllers_check = qt.QCheckBox(
             "コントローラーをリストに表示する", self
         )
+        # bdChannelBoxと同じMaya標準の目を使い、チェック欄の描画だけを変える
+        self.show_controllers_check.setStyleSheet(
+            "QCheckBox::indicator {width: 16px; height: 16px;}"
+            "QCheckBox::indicator:checked {image:url(:/ghostingVisible.png);}"
+            "QCheckBox::indicator:unchecked {image:url(:/ghostingHidden.png);}"
+        )
         self.show_controllers_check.setToolTip(
-            "チェックを外すと、グループのみを表示します。\n"
+            "OFFにすると、グループのみを表示します。\n"
             "コントローラーの選択・編集やMaya上の表示状態には影響しません。"
         )
         show = read_preference("show_controllers", "true") != "false"

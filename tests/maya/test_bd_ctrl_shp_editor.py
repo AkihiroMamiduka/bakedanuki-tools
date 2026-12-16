@@ -2354,7 +2354,16 @@ def test_tree_show_controllers_preference(window: CtrlShpEditorWindow) -> None:
     assert check.isChecked()
     assert window.search_edit.geometry().bottom() < check.geometry().top()
     assert check.geometry().bottom() < window.controller_tree.geometry().top()
+
+    # Maya標準の目が表示と非表示で切り替わることを描画範囲で確認する
+    option = qt.QtWidgets.QStyleOptionButton()
+    option.initFrom(check)
+    indicator = qt.QtWidgets.QStyle.SubElement.SE_CheckBoxIndicator
+    rect = check.style().subElementRect(indicator, option, check)
+    assert rect.size() == qt.QSize(16, 16)
+    visible = check.grab(rect).toImage()
     check.click()
+    assert check.grab(rect).toImage() != visible
     key = "preferences/main/show_controllers"
     assert _editor_preferences().value(key) == "false"
 
