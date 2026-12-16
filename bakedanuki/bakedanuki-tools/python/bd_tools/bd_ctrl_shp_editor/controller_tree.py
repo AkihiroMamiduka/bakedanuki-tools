@@ -90,6 +90,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.setUniformRowHeights(True)
         self.setAccessibleName("コントローラー")
         self.setAutoExpandDelay(600)
+        self.setAutoExpandBlinkInterval(100)
+        self.setAutoExpandBlinkCount(2)
         self.setExpandsOnDoubleClick(False)
         triggers = qt.QAbstractItemView.EditTrigger
         self.setEditTriggers(triggers.DoubleClicked | triggers.EditKeyPressed)
@@ -301,12 +303,12 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self,
         request: TreeReorderRequest,
         choose: Callable[[MovePreview], MoveConflict | None],
-    ) -> None:
-        """同名の処理を一括で確認し、承認された構成にだけ移動を適用する。"""
+    ) -> MoveConflict | None:
+        """同名の解決に成功したときだけ処理方法を返し、通常移動や中止時はNoneを返す。"""
         editor = self._editor
         if editor is None or editor.namespace != self._namespace:
             self.cancel_reorder()
-            return
+            return None
         items, parent = self._move_arguments(request)
         index = request.index
 
@@ -318,17 +320,17 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             )
 
         # モーダル画面を開く前に、再構築で無効になるQtの行から情報を取り出す
-        conflict: MoveConflict = "error"
+        choice: MoveConflict | None = None
         preview = editor.preview_move(*items, parent=parent, index=index)
         if preview.has_conflicts:
             namespace = editor.namespace
             before = _row_state(rows)
             choice = choose(preview)
             if not qt.isValid(self):
-                return
+                return None
             if choice is None:
                 self.cancel_reorder()
-                return
+                return None
             if (
                 editor is not self._editor
                 or namespace != self._namespace
@@ -338,15 +340,14 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 raise ValueError(
                     "確認中に登録内容が変わったため移動を中止しました"
                 )
-            conflict = choice
 
         top = None
         if parent is not None and not self._rows[parent].isExpanded():
             top = self.visualItemRect(self._rows[parent]).top()
         editor.move_items(
-            *items, parent=parent, index=index, conflict=conflict
+            *items, parent=parent, index=index, conflict=choice or "error"
         )
-        self.sync(editor, merged=conflict == "merge")
+        self.sync(editor, merged=choice == "merge")
 
         # 元の行が親より上から消えても、展開矢印をカーソルの近くに残す
         if top is not None and parent is not None:
@@ -359,6 +360,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 delta = round(delta / max(1, rect.height()))
             scroll = self.verticalScrollBar()
             scroll.setValue(scroll.value() + delta)
+        return choice
 
     def _matches_rows(self, rows: _Rows) -> bool:
         """表示中の所属・順序・登録と、改名や欠損を反映した最新の行を照合する。"""

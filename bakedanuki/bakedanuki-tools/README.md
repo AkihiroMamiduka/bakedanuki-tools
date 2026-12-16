@@ -121,8 +121,10 @@ Mayaでもコントローラーを一括選択できます。Ctrlクリックで
 未選択の行を中ボタンでドラッグすると、選択を保ったままその項目だけが移動します。
 並び替えるときは挿入ラインを、グループに入れるときはグループ行の枠を確認してボタンを離します。
 閉じたグループの中央にすぐドロップすると、閉じたまま末尾に追加します。
-約0.6秒待つと配下を表示し、上下端では自動スクロールします。同名グループがある場合は、
-件数と移動前後の名前を確認し、「連番を付ける」「中身を統合する」「キャンセル」から選べます。
+中ボタンを押したまま約0.6秒待つと、枠が2回点滅して配下を表示します。上下端では自動スクロールします。
+同名グループがある場合は、プルダウンで「連番を付ける」と「中身を統合する」を切り替え、
+件数と移動前後の名前を確認して、選んだ方法と同じ名前のボタンを押します。
+移動に成功すると、次回もその方法が選ばれます。
 ドラッグ中や確認中にEscを押すと、移動全体を中止し、開閉状態とスクロール位置を戻します。
 
 「グループを作成」で直接選んだ行を親グループにまとめます。グループを1つ選択して右クリックすると、
@@ -132,8 +134,9 @@ Mayaでもコントローラーを一括選択できます。Ctrlクリックで
 登録はウィンドウを閉じるかシーンを切り替えるまで有効です。
 [ツリーの操作とPythonの使用例](docs/bd_ctrl_shp_editor.md#第2段階のツリー管理)も参照してください。
 
-このツールは`bd_util.ui`の自動展開対応版`MiddleDragReorderTreeWidget`、`TreeReorderRequest`、
-`add_menu_section`、`confirm_items_near`、`exec_dialog_near`（`track_child_messages`対応版）を利用します。
+自動展開前の点滅に対応した`bd_util.ui.MiddleDragReorderTreeWidget`を含むutilを利用してください。
+`TreeReorderRequest`、`add_menu_section`、`confirm_items_near`、
+`exec_dialog_near`（`track_child_messages`対応版）も利用します。
 起動中のMayaでは、toolsだけを更新した場合は`bd_tools.reload_package()`、
 utilも更新した場合は`bd_tools.reload_package(reload_util=True)`で読み込み直します。
 このときツリーの登録も初期化されます。

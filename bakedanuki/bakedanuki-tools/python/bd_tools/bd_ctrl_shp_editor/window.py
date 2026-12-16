@@ -25,7 +25,7 @@ from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from ._hierarchy import MoveConflict, MovePreview
 from .controller_tree import ControllerTree
 from .editor import Editor, Group
-from .move_dialog import choose_move_conflict
+from .move_dialog import choose_move_conflict, save_move_conflict
 
 __all__ = ["CtrlShpEditorWindow"]
 
@@ -248,7 +248,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if self.is_disposed:
             return
         try:
-            self.controller_tree.apply_reorder(request, self._choose_conflict)
+            choice = self.controller_tree.apply_reorder(
+                request, self._choose_conflict
+            )
         except (ValueError, RuntimeError) as error:
             if self.is_disposed:
                 return
@@ -256,6 +258,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             self.refresh()
             return
+
+        # 確認後に登録が変わって移動できなかった場合も、以前の個人設定を残す
+        if choice is not None and not save_move_conflict(choice):
+            om.MGlobal.displayWarning(
+                "[bdCtrlShpEditor] 移動は完了しましたが、"
+                "同名グループの解決方法を保存できませんでした"
+            )
         if not self.is_disposed:
             self._update_buttons()
 

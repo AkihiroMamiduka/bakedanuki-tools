@@ -20,9 +20,11 @@ from bd_tools.bd_ctrl_shp_editor import (
 )
 from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
+from bd_util.maya.ui import get_ui_settings_file
 from bd_util.ui import qt
 
 _REMOVE_EMPTY = "空グループ/全ての空グループを削除"
+_CONFLICT_KEY = "preferences/main/move_conflict"
 _CTRL = qt.Qt.KeyboardModifier.ControlModifier
 _SHIFT = qt.Qt.KeyboardModifier.ShiftModifier
 
@@ -830,6 +832,20 @@ def test_tree_middle_drag_unselected_child_and_root_space(
     _assert_synced(window, "arm")
 
 
+def _conflict_preferences() -> qt.QSettings:
+    """画面とは別に個人設定を開き、保存した値を検証する。"""
+    path = get_ui_settings_file("bd_ctrl_shp_editor/preferences/main")
+    return qt.QSettings(str(path), qt.QSettings.Format.IniFormat)
+
+
+def test_tree_auto_expand_settings(window: CtrlShpEditorWindow) -> None:
+    """600ミリ秒の待機時間の最後に100ミリ秒ずつ2回点滅する。"""
+    tree = window.controller_tree
+    assert tree.autoExpandDelay() == 600
+    assert tree.autoExpandBlinkInterval() == 100
+    assert tree.autoExpandBlinkCount() == 2
+
+
 def test_tree_middle_drag_rejects_invalid_or_cancelled_move(
     window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -880,11 +896,19 @@ def test_tree_middle_drag_rejects_invalid_or_cancelled_move(
     assert editor.children(parent=arm) == (ControllerEntry("hand", False),)
     assert tree.selection() == (arm, "arm")
     _assert_synced(window, "arm")
+    assert not _conflict_preferences().contains(_CONFLICT_KEY)
 
 
 @pytest.mark.parametrize(
     ("button", "expected"),
-    (("連番を付ける", "rename"), ("中身を統合する", "merge"), ("Enter", None)),
+    (
+        ("連番を付ける", "rename"),
+        ("中身を統合する", "merge"),
+        ("Enter", None),
+        ("Esc", None),
+        ("キャンセル", None),
+        ("閉じる", None),
+    ),
 )
 def test_move_conflict_dialog(
     window: CtrlShpEditorWindow,
@@ -892,7 +916,7 @@ def test_move_conflict_dialog(
     button: str,
     expected: MoveConflict | None,
 ) -> None:
-    """長い移動先も確認でき、明示的に処理を選んだ場合だけその操作を返す。"""
+    """列幅とボタン位置を保って候補を切り替え、確認だけでは設定を保存しない。"""
     destination = "Body / " * 20 + "Arm"
     preview = MovePreview(
         True,
@@ -910,9 +934,43 @@ def test_move_conflict_dialog(
         assert not track_child_messages
         dialog.show()
         _events()
-        lists = [w for w in dialog.children() if isinstance(w, qt.QTreeWidget)]
-        assert len(lists) == 2
-        for view, moves in zip(lists, (preview.renames, preview.merges)):
+        children = dialog.children()
+        (method,) = [w for w in children if isinstance(w, qt.QComboBox)]
+        (view,) = [w for w in children if isinstance(w, qt.QTreeWidget)]
+        question, warning = [w for w in children if isinstance(w, qt.QLabel)]
+        assert question.text() == (
+            "同名グループがあります。どちらの方法で移動しますか？"
+            "（この操作は元に戻せません。）"
+        )
+        assert method.count() == 2 and method.currentIndex() == 0
+        assert method.itemText(0) == "連番を付ける（1件）"
+        assert method.itemText(1) == "中身を統合する（2件）"
+        execute, cancel = [
+            w for w in children if isinstance(w, qt.QPushButton)
+        ]
+        assert cancel.text() == "キャンセル" and cancel.isDefault()
+        assert "削除" in warning.text() and not warning.isVisible()
+        assert question.y() < method.y() < view.y() < execute.y()
+
+        # 利用者が縦横を広げ、列の境界も移動した状態で両方を見比べる
+        old_height = view.height()
+        dialog.resize(dialog.width() + 60, dialog.height() + 120)
+        view.setColumnWidth(0, 265)
+        _events()
+        assert view.height() > old_height
+        size = dialog.size()
+        rect = view.geometry()
+        button_rect = execute.geometry()
+        widths = (view.columnWidth(0), view.columnWidth(1))
+        for index, moves in enumerate((preview.renames, preview.merges)):
+            method.setCurrentIndex(index)
+            _events()
+            assert dialog.size() == size
+            assert view.geometry() == rect
+            assert execute.geometry() == button_rect
+            assert (view.columnWidth(0), view.columnWidth(1)) == widths
+            assert warning.isVisible() == (index == 1)
+            assert execute.text() == ("連番を付ける", "中身を統合する")[index]
             assert view.topLevelItemCount() == len(moves)
             for i, move in enumerate(moves):
                 item = view.topLevelItem(i)
@@ -921,21 +979,124 @@ def test_move_conflict_dialog(
                     move.destination,
                 )
             assert view.horizontalScrollBar().maximum() > 0
-        buttons = {
-            w.text(): w
-            for w in dialog.children()
-            if isinstance(w, qt.QPushButton)
-        }
-        assert buttons["キャンセル"].isDefault()
         if button == "Enter":
-            _press(dialog, qt.Qt.Key.Key_Return)
+            _press(method, qt.Qt.Key.Key_Return)
+        elif button == "Esc":
+            _press(dialog, qt.Qt.Key.Key_Escape)
+        elif button == "閉じる":
+            dialog.close()
+        elif button == "キャンセル":
+            cancel.click()
         else:
-            buttons[button].click()
+            if expected == "rename":
+                method.setCurrentIndex(0)
+                assert not warning.isVisible()
+            assert execute.text() == button
+            execute.click()
         assert not dialog.isVisible()
         return dialog.result()
 
     monkeypatch.setattr(move_dialog, "exec_dialog_near", interact)
     assert move_dialog.choose_move_conflict(window, preview) == expected
+    assert not _conflict_preferences().contains(_CONFLICT_KEY)
+
+
+def test_move_conflict_dialog_many_merges(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """統合だけが縦スクロールを必要とするときも、左右の列幅を維持する。"""
+    preview = MovePreview(
+        True,
+        (GroupMove("Arm", "Body / Arm1"),),
+        (GroupMove("Arm", "Body / Arm"),)
+        + tuple(
+            GroupMove(f"Arm / {i}", f"Body / Arm / {i}") for i in range(30)
+        ),
+    )
+
+    def compare(
+        dialog: qt.QDialog, anchor: qt.QPoint, *, track_child_messages: bool
+    ) -> int:
+        """一覧の高さを変えずに末尾の項目を確認し、連番へ戻す。"""
+        dialog.show()
+        _events()
+        children = dialog.children()
+        (method,) = [w for w in children if isinstance(w, qt.QComboBox)]
+        (view,) = [w for w in children if isinstance(w, qt.QTreeWidget)]
+        before = (view.geometry(), view.columnWidth(0), view.columnWidth(1))
+        assert view.verticalScrollBar().maximum() == 0
+        method.setCurrentIndex(1)
+        _events()
+        assert view.verticalScrollBar().maximum() > 0
+        assert before == (
+            view.geometry(),
+            view.columnWidth(0),
+            view.columnWidth(1),
+        )
+        view.scrollToBottom()
+        assert view.topLevelItem(30).text(1) == "Body / Arm / 29"
+        method.setCurrentIndex(0)
+        _events()
+        assert view.verticalScrollBar().value() == 0
+        assert view.topLevelItemCount() == 1
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(move_dialog, "exec_dialog_near", compare)
+    assert move_dialog.choose_move_conflict(window, preview) is None
+
+
+def test_conflict_preference_survives_cancel_and_new_scene(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """別リグや新規シーンでも前回の統合を復元し、連番を見て閉じても上書きしない。"""
+    editor = window.editor
+    editor.create_group("Arm")
+    target = editor.create_group("Target")
+    editor.create_group("Arm", parent=target)
+    window.refresh()
+    observed: list[str] = []
+
+    def interact(
+        dialog: qt.QDialog, anchor: qt.QPoint, *, track_child_messages: bool
+    ) -> int:
+        """最初だけ統合を実行し、以降は連番へ切り替えて取り消す。"""
+        children = dialog.children()
+        (method,) = [w for w in children if isinstance(w, qt.QComboBox)]
+        execute, cancel = [
+            w for w in children if isinstance(w, qt.QPushButton)
+        ]
+        observed.append(execute.text())
+        if len(observed) == 1:
+            method.setCurrentIndex(1)
+            execute.click()
+        else:
+            method.setCurrentIndex(0)
+            cancel.click()
+        return dialog.result()
+
+    monkeypatch.setattr(move_dialog, "exec_dialog_near", interact)
+    tree = window.controller_tree
+    _drag_row(
+        tree,
+        tree.topLevelItem(0),
+        tree.visualItemRect(tree.topLevelItem(1)).center(),
+    )
+    assert editor.children() == (target,)
+    assert _conflict_preferences().value(_CONFLICT_KEY) == "merge"
+
+    # 連番をプレビューして取り消しても、次のシーンでは統合を復元する
+    preview = MovePreview(
+        True, (GroupMove("Arm", "Arm1"),), (GroupMove("Arm", "Arm"),)
+    )
+    editor.set_namespace("Rig")
+    window.refresh()
+    assert move_dialog.choose_move_conflict(window, preview) is None
+    _new_scene()
+    _events()
+    assert move_dialog.choose_move_conflict(window, preview) is None
+    assert observed == ["連番を付ける", "中身を統合する", "中身を統合する"]
+    assert _conflict_preferences().value(_CONFLICT_KEY) == "merge"
 
 
 @pytest.mark.parametrize("conflict", ("rename", "merge"))
@@ -984,6 +1145,7 @@ def test_middle_drag_resolves_all_group_conflicts_once(
     monkeypatch.setattr(editor_window, "choose_move_conflict", choose)
     _drag_row(tree, branch.child(0), tree.visualItemRect(destination).center())
     (preview,) = dialogs
+    assert _conflict_preferences().value(_CONFLICT_KEY) == conflict
     assert preview.renames == (
         GroupMove("Source / Arm", "Target / Arm1"),
         GroupMove("Source / Leg", "Target / Leg1"),
@@ -1062,6 +1224,7 @@ def test_middle_drag_cancel_if_merge_target_replaced(
     assert replacement is not original and replacement.name == "Arm"
     assert editor.children() == (arm, target)
     assert editor.controller_names(arm) == ("hand",)
+    assert not _conflict_preferences().contains(_CONFLICT_KEY)
 
 
 def test_middle_drag_preserves_scrolled_closed_group(

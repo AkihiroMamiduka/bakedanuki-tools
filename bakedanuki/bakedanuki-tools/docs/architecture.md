@@ -429,12 +429,15 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   ドロップ時に`reorder_requested`で`TreeReorderRequest`を通知します。要求には移動元の行、
   移動先の親、移動元を取り除いた後の挿入位置が入ります。共通部品は階層を変更しません。
 - `ControllerTree`は空のグループも親として受け付け、`setAutoExpandDelay(600)`で
-  自動展開を有効にします。共通部品は通知前に自動展開とスクロールを止め、途中で開いた
-  グループのうち移動先とその祖先だけを開いたままにします。確認を取り消した場合は、
-  同期通知を受けた側が`cancel_reorder()`を呼び、開閉とスクロール位置を復元します。
+  自動展開を有効にします。`setAutoExpandBlinkInterval(100)`と`setAutoExpandBlinkCount(2)`で
+  展開直前の点滅を指定します。点滅中も共通部品はドロップ先を維持し、枠の描画だけを切り替えます。
+  通知前に自動展開とスクロールを止め、途中で開いたグループのうち移動先とその祖先だけを
+  開いたままにします。確認を取り消した場合は、同期通知を受けた側が`cancel_reorder()`を呼び、
+  開閉とスクロール位置を復元します。
 - `ControllerTree.apply_reorder()`はQtの行を`Group`と短名に変換し、表示と登録を照合します。
   `Editor.preview_move()`で同名グループが見つかると、ウィンドウが`move_dialog.py`の
-  `choose_move_conflict()`で全件に適用する処理を一度だけ確認します。モーダル画面の前後で
+  `choose_move_conflict()`で全件に適用する処理を一度だけ確認します。プルダウンの選択に合わせて
+  移動結果の一覧、統合時の注意文と実行ボタンの文言を切り替えます。モーダル画面の前後で
   リグ、所属、順序、識別子、名前、欠損状態を比較し、変更があれば移動を中止します。
 - ドラッグ中の入力監視はツリーとその表示領域、所属ウィンドウ、フォーカス先に限定します。
   確認画面から子のダイアログは開かないため、`exec_dialog_near()`には
@@ -442,6 +445,10 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 - 確定後は`Editor.move_items()`で移動し、選択順とCtrlで外した行を保ちます。統合で消えた
   親に代わり、配下で選択中の行のうち最上位のものを直接選択として扱います。
   閉じた親に追加したときは、その親の画面上の位置に合わせてスクロール量を補正します。
+- `ControllerTree.apply_reorder()`は同名グループを処理して移動に成功したときだけ
+  `"rename"`か`"merge"`を返します。UIはこの結果をMayaのバージョンごとの個人設定
+  `bd_ctrl_shp_editor/ui.ini`の`preferences/main/move_conflict`に保存します。
+  通常の移動や確認の取り消し、移動失敗では更新しません。`Editor`はこの設定に依存しません。
 
 ## UI Lifecycle
 
