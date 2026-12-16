@@ -23,6 +23,8 @@ from bd_util.ui import (
 
 from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from ._hierarchy import MoveConflict, MovePreview
+from ._preferences import read_preference, save_preference
+from ._search import SearchTarget
 from .controller_tree import ControllerTree
 from .editor import Editor, Group
 from .move_dialog import choose_move_conflict, save_move_conflict
@@ -31,6 +33,11 @@ __all__ = ["CtrlShpEditorWindow"]
 
 INITIAL_WIDTH = 340
 INITIAL_HEIGHT = 480
+_SEARCH_TARGETS: tuple[tuple[SearchTarget, str], ...] = (
+    ("all", "全て"),
+    ("controller", "コントローラー"),
+    ("group", "グループ"),
+)
 
 
 class _NamespaceCombo(qt.QComboBox):
@@ -64,6 +71,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.group_button.setToolTip(
             "選択項目をまとめます。選択がなければ最上位に空のグループを作ります"
         )
+        self.search_target_combo = qt.QComboBox(self)
+        self.search_edit = qt.QLineEdit(self)
         self.controller_tree = ControllerTree(self)
         namespace_row = qt.QHBoxLayout()
         namespace_row.addWidget(qt.QLabel("ネームスペース", self))
@@ -75,6 +84,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         layout = qt.QVBoxLayout(self)
         layout.addLayout(namespace_row)
         layout.addLayout(actions)
+        layout.addLayout(self._search_row())
         layout.addWidget(self.controller_tree, 1)
 
         # Qtからの明示操作とMayaからの表示更新を分ける
@@ -85,6 +95,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.add_button.clicked.connect(self._add)
         self.remove_button.clicked.connect(self._remove)
         self.group_button.clicked.connect(self._group)
+        self.search_edit.textChanged.connect(self._filter_tree)
+        self.search_target_combo.currentIndexChanged.connect(
+            self._target_changed
+        )
         self.controller_tree.itemSelectionChanged.connect(self._update_buttons)
         self.controller_tree.selection_requested.connect(self._select)
         self.controller_tree.reorder_requested.connect(self._reorder)
@@ -104,6 +118,78 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         except Exception:
             self._shutdown()
             raise
+
+    def _search_row(self) -> qt.QHBoxLayout:
+        """前回の検索対象を復元し、ツリー幅に合わせて入力欄を伸縮させる。"""
+        combo = self.search_target_combo
+        combo.setAccessibleName("検索対象")
+        saved = read_preference("search_target", "all")
+        for target, label in _SEARCH_TARGETS:
+            combo.addItem(label, target)
+            if saved == target:
+                combo.setCurrentIndex(combo.count() - 1)
+        combo.setFixedWidth(combo.sizeHint().width())
+        self.search_edit.setAccessibleName("コントローラーとグループの検索")
+        self.search_edit.setPlaceholderText("検索 (Ctrl+F)")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setToolTip(
+            "空白で区切ったすべての語を含む名前を検索します。Escで解除します"
+        )
+        layout = qt.QHBoxLayout()
+        layout.addWidget(combo)
+        layout.addWidget(self.search_edit, 1)
+
+        # このウィンドウの操作中だけ検索キーを受け取り、Maya全体には登録しない
+        for widget in (
+            self,
+            self.namespace_combo,
+            self.add_button,
+            self.remove_button,
+            self.group_button,
+            combo,
+            self.search_edit,
+            self.controller_tree,
+        ):
+            widget.installEventFilter(self)
+        return layout
+
+    def eventFilter(self, watched: qt.QObject, event: qt.QEvent) -> bool:
+        """Ctrl+Fで全文を選択し、検索中のEscで通常の表示に戻す。"""
+        if isinstance(event, qt.QtGui.QKeyEvent) and event.type() in (
+            qt.QEvent.Type.ShortcutOverride,
+            qt.QEvent.Type.KeyPress,
+        ):
+            find = (
+                event.key() == qt.Qt.Key.Key_F
+                and event.modifiers() == qt.Qt.KeyboardModifier.ControlModifier
+            )
+            clear = event.key() == qt.Qt.Key.Key_Escape and bool(
+                self.search_edit.text()
+            )
+            if find or clear:
+                event.accept()
+                if event.type() == qt.QEvent.Type.KeyPress:
+                    if find:
+                        self.search_edit.setFocus()
+                        self.search_edit.selectAll()
+                    else:
+                        self.search_edit.clear()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _target_changed(self, index: int) -> None:
+        """入力中の文字列で再検索し、選んだ対象だけを個人設定に残す。"""
+        self._filter_tree()
+        if not save_preference("search_target", _SEARCH_TARGETS[index][0]):
+            om.MGlobal.displayWarning(
+                "[bdCtrlShpEditor] 検索対象を保存できませんでした"
+            )
+
+    def _filter_tree(self) -> None:
+        """シーンを再照合せず、表示済みの登録に検索条件を適用する。"""
+        target = _SEARCH_TARGETS[self.search_target_combo.currentIndex()][0]
+        self.controller_tree.set_search(self.search_edit.text(), target)
+        self._update_buttons()
 
     @property
     def is_disposed(self) -> bool:
@@ -151,6 +237,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """新しいシーンには以前の登録を持ち込まない。"""
         self.editor = Editor()
         self.controller_tree.reset_scene()
+        self.search_edit.clear()
         self._schedule()
 
     def _renamed(self, *_args: object) -> None:
@@ -201,10 +288,15 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._update_buttons()
 
     def _update_buttons(self) -> None:
-        """グループを含む選択では配下を誤って登録解除できないようにする。"""
+        """検索中の整理操作と、グループを含む選択の一括登録解除を防ぐ。"""
+        editable = not self.controller_tree.is_searching
+        self.add_button.setEnabled(editable)
+        self.group_button.setEnabled(editable)
         items = self.controller_tree.selection()
         self.remove_button.setEnabled(
-            bool(items) and all(isinstance(item, str) for item in items)
+            editable
+            and bool(items)
+            and all(isinstance(item, str) for item in items)
         )
 
     def _add(self) -> None:
@@ -368,24 +460,27 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             action.triggered.connect(callback)
 
         selected = tree.selection()
+        editable = not tree.is_searching
         has_group = any(isinstance(item, Group) for item in selected)
         single_group = tree.single_group() is not None
         add_menu_section(menu, "コントローラー")
-        add("登録", self._add, self.editor.can_add_selection())
-        add("解除", self._remove, bool(selected) and not has_group)
+        add("登録", self._add, editable and self.editor.can_add_selection())
+        add(
+            "解除", self._remove, editable and bool(selected) and not has_group
+        )
 
         add_menu_section(menu, "グループ")
-        add("作成", self._group)
-        add("解除", self._ungroup, has_group)
-        add("名前の変更", self._rename, single_group)
+        add("作成", self._group, editable)
+        add("解除", self._ungroup, editable and has_group)
+        add("名前の変更", self._rename, editable and single_group)
 
         add_menu_section(menu, "空グループ")
         if single_group:
-            add("子に作成", self._create_child)
+            add("子に作成", self._create_child, editable)
         add(
             "全ての空グループを削除",
             self._remove_empty_groups,
-            bool(self.editor.empty_groups()),
+            editable and bool(self.editor.empty_groups()),
         )
 
         add_menu_section(menu, "展開")

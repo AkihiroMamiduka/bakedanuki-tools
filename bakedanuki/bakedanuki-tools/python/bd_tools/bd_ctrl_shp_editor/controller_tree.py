@@ -4,17 +4,38 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import cast
 
 from bd_util.ui import MiddleDragReorderTreeWidget, TreeReorderRequest, qt
 
 from ._hierarchy import MoveConflict, MovePreview
+from ._search import SearchTarget, matching_items
 from .editor import ControllerEntry, Editor, Group
 
 __all__ = ["ControllerTree"]
 
 _Entry = Group | ControllerEntry
 _Rows = tuple[tuple[Group | None, _Entry], ...]
+_EMPTY_MESSAGES: dict[SearchTarget, str] = {
+    "all": "該当する項目がありません",
+    "controller": "該当するコントローラーがありません",
+    "group": "該当するグループがありません",
+}
+_GROUP_EDIT_TRIGGERS = (
+    qt.QAbstractItemView.EditTrigger.DoubleClicked
+    | qt.QAbstractItemView.EditTrigger.EditKeyPressed
+)
+
+
+@dataclass(frozen=True)
+class _ViewState:
+    """通常表示に戻すための開閉状態、先頭行とその表示位置。"""
+
+    collapsed: frozenset[Group] = frozenset()
+    first: object | None = None
+    top: int = 0
+    scroll: int = 0
 
 
 def _key(entry: _Entry) -> object:
@@ -93,8 +114,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.setAutoExpandBlinkInterval(100)
         self.setAutoExpandBlinkCount(2)
         self.setExpandsOnDoubleClick(False)
-        triggers = qt.QAbstractItemView.EditTrigger
-        self.setEditTriggers(triggers.DoubleClicked | triggers.EditKeyPressed)
+        self.setEditTriggers(_GROUP_EDIT_TRIGGERS)
         self.setContextMenuPolicy(qt.Qt.ContextMenuPolicy.CustomContextMenu)
         # Mayaが起動時に差し替えるスタイルから独立してアイコンを取得する
         self._icon = qt.QtWidgets.QCommonStyle().standardIcon(
@@ -108,16 +128,139 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self._modifiers: qt.Qt.KeyboardModifier | None = None
         self._maya_selection: tuple[object, ...] = ()
         self._namespace = ":"
-        self._collapsed: dict[str, set[Group]] = {}
+        self._views: dict[str, _ViewState] = {}
+        self._query = ""
+        self._target: SearchTarget = "all"
+        self._matches: set[object] = set()
+        # 0件の案内をツリーの行やマウス操作の対象に含めない
+        self._empty = qt.QLabel(self.viewport())
+        self._empty.setObjectName("search_empty_message")
+        self._empty.setAlignment(qt.Qt.AlignmentFlag.AlignCenter)
+        self._empty.setWordWrap(True)
+        self._empty.setAttribute(
+            qt.Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+        self._empty.setForegroundRole(qt.QPalette.ColorRole.PlaceholderText)
+        self._empty.hide()
         self._selecting_for_menu = False
         self._changed_on_click = False
         self.itemSelectionChanged.connect(self._selection_changed)
         self.itemClicked.connect(self._clicked)
 
+    def resizeEvent(self, event: qt.QtGui.QResizeEvent) -> None:
+        """検索結果が空の場合も案内を表示領域の中央に保つ。"""
+        super().resizeEvent(event)
+        self._empty.setGeometry(self.viewport().rect())
+
+    @property
+    def is_searching(self) -> bool:
+        """空白以外の検索語で表示を絞り込んでいるか返す。"""
+        return bool(self._query)
+
+    def _view_state(self) -> _ViewState:
+        """並びが変わっても先頭行を追跡できるよう、行番号に依存せず記録する。"""
+        first = self.itemAt(qt.QPoint(0, 0))
+        return _ViewState(
+            collapsed=frozenset(
+                key
+                for key, row in self._rows.items()
+                if isinstance(key, Group) and not row.isExpanded()
+            ),
+            first=_key(first.entry) if isinstance(first, _Row) else None,
+            top=(
+                self.visualItemRect(first).top()
+                if isinstance(first, _Row)
+                else 0
+            ),
+            scroll=self.verticalScrollBar().value(),
+        )
+
+    def _restore_position(self, view: _ViewState) -> None:
+        """元の先頭行を優先し、行が消えた場合は以前のスクロール量に戻す。"""
+        self.doItemsLayout()
+        bar = self.verticalScrollBar()
+        first = self._rows.get(view.first)
+        if first is None or not self.visualItemRect(first).isValid():
+            bar.setValue(view.scroll)
+            return
+        self.scrollToItem(first, qt.QAbstractItemView.ScrollHint.PositionAtTop)
+        if (
+            self.verticalScrollMode()
+            == qt.QAbstractItemView.ScrollMode.ScrollPerPixel
+        ):
+            bar.setValue(bar.value() - view.top)
+
+    def set_search(self, query: str, target: SearchTarget) -> None:
+        """条件の変更では通常表示の記録を維持し、解除時だけ元の状態に戻す。"""
+        query = query.strip()
+        if query == self._query and (not query or target == self._target):
+            return
+        self.cancel_reorder()
+        blocked = self.blockSignals(True)
+        try:
+            if not self.is_searching:
+                self._views[self._namespace] = self._view_state()
+                self.setEditTriggers(
+                    qt.QAbstractItemView.EditTrigger.NoEditTriggers
+                )
+            self._query, self._target = query, target
+            if self.is_searching:
+                self._filter_rows(restart=True)
+                return
+
+            # 検索中に増えたグループは、通常の新規作成と同じく展開する
+            self.setEditTriggers(_GROUP_EDIT_TRIGGERS)
+            self._empty.hide()
+            self._matches.clear()
+            view = self._views.pop(self._namespace, _ViewState())
+            for key, row in self._rows.items():
+                row.setHidden(False)
+                if isinstance(key, Group):
+                    row.setExpanded(key not in view.collapsed)
+            self._restore_position(view)
+        finally:
+            self.blockSignals(blocked)
+
+    def _filter_rows(self, *, restart: bool) -> None:
+        """一致行と祖先を表示し、条件が同じときは新しい一致への経路だけ開く。"""
+        rows = (
+            (parent, self._rows[key].entry) for parent, key in self._layout
+        )
+        matches = {
+            _key(entry)
+            for entry in matching_items(
+                rows, self._query, target=self._target, include_missing=True
+            )
+        }
+        visible = matches.copy()
+        reveal = matches.copy() if restart else matches - self._matches
+        self._matches = matches
+
+        # 子から親へ一度たどり、同じ祖先を一致行ごとに探し直さない
+        for parent, key in reversed(self._layout):
+            if parent is not None and key in visible:
+                visible.add(parent)
+                if key in reveal:
+                    reveal.add(parent)
+        for key, row in self._rows.items():
+            hidden = key not in visible
+            if row.isHidden() != hidden:
+                row.setHidden(hidden)
+            if isinstance(key, Group) and key in reveal:
+                row.setExpanded(True)
+
+        self._empty.setText(_EMPTY_MESSAGES[self._target])
+        self._empty.setVisible(not matches)
+        if restart:
+            self.verticalScrollBar().setValue(0)
+
     def mousePressEvent(self, event: qt.QtGui.QMouseEvent) -> None:
         """中ボタンは移動に使い、右クリックはMayaの選択に書き戻さない。"""
         # 中ボタンの解放は基底クラスが追跡するため、選択用の状態を変更しない
         if event.button() == qt.Qt.MouseButton.MiddleButton:
+            if self.is_searching:
+                event.accept()
+                return
             super().mousePressEvent(event)
             return
         self._changed_on_click = False
@@ -151,7 +294,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         result: dict[object, bool] = {}
         for parent, key in self._layout:
             if key in keys or parent in result:
-                if not self._rows[key].isDisabled():
+                row = self._rows[key]
+                if not row.isDisabled() and not row.isHidden():
                     result[key] = parent not in result
         return result
 
@@ -172,6 +316,12 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
     def _selection_changed(self) -> None:
         """Ctrl操作では変化した枝だけを更新し、他の枝で外した行を維持する。"""
+        if self.is_searching:
+            self._selected = {
+                key: direct
+                for key, direct in self._selected.items()
+                if not self._rows[key].isHidden()
+            }
         keys = {
             _key(row.entry)
             for row in self.selectedItems()
@@ -226,7 +376,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         return tuple(
             key if isinstance(key, Group) else self._rows[key].entry.name
             for key, direct in self._selected.items()
-            if direct
+            if direct and not self._rows[key].isHidden()
         )
 
     def selected_controllers(self) -> tuple[str, ...]:
@@ -234,7 +384,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         return tuple(
             self._rows[key].entry.name
             for key in self._selected
-            if not isinstance(key, Group)
+            if not isinstance(key, Group) and not self._rows[key].isHidden()
         )
 
     def record_maya_selection(self) -> None:
@@ -249,7 +399,10 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
     def has_groups(self) -> bool:
         """開閉の対象となるグループが1つ以上あるか返す。"""
-        return any(isinstance(key, Group) for key in self._rows)
+        return any(
+            isinstance(key, Group) and not row.isHidden()
+            for key, row in self._rows.items()
+        )
 
     def single_group(self) -> Group | None:
         """グループ1つだけを選んでいる場合にそのグループを返す。"""
@@ -288,7 +441,11 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     def can_reorder(self, request: TreeReorderRequest) -> bool:
         """同名グループの処理を選べる位置も含め、移動で構成が変わるか返す。"""
         editor = self._editor
-        if editor is None or editor.namespace != self._namespace:
+        if (
+            self.is_searching
+            or editor is None
+            or editor.namespace != self._namespace
+        ):
             return False
         try:
             items, parent = self._move_arguments(request)
@@ -306,7 +463,11 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     ) -> MoveConflict | None:
         """同名の解決に成功したときだけ処理方法を返し、通常移動や中止時はNoneを返す。"""
         editor = self._editor
-        if editor is None or editor.namespace != self._namespace:
+        if (
+            self.is_searching
+            or editor is None
+            or editor.namespace != self._namespace
+        ):
             self.cancel_reorder()
             return None
         items, parent = self._move_arguments(request)
@@ -377,17 +538,18 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     def _rebuild(self, rows: _Rows, namespace: str) -> None:
         """構成が変わったときだけ再配置し、残る行の選択と展開を復元する。"""
         switched = self._namespace != namespace
-        scroll = self.verticalScrollBar().value()
+        view = self._view_state()
         current = self.currentItem()
         current_key = (
             _key(current.entry) if isinstance(current, _Row) else None
         )
-        self._collapsed[self._namespace] = {
-            key
-            for key, row in self._rows.items()
-            if isinstance(key, Group) and not row.isExpanded()
-        }
-        collapsed = self._collapsed.pop(namespace, set())
+        # 検索結果での開閉やスクロールを通常表示の記録に持ち込まない
+        if switched:
+            if self.is_searching:
+                view = _ViewState()
+            else:
+                self._views[self._namespace] = view
+                view = self._views.pop(namespace, _ViewState())
         self._namespace = namespace
         self.clear()
         self._rows.clear()
@@ -399,7 +561,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self._rows[_key(entry)] = _Row.create(owner, entry, self._icon)
         for key, row in self._rows.items():
             if isinstance(key, Group):
-                row.setExpanded(key not in collapsed)
+                row.setExpanded(key not in view.collapsed)
         # 親の解除で自動選択の根拠を失った行は外し、Ctrlで外した行は戻さない
         if switched:
             self._selected.clear()
@@ -425,7 +587,12 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 )
             finally:
                 self.setAutoScroll(auto_scroll)
-        self.verticalScrollBar().setValue(0 if switched else scroll)
+        if self.is_searching:
+            self._filter_rows(restart=switched)
+        if switched and not self.is_searching:
+            self._restore_position(view)
+        else:
+            self.verticalScrollBar().setValue(view.scroll)
 
     def sync(self, editor: Editor, *, merged: bool = False) -> None:
         """所属と表示名を更新し、統合では移動元の選択を残る行に引き継ぐ。"""
@@ -446,12 +613,16 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 self._layout = layout
                 self._rebuild(rows, editor.namespace)
             else:
+                changed = False
                 for _, entry in rows:
                     row = self._rows[_key(entry)]
                     if row.entry != entry or row.text(0) != entry.name:
+                        changed = True
                         row.update_entry(entry)
                         if row.isDisabled():
                             self._selected.pop(_key(entry), None)
+                if changed and self.is_searching:
+                    self._filter_rows(restart=False)
 
             # グループ整理中は同じMaya選択の再通知でグループ行を選び直さない
             by_name = {
@@ -461,7 +632,11 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             }
             active = tuple(by_name[name] for name in editor.selected_names())
             if active and active != self._maya_selection:
-                self._select_controllers(active)
+                visible = tuple(
+                    key for key in active if not self._rows[key].isHidden()
+                )
+                if visible:
+                    self._select_controllers(visible)
             self._maya_selection = active
         finally:
             self.blockSignals(blocked)
@@ -504,7 +679,12 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         """前のシーンのグループ参照や選択状態を解放する。"""
         self.cancel_reorder()
         self._editor = None
-        self._collapsed.clear()
+        self._namespace = ":"
+        self._views.clear()
+        self._matches.clear()
+        self._query = ""
+        self._empty.hide()
+        self.setEditTriggers(_GROUP_EDIT_TRIGGERS)
         self._selected.clear()
         self._maya_selection = ()
         self._rows.clear()

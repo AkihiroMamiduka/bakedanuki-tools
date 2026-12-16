@@ -3,28 +3,17 @@
 
 from __future__ import annotations
 
-from bd_util.maya.ui import get_ui_settings_file
 from bd_util.ui import exec_dialog_near, qt
 
 from ._hierarchy import GroupMove, MoveConflict, MovePreview
+from ._preferences import read_preference, save_preference
 
 __all__ = ["choose_move_conflict", "save_move_conflict"]
-
-_SETTINGS_KEY = "preferences/main/move_conflict"
-
-
-def _settings() -> qt.QSettings:
-    """シーンやリグをまたいで使うMayaユーザーの操作設定を開く。"""
-    path = get_ui_settings_file("bd_ctrl_shp_editor/preferences/main")
-    return qt.QSettings(str(path), qt.QSettings.Format.IniFormat)
 
 
 def save_move_conflict(choice: MoveConflict) -> bool:
     """ツリーの移動が成功した後に、実行した解決方法だけを保存する。"""
-    settings = _settings()
-    settings.setValue(_SETTINGS_KEY, choice)
-    settings.sync()
-    return settings.status() == qt.QSettings.Status.NoError
+    return save_preference("move_conflict", choice)
 
 
 class _MoveList(qt.QTreeWidget):
@@ -100,7 +89,7 @@ def choose_move_conflict(
         merge = "中身を統合する"
         method.addItem(f"{rename}（{len(preview.renames)}件）", "rename")
         method.addItem(f"{merge}（{len(preview.merges)}件）", "merge")
-        if _settings().value(_SETTINGS_KEY, "rename", str) == "merge":
+        if read_preference("move_conflict", "rename") == "merge":
             method.setCurrentIndex(1)
         layout.addWidget(method)
         view = _MoveList(dialog, preview)

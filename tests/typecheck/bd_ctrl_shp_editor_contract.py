@@ -75,6 +75,8 @@ assert_type(editor.remove_empty_groups(), None)
 
 window = bd_ctrl_shp_editor.show()
 assert_type(window, CtrlShpEditorWindow)
+assert_type(window.search_target_combo, qt.QComboBox)
+assert_type(window.search_edit, qt.QLineEdit)
 assert_type(window.selected_controllers(), tuple[str, ...])
 tree: TreeWidget = window.controller_tree
 assert_type(window.context_menu(), qt.QMenu)

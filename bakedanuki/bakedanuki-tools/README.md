@@ -134,9 +134,14 @@ Mayaでもコントローラーを一括選択できます。Ctrlクリックで
 登録はウィンドウを閉じるかシーンを切り替えるまで有効です。
 [ツリーの操作とPythonの使用例](docs/bd_ctrl_shp_editor.md#第2段階のツリー管理)も参照してください。
 
+**Ctrl＋F**で[検索欄](docs/bd_ctrl_shp_editor.md#2-5-2-検索欄と表示の復元)に移動し、
+「全て」「コントローラー」「グループ」から対象を選んで絞り込めます。
+登録やグループの整理を行うときは、クリアボタンか**Esc**で検索を解除してください。
+リグごとに検索前の開閉状態とスクロール位置に戻ります。
+
 [検索用Python API](docs/bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)では、
 `Editor.search_controllers()`で登録済みのコントローラーを、`Editor.search_groups()`で
-グループをツリー順に取得できます。ウィンドウの検索欄は次の工程で追加する予定です。
+グループをツリー順に取得できます。
 
 自動展開前の点滅に対応した`bd_util.ui.MiddleDragReorderTreeWidget`を含むutilを利用してください。
 `TreeReorderRequest`、`add_menu_section`、`confirm_items_near`、

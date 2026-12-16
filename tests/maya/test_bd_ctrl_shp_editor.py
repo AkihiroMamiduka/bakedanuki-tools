@@ -931,7 +931,7 @@ def test_tree_middle_drag_unselected_child_and_root_space(
     _assert_synced(window, "arm")
 
 
-def _conflict_preferences() -> qt.QSettings:
+def _editor_preferences() -> qt.QSettings:
     """画面とは別に個人設定を開き、保存した値を検証する。"""
     path = get_ui_settings_file("bd_ctrl_shp_editor/preferences/main")
     return qt.QSettings(str(path), qt.QSettings.Format.IniFormat)
@@ -995,7 +995,7 @@ def test_tree_middle_drag_rejects_invalid_or_cancelled_move(
     assert editor.children(parent=arm) == (ControllerEntry("hand", False),)
     assert tree.selection() == (arm, "arm")
     _assert_synced(window, "arm")
-    assert not _conflict_preferences().contains(_CONFLICT_KEY)
+    assert not _editor_preferences().contains(_CONFLICT_KEY)
 
 
 @pytest.mark.parametrize(
@@ -1097,7 +1097,7 @@ def test_move_conflict_dialog(
 
     monkeypatch.setattr(move_dialog, "exec_dialog_near", interact)
     assert move_dialog.choose_move_conflict(window, preview) == expected
-    assert not _conflict_preferences().contains(_CONFLICT_KEY)
+    assert not _editor_preferences().contains(_CONFLICT_KEY)
 
 
 def test_move_conflict_dialog_many_merges(
@@ -1182,7 +1182,7 @@ def test_conflict_preference_survives_cancel_and_new_scene(
         tree.visualItemRect(tree.topLevelItem(1)).center(),
     )
     assert editor.children() == (target,)
-    assert _conflict_preferences().value(_CONFLICT_KEY) == "merge"
+    assert _editor_preferences().value(_CONFLICT_KEY) == "merge"
 
     # 連番をプレビューして取り消しても、次のシーンでは統合を復元する
     preview = MovePreview(
@@ -1195,7 +1195,7 @@ def test_conflict_preference_survives_cancel_and_new_scene(
     _events()
     assert move_dialog.choose_move_conflict(window, preview) is None
     assert observed == ["連番を付ける", "中身を統合する", "中身を統合する"]
-    assert _conflict_preferences().value(_CONFLICT_KEY) == "merge"
+    assert _editor_preferences().value(_CONFLICT_KEY) == "merge"
 
 
 @pytest.mark.parametrize("conflict", ("rename", "merge"))
@@ -1244,7 +1244,7 @@ def test_middle_drag_resolves_all_group_conflicts_once(
     monkeypatch.setattr(editor_window, "choose_move_conflict", choose)
     _drag_row(tree, branch.child(0), tree.visualItemRect(destination).center())
     (preview,) = dialogs
-    assert _conflict_preferences().value(_CONFLICT_KEY) == conflict
+    assert _editor_preferences().value(_CONFLICT_KEY) == conflict
     assert preview.renames == (
         GroupMove("Source / Arm", "Target / Arm1"),
         GroupMove("Source / Leg", "Target / Leg1"),
@@ -1323,7 +1323,7 @@ def test_middle_drag_cancel_if_merge_target_replaced(
     assert replacement is not original and replacement.name == "Arm"
     assert editor.children() == (arm, target)
     assert editor.controller_names(arm) == ("hand",)
-    assert not _conflict_preferences().contains(_CONFLICT_KEY)
+    assert not _editor_preferences().contains(_CONFLICT_KEY)
 
 
 def test_middle_drag_preserves_scrolled_closed_group(
@@ -1636,6 +1636,261 @@ def test_tree_expansion_per_namespace(window: CtrlShpEditorWindow) -> None:
     _trigger(window, "展開/全て折りたたむ")
     _trigger(window, "展開/全て展開")
     assert root.isExpanded() and root.child(0).isExpanded()
+
+
+def test_tree_search_filters_existing_rows(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """同じ行の表示だけを切り替え、一致した枝と必要な祖先を開く。"""
+    editor = window.editor
+    tree = window.controller_tree
+    body = editor.create_group("Body")
+    left = editor.create_group("Left", parent=body)
+    editor.add_controllers("hand", "arm", parent=left)
+    editor.create_group("Empty", parent=left)
+    editor.create_group("Right", parent=body)
+    window.refresh()
+    root = tree.topLevelItem(0)
+    branch = root.child(0)
+    tree.collapseAll()
+    field = window.search_edit
+    combo = window.search_target_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "全て",
+        "コントローラー",
+        "グループ",
+    ]
+    assert combo.currentIndex() == 0
+    assert field.isClearButtonEnabled()
+    widths = combo.width(), field.width()
+    window.resize(window.width() + 100, window.height())
+    _events()
+    assert combo.width() == widths[0] and field.width() > widths[1]
+
+    # 全語が一致する手と祖先だけを表示し、整理操作は保留する
+    field.setText("HAND body")
+    assert root.isExpanded() and branch.isExpanded()
+    assert not branch.child(0).isHidden() and branch.child(1).isHidden()
+    assert branch.child(2).isHidden() and root.child(1).isHidden()
+    assert not window.group_button.isEnabled()
+    assert not _menu_actions(window)[_REMOVE_EMPTY].isEnabled()
+    _trigger(window, "展開/全て折りたたむ")
+    assert not root.isExpanded()
+    _trigger(window, "展開/全て展開")
+    assert branch.isExpanded() and branch.child(1).isHidden()
+
+    # 同じ検索語で対象を変えると空グループを含む枝全体が一致する
+    field.setText("left")
+    combo.setCurrentIndex(1)
+    assert root.isHidden()
+    combo.setCurrentIndex(2)
+    assert field.text() == "left" and not root.isHidden()
+    assert all(not branch.child(i).isHidden() for i in range(3))
+    assert root.child(1).isHidden()
+    field.setText("　 ")
+    assert tree.topLevelItem(0) is root and not root.child(1).isHidden()
+    assert not root.isExpanded() and not branch.isExpanded()
+    assert window.group_button.isEnabled()
+
+
+def test_tree_search_empty_message_and_keys(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """0件の案内は行に含めず、検索操作だけではMayaの選択を書き換えない。"""
+    tree = window.controller_tree
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    field = window.search_edit
+    field.setText("missing")
+    label = tree.viewport().findChild(qt.QLabel, "search_empty_message")
+    assert isinstance(label, qt.QLabel)
+    for i, name in enumerate(("項目", "コントローラー", "グループ")):
+        window.search_target_combo.setCurrentIndex(i)
+        _events()
+        assert label.isVisible()
+        assert label.text() == f"該当する{name}がありません"
+        assert tree.topLevelItemCount() == 2
+        assert all(tree.topLevelItem(j).isHidden() for j in range(2))
+
+    # ツリーから検索欄を呼び出し、Enterで結果を選択せずEscで戻る
+    window.search_target_combo.setCurrentIndex(1)
+    tree.setFocus()
+    _press(tree, qt.Qt.Key.Key_F, _CTRL)
+    assert field.hasFocus() and field.selectedText() == "missing"
+    field.setText("hand")
+    _press(field, qt.Qt.Key.Key_Return)
+    assert not label.isVisible() and tree.topLevelItem(0).isHidden()
+    assert not tree.topLevelItem(1).isSelected()
+    _press(field, qt.Qt.Key.Key_Escape)
+    assert not field.text() and not tree.topLevelItem(0).isHidden()
+    field.setText("arm")
+    clear = field.findChild(qt.QtWidgets.QToolButton)
+    assert isinstance(clear, qt.QtWidgets.QToolButton)
+    clear.click()
+    assert not field.text() and not tree.topLevelItem(1).isHidden()
+    assert cmds.ls(selection=True) == ["arm"]
+
+
+def test_tree_search_blocks_structural_edits(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """検索中はボタンやメニューのほか、直接の改名と中ドラッグも保留する。"""
+    tree = window.controller_tree
+    group = window.editor.create_group("Arm")
+    window.editor.add_controllers("arm", "hand", parent=group)
+    window.refresh()
+    root = tree.topLevelItem(0)
+    window.search_edit.setText("Arm")
+    _click_row(tree, root, qt.Qt.MouseButton.RightButton)
+    actions = _menu_actions(window)
+    assert all(
+        action.isEnabled() == name.startswith("展開/")
+        for name, action in actions.items()
+    )
+    assert not window.add_button.isEnabled()
+    _press(tree, qt.Qt.Key.Key_F2)
+    assert tree.findChild(qt.QLineEdit) is None
+    _drag_row(
+        tree, root.child(0), tree.visualItemRect(root.child(1)).bottomLeft()
+    )
+    assert window.editor.controller_names(group) == ("arm", "hand")
+
+    # ツリー側のEscで解除すると直接編集も有効になる
+    _press(tree, qt.Qt.Key.Key_Escape)
+    assert not window.search_edit.text() and window.add_button.isEnabled()
+    _press(tree, qt.Qt.Key.Key_F2)
+    _commit_name(tree, "Upper")
+    assert group.name == "Upper"
+
+
+def test_tree_search_only_target_persists(window: CtrlShpEditorWindow) -> None:
+    """検索対象は変更直後に保存し、検索文字列は新規シーンや別画面に渡さない。"""
+    window.search_target_combo.setCurrentIndex(2)
+    key = "preferences/main/search_target"
+    assert _editor_preferences().value(key) == "group"
+    window.search_edit.setText("arm")
+    _new_scene()
+    _events()
+    assert window.search_target_combo.currentIndex() == 2
+    assert not window.search_edit.text()
+    assert window.controller_tree.topLevelItemCount() == 0
+
+    window.search_edit.setText("hand")
+    window.dock_closed.emit()
+    reopened = CtrlShpEditorWindow()
+    try:
+        assert reopened.search_target_combo.currentIndex() == 2
+        assert not reopened.search_edit.text()
+    finally:
+        reopened.dock_closed.emit()
+        reopened.deleteLater()
+        _events()
+
+
+def test_tree_search_new_match_reopens_branch(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """手で閉じた枝を通常の更新で開き直さず、新たに一致した行を表示する。"""
+    body = window.editor.create_group("Body")
+    window.editor.add_controllers("hand", "arm", parent=body)
+    window.refresh()
+    branch = window.controller_tree.topLevelItem(0)
+    window.search_edit.setText("hand")
+    branch.setExpanded(False)
+    window.refresh()
+    assert not branch.isExpanded() and branch.child(1).isHidden()
+
+    # 改名、新しい欠損、復旧、改名の取消しまで同じ検索条件を使う
+    cmds.rename("arm", "otherHand")
+    _events()
+    row = branch.child(1)
+    assert branch.isExpanded() and not row.isHidden()
+    cmds.delete("otherHand")
+    _events()
+    assert row.isDisabled() and not row.isHidden()
+    cmds.undo()
+    _events()
+    assert not row.isDisabled() and not row.isHidden()
+    cmds.undo()
+    _events()
+    assert row.isHidden()
+    cmds.redo()
+    _events()
+    assert not row.isHidden()
+
+
+def test_tree_search_restores_each_namespace(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """別のリグで検索を解除しても、通常時の開閉と先頭行をリグごとに保つ。"""
+    tree = window.controller_tree
+    editor = window.editor
+    for namespace, index in ((":", 12), ("Rig", 22)):
+        editor.set_namespace(namespace)
+        group = editor.create_group("Body")
+        editor.add_controllers("arm", parent=group)
+        for i in range(55):
+            editor.create_group(f"Extra{i}")
+        window.refresh()
+        tree.topLevelItem(0).setExpanded(namespace == "Rig")
+        tree.scrollToItem(
+            tree.topLevelItem(index),
+            qt.QAbstractItemView.ScrollHint.PositionAtTop,
+        )
+        _events()
+        assert tree.itemAt(qt.QPoint(5, 1)) is tree.topLevelItem(index)
+
+    # リグ間を移動して条件を変更しても、通常時の記録を上書きしない
+    window.search_target_combo.setCurrentIndex(1)
+    window.search_edit.setText("arm")
+    tree.collapseAll()
+    window.namespace_combo.setCurrentIndex(0)
+    assert window.search_target_combo.currentIndex() == 1
+    assert window.search_edit.text() == "arm"
+    assert tree.topLevelItem(0).isExpanded()
+    tree.collapseAll()
+    window.search_edit.setText("ar")
+    assert tree.topLevelItem(0).isExpanded()
+
+    # 検索中に先頭へ行が増えても、解除後は元の先頭行までスクロールする
+    extra = editor.create_group("Inserted")
+    editor.move_items(extra, index=0)
+    window.refresh()
+    window.search_edit.clear()
+    _events()
+    assert not tree.topLevelItem(1).isExpanded()
+    assert tree.itemAt(qt.QPoint(5, 1)) is tree.topLevelItem(13)
+    combo = window.namespace_combo
+    combo.setCurrentIndex(combo.findText("Rig"))
+    _events()
+    assert tree.topLevelItem(0).isExpanded()
+    assert tree.itemAt(qt.QPoint(5, 1)) is tree.topLevelItem(22)
+
+
+def test_tree_search_restores_scroll_when_first_row_disappears(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """ピクセル単位の表示位置と、先頭行が消えた場合の代替位置を確認する。"""
+    tree = window.controller_tree
+    tree.setVerticalScrollMode(qt.QAbstractItemView.ScrollMode.ScrollPerPixel)
+    groups = [window.editor.create_group(f"Group{i}") for i in range(60)]
+    window.refresh()
+    _events()
+    scroll = tree.verticalScrollBar()
+    scroll.setValue(173)
+    first = tree.itemAt(qt.QPoint(5, 0))
+    index = tree.indexOfTopLevelItem(first)
+    assert index > 0 and tree.visualItemRect(first).top() < 0
+    for remove in (False, True):
+        window.search_edit.setText("missing")
+        _events()
+        if remove:
+            window.editor.ungroup(groups[index])
+            window.refresh()
+        window.search_edit.clear()
+        _events()
+        assert scroll.value() == 173
 
 
 def test_tree_remove_empty_groups(

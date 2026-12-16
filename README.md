@@ -225,6 +225,10 @@ Ctrlクリックで個別の行や子グループを外せます。右クリッ�
 右クリックから登録・解除やグループ操作ができます。「空グループ」→「全ての空グループを削除」を
 選ぶと、現在のリグで削除されるグループの件数とロングネームを実行前に確認できます。
 
+**Ctrl＋F**で[検索欄](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-2-検索欄と表示の復元)に移動します。
+「全て」で`Arm hand`と入力すると、グループ名とコントローラー名を組み合わせて絞り込めます。
+**Esc**で検索前の開閉状態とスクロール位置に戻ります。登録やグループの整理は検索を解除してから行います。
+
 ```python
 from bd_tools import bd_ctrl_shp_editor
 
@@ -234,8 +238,7 @@ print(window.editor.search_controllers("Arm hand"))  # グループ名と短名�
 ```
 
 [検索用Python API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)は
-UIを開かずに`Editor`からも使えます。検索だけではMayaの選択やツリーの表示は変わりません。
-ウィンドウの検索欄は次の工程で追加する予定です。
+UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選択やツリーの表示は変わりません。
 
 自動展開前の点滅に対応した`bd_util.ui.MiddleDragReorderTreeWidget`を含むutilを利用してください。
 起動中のMayaでtoolsだけを更新した場合は`bd_tools.reload_package()`、utilも更新した場合は

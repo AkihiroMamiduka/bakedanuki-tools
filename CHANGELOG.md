@@ -246,6 +246,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor`に検索欄を追加しました。Ctrl＋Fで入力を始め、クリアボタンかEscで
+  検索を解除すると、リグごとに元の開閉状態とスクロール位置に戻ります。
+  検索対象は`bd_ctrl_shp_editor/ui.ini`の`preferences/main/search_target`に保存します。
+  検索文字列は保存しません。既存スクリプト、設定、シーンの移行は不要です。
 - `bdCtrlShpEditor`に`Editor.search_controllers()`、`Editor.search_groups()`と検索対象の型
   `SearchTarget`を追加しました。コントローラーの短名と所属グループの階層にまたがる
   AND検索、`parent`による範囲指定、`include_missing=True`での欠損登録の取得に対応します。
