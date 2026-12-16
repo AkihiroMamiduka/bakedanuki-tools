@@ -253,6 +253,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor`に`Editor.shape_states(*items)`を追加しました。Pythonから登録名やグループを
+  指定し、Mayaの選択を変えずに現在の形状、変形可能状態、FocusBoundingBoxの有無を確認できます。
+  工程3-1-1の`bd_util.maya.ctrl_shp`を含む`bakedanuki-util`に更新してください。
+  画面の変更はありません。既存のスクリプト、設定、シーンの移行は不要です。
 - `bdCtrlShpEditor`に「選択」→「全て選択する」（Ctrl＋A）を追加しました。検索条件に従い、
   折りたたんだ枝も含めてツリー順に選択します。コントローラーの表示がOFFのときは、
   表示対象のグループとその配下だけを選択します。登録・解除、グループ操作、展開・折りたたみにも

@@ -14,6 +14,7 @@ from bd_tools.bd_ctrl_shp_editor import (
     MovePreview,
     SearchTarget,
 )
+from bd_util.maya import ctrl_shp
 from bd_util.ui import GroupBox, TreeWidget, qt
 
 editor = bd_ctrl_shp_editor.Editor()
@@ -42,6 +43,12 @@ assert_type(editor.entries()[0].name, str)
 assert_type(editor.entries()[0].exists, bool)
 assert_type(editor.entries()[0].key, object)
 assert_type(editor.controller_names(group, "arm"), tuple[str, ...])
+states = editor.shape_states("hand", group)
+assert_type(states, tuple[ctrl_shp.ShapeState, ...])
+assert_type(states[0].controller_name, str)
+assert_type(states[0].shape_type, str | None)
+assert_type(states[0].deformable, bool | None)
+assert_type(states[0].has_focus_bounding_box, bool)
 assert_type(editor.search_controllers("hand"), tuple[str, ...])
 targets: tuple[SearchTarget, ...] = ("all", "controller", "group")
 for target in targets:
@@ -86,4 +93,8 @@ assert_type(window.controller_tree.selectAll(), None)
 assert_type(window.context_menu(), qt.QMenu)
 assert_type(bd_ctrl_shp_editor.restore(), CtrlShpEditorWindow)
 assert_type(window.editor, Editor)
+assert_type(
+    window.editor.shape_states(*window.selected_controllers()),
+    tuple[ctrl_shp.ShapeState, ...],
+)
 assert_type(bd_ctrl_shp_editor.close(), None)

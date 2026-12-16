@@ -539,10 +539,13 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 
 #### 第3段階のシェイプ操作の分担
 
-今後の[Cubeでの基本操作](bd_ctrl_shp_editor.md#第3段階-cubeでの基本操作)では、
-UI、`Editor`、`bd_util.maya.ctrl_shp`の順に編集要求を渡す設計です。
-Pythonからは`Editor`を直接利用し、ツリーへの登録が不要な場合は`ctrl_shp`だけでも
-シェイプを操作できるようにします。
+[工程3-1-2の照会](bd_ctrl_shp_editor.md#工程3-1-1と3-1-2-既存のシェイプの認識)では、
+`Editor.shape_states(*items)`が`controller_names()`と同じ規則で現在のリグの登録を解決します。
+登録時のハンドルが指すノードを毎回`bd_util.maya.ctrl_shp`に渡し、取得した`ShapeState`を
+そのままタプルで返します。UIやMayaの選択には依存しません。未登録の親はutilから直接照会できます。
+
+今後の[Cubeの編集](bd_ctrl_shp_editor.md#工程3-2と3-3-作成と削除)では、
+UI、`Editor`、`bd_util.maya.ctrl_shp`の順に編集要求を渡します。
 
 - **`bd_util.maya.ctrl_shp`**　形状とノード型の対応、直下の本体とFocusBoundingBoxの判定、
   命名、プラグインのロード、変更の事前確認、作成・置換・削除と設定値の取得・適用を担当します。

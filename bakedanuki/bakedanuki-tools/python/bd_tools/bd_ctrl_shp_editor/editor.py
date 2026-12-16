@@ -1,5 +1,5 @@
 # coding: utf-8
-"""リグごとにコントローラーを登録・整理・検索し、Mayaで選択する。"""
+"""リグごとにコントローラーを登録・整理・検索し、選択やシェイプの照会を行う。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import cast
 
 from maya.api import OpenMaya as om
 
+from bd_util.maya import ctrl_shp
 from bd_util.maya.node import selected_node_names
 
 from ._hierarchy import (
@@ -416,6 +417,22 @@ class Editor:
         return tuple(
             row.name.rpartition(":")[2] for row in self._targets(items)
         )
+
+    def shape_states(
+        self, *items: str | Group
+    ) -> tuple[ctrl_shp.ShapeState, ...]:
+        """現在のリグの登録名やグループから、直下のシェイプの状態を取得する。
+
+        controller_names()と同じ順で重複と欠損を除き、引数なしでは空の
+        タプルを返す。結果のcontroller_nameはネームスペースを含む。
+        未登録の名前や別のリグの項目を指定するとValueErrorを送出する。
+        """
+        # Mayaの現在のネームスペースに影響されないよう登録先の実体を渡す
+        controllers = (
+            cast(om.MObject, self._handles[row].object())
+            for row in self._targets(items)
+        )
+        return ctrl_shp.shape_states(*controllers)
 
     def selected_names(self) -> tuple[str, ...]:
         """Maya選択と対象リグの登録の共通部分を選択順で返す。"""

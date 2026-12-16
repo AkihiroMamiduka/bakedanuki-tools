@@ -199,8 +199,8 @@ OSクリップボードを使うtestが全件実行時に失敗した場合は�
   名前の登録解除、リスト外のノードを選択中の並び替えも対象です。
 - `tests/typecheck/bd_ctrl_shp_editor_contract.py`は、可変長引数、グループの操作、
   `tree_rows()`の親と項目、`MoveConflict`の指定、`MovePreview`の各候補と
-  ロングネーム、コントローラーの登録情報、ウィンドウの
-  `selected_controllers()`で取得する短名のタプルの型を確認します。
+  ロングネーム、コントローラーの登録情報の型を確認します。`selected_controllers()`の
+  短名を展開して`Editor.shape_states()`に渡し、`ShapeState`の各プロパティまで型を辿ります。
 
 ウィンドウではPython APIと同じ登録・解除を確認します。
 先頭の空欄でルート（`:`）を選べることと、`Root`という名前のネームスペースとの切替を確認します。
@@ -249,7 +249,28 @@ util側の`tests/ui/test_middle_drag_reorder_tree.py`では、グループの中
 
 [第3段階「Cubeでの基本操作」](bd_ctrl_shp_editor.md#第3段階-cubeでの基本操作)の工程3-1-1は、
 util側の`tests/maya/ctrl_shp`で既存シェイプの認識を検証しました。
-工程3-1-2以降は次の挙動を検証する予定です。
+
+工程3-1-2の`Editor.shape_states(*items)`は`tests/maya/test_bd_ctrl_shp_editor.py`で
+検証します。実ノードを作成するテストでは、Maya Moduleから`bdUtilNodes`をロードします。
+
+- 個別の登録名と入れ子のグループを重ねて指定し、通常版Cube、変形版Cube、
+  FocusBoundingBox、本体がないjointの照会結果と順序を確認します。
+  照会前後でシーンのノード一覧、Mayaの選択、Undo履歴が変わらないことも確認します。
+- Mayaの相対名モードで別のネームスペースを使用中でも、登録先の同名ノードを照会できること、
+  未登録の名前や別リグの項目を拒否することを確認します。外部でのシェイプ追加、親の改名、
+  削除による欠損、Undoによる復帰は同じ`Editor`から再照会します。
+- 検索中の「全て選択する」でコントローラー行の表示をON／OFFに切り替え、
+  `window.selected_controllers()`を渡したときに選択対象だけが結果に含まれることを確認します。
+
+2026-12-17の工程3-1-2では、Maya 2025／2026／2027で対象テストが各106件通過し、
+Pyrightは各エラー・型警告0件でした。単体テスト284件とBlackの確認も通過しました。
+Maya 2026の`mayapy`では、UIと`bdUtilNodes`を読み込まずにjointを照会できました。
+
+Maya 2025の全件実行では、長い一時パスでのプリセット保存と、Windowsのクリップボードを
+使うテストで失敗しました。`QT_QPA_PLATFORM=offscreen`を指定し、`--basetemp`に
+`build`直下の短い新規パスを指定して再実行すると、全1,037件が通過しました。
+
+工程3-2以降は次の挙動を検証する予定です。
 
 - **Editorの対象と事前確認**　UIを開かずに、別リグの同名コントローラー、既存のCube、
   本体のないjointを用意します。個別指定とグループ指定を重ね、変更予定と実際の結果を

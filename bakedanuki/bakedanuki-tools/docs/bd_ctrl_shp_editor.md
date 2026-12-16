@@ -4,18 +4,18 @@
 リガーがビューポートで形状を試しながら調整し、その設定を別のリグや派生キャラクターにも
 適用できるようにします。
 
-**開発状態（2026-12-17）**　[工程3-1-1](#工程3-1-1と3-1-2-既存のシェイプの認識)で
-utilから既存のシェイプを調べられるようになりました。Editorの画面は
+**開発状態（2026-12-17）**　[工程3-1-2](#工程3-1-1と3-1-2-既存のシェイプの認識)で
+`Editor.shape_states()`から登録済みコントローラーのシェイプを照会できるようになりました。画面は
 [工程2-6-2「全選択とショートカット」](#工程2-6-2-全選択とショートカット)まで実装済みです。
 [配下の一括選択と部分解除](#グループ選択とmayaの同期)や
 [中ボタンドラッグによる移動と並び替え](#工程2-4-移動と並び替え)ができます。
 [移動結果の事前確認と同名グループの処理](#移動結果の事前確認と同名グループの処理)と
 [登録の検索](#工程2-5-検索と展開状態の管理)はUIとPythonの両方から利用できます。
-次は[第3段階「Cubeでの基本操作」](#第3段階-cubeでの基本操作)の工程3-1-2で、登録済みの
-コントローラーを`Editor`から照会できるようにします。
+次は[工程3-2](#工程3-2と3-3-作成と削除)でCubeの作成と事前確認に対応します。
 シーンへの保存は第7段階で扱います。
 
-**更新時の注意**　`bakedanuki-util`も更新してください。`bd_util.ui.MiddleDragReorderTreeWidget`には、
+**更新時の注意**　工程3-1-1の`bd_util.maya.ctrl_shp`を含む`bakedanuki-util`が必要です。
+`bd_util.ui.MiddleDragReorderTreeWidget`には、
 自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。
 `GroupBox`、`TreeReorderRequest`、`add_menu_section`、`confirm_items_near`、
 `exec_dialog_near()`の`track_child_messages`引数も利用します。
@@ -207,6 +207,7 @@ editor.select_controllers(arm)
 | `children(parent=arm)` | 直下の`Group`と`ControllerEntry`を並び順どおりにタプルで取得。欠損行も含む |
 | `tree_rows()` | 現在のリグの全行を`(直上の親, 項目)`の組としてツリー順にタプルで取得。親は`Group`または最上位を表す`None`、項目は`Group`または`ControllerEntry` |
 | `controller_names(*items)` | 指定順に有効な短名を取得。グループ配下はツリー順にたどり、重複と欠損を除外 |
+| `shape_states(*items)` | `controller_names()`と同じ対象・順序で[現在のシェイプを照会](#工程3-1-1と3-1-2-既存のシェイプの認識) |
 | `select_controllers(*items)` | 指定した項目からコントローラーを重複なくMayaで選択。引数なしで選択を解除 |
 
 `parent`は省略すると最上位を指します。`*items`にはコントローラー名と`Group`を混在させられます。
@@ -828,26 +829,12 @@ FocusBoundingBoxの全候補は`state.focus_bounding_boxes`です。
 `state.main_shape`と`state.focus_bounding_box`は該当なしで`None`、同じ役割が複数あれば
 `ValueError`になります。照会でシーン、選択、Undo履歴は変わりません。
 
-**工程3-1-2（予定）**　`Editor`から登録名やグループを指定して同じ情報を取得できるようにします。
-登録時に既存のshapeを改名したり、作り直したりしません。以下は後続工程の編集方針を含みます。
+**工程3-1-2（実装済み）**　`Editor.shape_states(*items)`は現在のリグの登録済みコントローラーを
+照会し、`bd_util.maya.ctrl_shp.ShapeState`のタプルを返します。呼び出すたびに登録先のノードの
+直下を調べ、シーン、選択、Undo履歴は変えません。
 
-| 直下にあるshape | 認識する状態 | 第3段階の扱い |
-| --- | --- | --- |
-| なし、または`nurbsCurve`・`bdCtrlShp_Gallery`のみ | 本体なし | 既存の子を残してCubeを追加可能 |
-| 通常版Cubeが1つ | `Cube` | 同型を再利用。`None`で削除可能 |
-| `bdCtrlShp_DeformableCube` | `Cube`、変形可能 | 変形版を維持し、変更を制限 |
-| `bdCtrlShp_Sphere`など別の個別形状 | 実際の形状名 | 既存の本体を維持し、変更を制限 |
-| 本体が複数 | 構成エラー | 対象と理由を示して変更を中止 |
-
-FocusBoundingBoxは本体とは別に識別します。FocusBoundingBoxや未対応の外部接続を
-失う操作は、復元に対応するまで中止します。[本体と補助シェイプを一緒に削除する仕様](#即時適用)は
-第5段階で扱います。
-
-### 工程3-2と3-3 作成と削除
-
-以下は`Editor`のPython API案です。対象は可変長位置引数で受け取り、登録名と`Group`を
-混在させられます。`shape_type`は指定必須のキーワード引数とし、省略による誤削除を防ぎます。
-例では`Rig`に既存の肩・肘・手のコントローラーがあるとします。
+例えば`Rig`に肩・肘・手がある場合、手を先に指定してから腕全体を渡すと、手・肩・肘の順で
+1件ずつ取得できます。`state.controller_name`は`Rig:L_hand_ctrl`のようにネームスペースを含みます。
 
 ```python
 from bd_tools import bd_ctrl_shp_editor
@@ -858,7 +845,43 @@ arm = editor.create_group("Arm")
 ctrls = ("L_shoulder_ctrl", "L_elbow_ctrl", "L_hand_ctrl")
 editor.add_controllers(*ctrls, parent=arm)
 
-states = editor.shape_states(*ctrls)
+for state in editor.shape_states("L_hand_ctrl", arm):
+    print(state.controller_name, state.has_focus_bounding_box)
+    if len(state.main_shapes) > 1:
+        print("本体が複数あります", state.main_shapes)
+    else:
+        print(state.shape_type, state.deformable)
+```
+
+- 短名、同じリグのネームスペース付き名、`Group`を混在させられます。`controller_names()`と
+  同じく指定順、グループ配下はツリー順で、重複と欠損を除きます。引数なしなら`()`です。
+  未登録の名前や別のリグの項目を指定すると`ValueError`になります。
+- 本体がないコントローラーも結果に含まれ、`shape_type`と`deformable`は`None`です。
+  本体が複数あると、この2項目を読むときに`ValueError`になるため、例では先に候補数を確認しています。
+- `Group`を渡すと検索や部分解除にかかわらず配下全体が対象です。ツリーで選択中の対象に
+  限るには、`window.editor.shape_states(*window.selected_controllers())`を使います。
+
+以下の表の「第3段階の扱い」は後続工程での編集方針です。
+
+| 直下にあるshape | 認識する状態 | 第3段階の扱い |
+| --- | --- | --- |
+| なし、または`nurbsCurve`・`bdCtrlShp_Gallery`のみ | 本体なし | 既存の子を残してCubeを追加可能 |
+| 通常版Cubeが1つ | `Cube` | 同型を再利用。`None`で削除可能 |
+| `bdCtrlShp_DeformableCube` | `Cube`、変形可能 | 変形版を維持し、変更を制限 |
+| `bdCtrlShp_Sphere`など別の個別形状 | 実際の形状名 | 既存の本体を維持し、変更を制限 |
+| 本体が複数 | `main_shapes`に全候補を保持 | 構成エラーとして対象と理由を示し、変更を中止 |
+
+FocusBoundingBoxは本体とは別に識別します。FocusBoundingBoxや未対応の外部接続を
+失う操作は、復元に対応するまで中止します。[本体と補助シェイプを一緒に削除する仕様](#即時適用)は
+第5段階で扱います。
+
+### 工程3-2と3-3 作成と削除
+
+以下は上の照会例に続く`Editor`のPython API案です（未実装）。対象は可変長位置引数で受け取り、
+登録名と`Group`を混在させられます。`shape_type`は指定必須のキーワード引数とし、
+省略による誤削除を防ぎます。
+
+```python
 preview = editor.preview_shape(arm, shape_type="Cube")
 editor.set_shape(arm, shape_type="Cube")
 editor.set_shape(arm, shape_type=None)

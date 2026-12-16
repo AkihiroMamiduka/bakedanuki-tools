@@ -1,5 +1,5 @@
 # coding: utf-8
-"""コントローラーのグループ管理、検索、双方向選択、シーン変更への追従を検証する。"""
+"""コントローラーの整理、検索、選択の同期、シェイプの照会を検証する。"""
 
 from __future__ import annotations
 
@@ -229,6 +229,96 @@ def test_editor_namespace_and_selection() -> None:
     assert [row.name for row in editor.entries()] == ["arm"]
     editor.set_namespace(":")
     assert [row.name for row in editor.entries()] == ["arm", "hand"]
+
+
+def test_editor_shape_states_follow_registered_targets() -> None:
+    """登録名とグループを混在させ、重複を除いた順で直下の状態を取得する。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("bdCtrlShp_Cube", name="custom", parent="arm")
+    cmds.createNode("bdCtrlShp_DeformableCube", parent="hand")
+    cmds.createNode("bdCtrlShp_FocusBoundingBox", parent="hand")
+    cmds.createNode("joint", name="finger")
+    editor = Editor()
+    arm = editor.create_group("Arm")
+    editor.add_controllers("arm", parent=arm)
+    hand = editor.create_group("Hand", parent=arm)
+    editor.add_controllers("hand", "finger", parent=hand)
+
+    # Mayaで選択中の別リグに影響せず、本体のないjointも結果に含める
+    cmds.select("Rig:arm", replace=True)
+    before = cmds.ls(long=True)
+    cmds.flushUndo()
+    assert editor.shape_states() == ()
+    states = editor.shape_states("hand", arm, hand, "arm")
+    assert tuple(state.controller_name for state in states) == (
+        "hand",
+        "arm",
+        "finger",
+    )
+    flex, cube, empty = states
+    assert flex.shape_type == "Cube" and flex.deformable is True
+    assert flex.has_focus_bounding_box
+    assert cube.shape_type == "Cube" and cube.deformable is False
+    assert cube.main_shape is not None and cube.main_shape.name == "custom"
+    assert not cube.has_focus_bounding_box
+    assert empty.shape_type is empty.deformable is None
+    assert cmds.ls(long=True) == before
+    assert cmds.ls(selection=True) == ["Rig:arm"]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_editor_shape_states_use_registered_namespace() -> None:
+    """Mayaの現在の名前空間と相対名モードにかかわらず登録先を照会する。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("bdCtrlShp_Sphere", parent="Rig:Sub:arm")
+    editor = Editor()
+    editor.add_controllers("arm")
+    root = editor.group_items("arm")
+    editor.set_namespace("Rig:Sub")
+    editor.add_controllers("arm")
+
+    # ルート、親リグ、子リグに同じ短名のtransformが存在する
+    cmds.namespace(setNamespace=":Rig")
+    try:
+        cmds.namespace(relativeNames=True)
+        (state,) = editor.shape_states("arm", "Rig:Sub:arm")
+        assert state.controller_name == "Rig:Sub:arm"
+        assert state.shape_type == "Sphere"
+        with pytest.raises(ValueError):
+            editor.shape_states(root)
+        with pytest.raises(ValueError):
+            editor.shape_states("Rig:arm")
+    finally:
+        cmds.namespace(relativeNames=False)
+        cmds.namespace(setNamespace=":")
+
+    editor.set_namespace(":")
+    assert editor.shape_states(root)[0].shape_type is None
+    with pytest.raises(ValueError):
+        editor.shape_states("hand")
+
+
+def test_editor_shape_states_follow_scene_changes() -> None:
+    """外部でのシェイプ追加、親の改名、削除、Undoを再登録なしで反映する。"""
+    editor = Editor()
+    group = editor.create_group("Body")
+    editor.add_controllers("arm", parent=group)
+    assert editor.shape_states(group)[0].shape_type is None
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("bdCtrlShp_Cube", parent="arm")
+    cmds.rename("arm", "upperArm")
+    (state,) = editor.shape_states(group, "upperArm")
+    assert state.controller_name == "upperArm" and state.shape_type == "Cube"
+
+    # 欠損した登録は飛ばし、Undoで戻った実体を再び照会する
+    cmds.delete("upperArm")
+    assert editor.shape_states("upperArm", group) == ()
+    cmds.undo()
+    assert editor.shape_states(group)[0].shape_type == "Cube"
+    cmds.undo()
+    assert editor.shape_states(group)[0].controller_name == "arm"
+    cmds.undo()
+    assert editor.shape_states("arm")[0].shape_type is None
 
 
 def test_editor_search_uses_tree_order_without_changing_maya() -> None:
@@ -1667,6 +1757,8 @@ def test_tree_select_all_filtered(
     _trigger(window, _SELECT_ALL)
     names = ("arm", "armLoose") if show else ("arm",)
     _assert_synced(window, *names)
+    states = window.editor.shape_states(*window.selected_controllers())
+    assert tuple(state.controller_name for state in states) == names
     assert not tree.topLevelItem(0).isExpanded()
     assert tree.selection() == ((root, "armLoose") if show else (root,))
 
