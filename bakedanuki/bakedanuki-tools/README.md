@@ -138,14 +138,16 @@ Mayaでもコントローラーを一括選択できます。Ctrlクリックで
 「全て」「コントローラー」「グループ」から対象を選んで絞り込めます。
 検索中は条件に合うコントローラーに限り、[ツリーとMayaの選択を同期](docs/bd_ctrl_shp_editor.md#2-5-3-選択の復元とmayaとの同期)します。
 検索しただけなら解除時に元の選択順まで戻り、選び直した場合はその選択が残ります。
-登録やグループの整理を行うときは、クリアボタンか**Esc**で検索を解除してください。
-リグごとに検索前の開閉状態とスクロール位置に戻ります。
+クリアボタンか**Esc**で検索を解除すると、リグごとに検索前の開閉状態とスクロール位置に戻ります。
+検索中も登録・登録解除、[グループの作成・改名と中ボタンドラッグ](docs/bd_ctrl_shp_editor.md#2-5-4-検索中のグループ操作と移動)ができます。
+グループ自体を移動すると、検索で隠れている子も一緒に移ります。
 
 [検索用Python API](docs/bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)では、
 `Editor.search_controllers()`で登録済みのコントローラーを、`Editor.search_groups()`で
 グループをツリー順に取得できます。
 
-自動展開前の点滅に対応した`bd_util.ui.MiddleDragReorderTreeWidget`を含むutilを利用してください。
+`bakedanuki-util`も更新してください。`bd_util.ui.MiddleDragReorderTreeWidget`には、
+自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。
 `TreeReorderRequest`、`add_menu_section`、`confirm_items_near`、
 `exec_dialog_near`（`track_child_messages`対応版）も利用します。
 起動中のMayaでは、toolsだけを更新した場合は`bd_tools.reload_package()`、

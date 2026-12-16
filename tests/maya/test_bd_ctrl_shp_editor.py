@@ -1667,7 +1667,7 @@ def test_tree_search_filters_existing_rows(
     _events()
     assert combo.width() == widths[0] and field.width() > widths[1]
 
-    # 全語が一致する手と祖先だけを表示し、整理操作は保留する
+    # 全語が一致する手と祖先だけを表示し、選択なしの作成は無効にする
     field.setText("HAND body")
     assert root.isExpanded() and branch.isExpanded()
     assert not branch.child(0).isHidden() and branch.child(1).isHidden()
@@ -1732,36 +1732,181 @@ def test_tree_search_empty_message_and_keys(
     assert cmds.ls(selection=True) == ["arm"]
 
 
-def test_tree_search_blocks_structural_edits(
+def test_tree_search_registration_and_actions(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """検索中はボタンやメニューのほか、直接の改名と中ドラッグも保留する。"""
+    """検索中もグループへの登録を許可し、解除や空グループ整理を制限する。"""
     tree = window.controller_tree
-    group = window.editor.create_group("Arm")
-    window.editor.add_controllers("arm", "hand", parent=group)
+    editor = window.editor
+    group = editor.create_group("Body")
+    editor.add_controllers("arm", parent=group)
+    editor.create_group("Empty")
+    cmds.select("hand", replace=True)
     window.refresh()
-    root = tree.topLevelItem(0)
-    window.search_edit.setText("Arm")
-    _click_row(tree, root, qt.Qt.MouseButton.RightButton)
+    window.search_edit.setText("arm")
+    assert not window.group_button.isEnabled()
+    assert not _menu_actions(window)["グループ/作成"].isEnabled()
+
+    # 右クリックで親を指定し、検索条件に合わないjointもその中に登録する
+    _click_row(tree, tree.topLevelItem(0), qt.Qt.MouseButton.RightButton)
     actions = _menu_actions(window)
-    assert all(
-        action.isEnabled() == name.startswith("展開/")
-        for name, action in actions.items()
-    )
-    assert not window.add_button.isEnabled()
+    assert window.add_button.isEnabled() and window.group_button.isEnabled()
+    assert actions["グループ/作成"].isEnabled()
+    assert actions["グループ/名前の変更"].isEnabled()
+    assert not actions["グループ/解除"].isEnabled()
+    assert not actions["空グループ/子に作成"].isEnabled()
+    assert not actions[_REMOVE_EMPTY].isEnabled()
+    assert not window.remove_button.isEnabled()
+    assert not actions["コントローラー/解除"].isEnabled()
+    _trigger(window, "コントローラー/登録")
+    assert editor.controller_names(group) == ("arm", "hand")
+    assert tree.topLevelItem(0).child(1).isHidden()
+    assert not _menu_actions(window)["コントローラー/登録"].isEnabled()
+    assert cmds.ls(selection=True) == ["hand"]
+
+    _press(tree, qt.Qt.Key.Key_Escape)
+    assert not tree.topLevelItem(0).child(1).isHidden()
+    assert _menu_actions(window)[_REMOVE_EMPTY].isEnabled()
+
+
+def test_tree_search_unregisters_only_visible_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """登録解除の成功後は、検索前に選んでいた非表示の登録を選び直さない。"""
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    window.search_edit.setText("arm")
+    assert window.remove_button.isEnabled()
+    assert _menu_actions(window)["コントローラー/解除"].isEnabled()
+    window.remove_button.click()
+    assert window.editor.entries() == (ControllerEntry("hand", True),)
+    assert not window.remove_button.isEnabled()
+    window.search_edit.clear()
+    _events()
+    assert not window.controller_tree.selectedItems()
+    assert window.selected_controllers() == ()
+    assert cmds.ls(selection=True) == ["arm", "hand"]
+
+
+def test_tree_search_groups_the_whole_selected_branch(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択した親は隠れた子も一緒にまとめ、編集対象は一致する子だけに保つ。"""
+    editor = window.editor
+    arm = editor.create_group("Arm")
+    editor.add_controllers("arm", "hand", parent=arm)
+    window.refresh()
+    tree = window.controller_tree
+    window.search_edit.setText("hand")
+    _click_row(tree, tree.topLevelItem(0))
+    window.group_button.click()
+    _commit_name(tree, "Body")
+    (body,) = editor.children()
+    assert isinstance(body, Group) and body.name == "Body"
+    assert editor.children(parent=body) == (arm,)
+    assert editor.controller_names(body) == ("arm", "hand")
+    assert tree.selection() == (body,)
+    _assert_synced(window, "hand")
+    window.search_edit.clear()
+    _assert_synced(window, "hand")
+
+
+@pytest.mark.parametrize("cancel", (False, True))
+def test_tree_search_shows_new_group_until_edit_ends(
+    window: CtrlShpEditorWindow, cancel: bool
+) -> None:
+    """共通の親にまとめて条件から外れた枝も、名前の確定や取消までは表示する。"""
+    editor = window.editor
+    body = editor.create_group("Body")
+    left = editor.create_group("ArmL", parent=body)
+    right = editor.create_group("ArmR", parent=body)
+    cmds.createNode("transform", name="otherHand", skipSelect=True)
+    editor.add_controllers("hand", parent=left)
+    editor.add_controllers("otherHand", parent=right)
+    window.refresh()
+    tree = window.controller_tree
+    window.search_edit.setText("arm hand")
+    root = tree.topLevelItem(0)
+    _click_row(tree, root.child(0).child(0))
+    _click_row(tree, root.child(1).child(0), modifiers=_CTRL)
+    _trigger(window, "グループ/作成")
+
+    # 移動後の既定名では祖先にも一致行がないため、入力中だけ経路を開く
+    wrapper = editor.children(parent=body)[0]
+    assert isinstance(wrapper, Group) and wrapper.name == "Group"
+    assert editor.controller_names(wrapper) == ("hand", "otherHand")
+    root = tree.topLevelItem(0)
+    assert not root.isHidden() and root.isExpanded()
+    assert not root.child(0).isHidden()
+    field = tree.findChild(qt.QLineEdit)
+    assert isinstance(field, qt.QLineEdit) and field.isVisible()
+    field.setText("BothArms")
+    _press(field, qt.Qt.Key.Key_Escape if cancel else qt.Qt.Key.Key_Return)
+
+    # Escは入力だけを破棄し、新しい親は既定名で残す
+    assert window.search_edit.text() == "arm hand"
+    assert wrapper.name == ("Group" if cancel else "BothArms")
+    assert tree.topLevelItem(0).isHidden() == cancel
+    assert tree.topLevelItem(0).child(0).isHidden() == cancel
+    assert window.group_button.isEnabled() != cancel
+    window.search_edit.clear()
+    assert tree.selection() == (() if cancel else (wrapper,))
+    assert cmds.ls(selection=True) == ["hand", "otherHand"]
+
+
+def test_tree_search_rename_checks_hidden_siblings(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """非表示の兄弟との重複は拒否し、改名が成功したら検索条件を再適用する。"""
+    tree = window.controller_tree
+    arm = window.editor.create_group("Arm")
+    window.editor.create_group("Leg")
+    window.refresh()
+    window.search_edit.setText("Arm")
+    _click_row(tree, tree.topLevelItem(0))
+    _press(tree, qt.Qt.Key.Key_F2)
+    _commit_name(tree, "Leg")
+    assert arm.name == "Arm" and not tree.topLevelItem(0).isHidden()
+    _trigger(window, "グループ/名前の変更")
+    _commit_name(tree, "Upper")
+    assert arm.name == "Upper" and tree.topLevelItem(0).isHidden()
+    assert window.search_edit.text() == "Arm"
     _press(tree, qt.Qt.Key.Key_F2)
     assert tree.findChild(qt.QLineEdit) is None
-    _drag_row(
-        tree, root.child(0), tree.visualItemRect(root.child(1)).bottomLeft()
-    )
-    assert window.editor.controller_names(group) == ("arm", "hand")
+    window.search_edit.clear()
+    assert not tree.selection()
+    window.search_edit.setText("Upper")
+    _click_row(tree, tree.topLevelItem(0), double=True)
+    _commit_name(tree, "UpperArm")
+    assert arm.name == "UpperArm" and not tree.topLevelItem(0).isHidden()
 
-    # ツリー側のEscで解除すると直接編集も有効になる
-    _press(tree, qt.Qt.Key.Key_Escape)
-    assert not window.search_edit.text() and window.add_button.isEnabled()
+
+def test_tree_search_commits_selection_only_on_actual_edit(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """重複登録と改名失敗では隠れた選択を維持し、改名成功時だけ確定する。"""
+    tree = window.controller_tree
+    group = window.editor.create_group("Body")
+    window.editor.add_controllers("arm", "hand", parent=group)
+    window.editor.create_group("Leg")
+    window.refresh()
+    _click_row(tree, tree.topLevelItem(0))
+    window.search_edit.setText("hand")
+    window.add_button.click()
+    _press(tree, qt.Qt.Key.Key_F2)
+    _commit_name(tree, "Leg")
+    window.search_edit.clear()
+    assert group.name == "Body" and tree.selection() == (group,)
+    _assert_synced(window, "arm", "hand")
+
+    window.search_edit.setText("hand")
     _press(tree, qt.Qt.Key.Key_F2)
     _commit_name(tree, "Upper")
-    assert group.name == "Upper"
+    window.search_edit.clear()
+    assert group.name == "Upper" and tree.selection() == (group,)
+    assert window.selected_controllers() == ("hand",)
+    assert cmds.ls(selection=True) == ["arm", "hand"]
 
 
 def test_tree_search_only_target_persists(window: CtrlShpEditorWindow) -> None:
@@ -1903,6 +2048,186 @@ def _register_search_arms(window: CtrlShpEditorWindow) -> Group:
             window.editor.add_controllers(name, parent=arm)
     window.refresh()
     return arm
+
+
+@pytest.mark.parametrize("upper_edge", (False, True))
+def test_tree_search_inserts_before_next_visible_sibling(
+    window: CtrlShpEditorWindow, upper_edge: bool
+) -> None:
+    """同じ挿入線なら、どちらの行を指しても隠れた右肩の直後に置く。"""
+    arm = _register_search_arms(window)
+    tree = window.controller_tree
+    cmds.select("R_hand", "L_hand", replace=True)
+    window.refresh()
+    window.search_edit.setText("L_")
+    root = tree.topLevelItem(0)
+    point = (
+        tree.visualItemRect(root.child(2)).topLeft()
+        if upper_edge
+        else tree.visualItemRect(root.child(0)).bottomLeft()
+    )
+    _drag_row(tree, root.child(4), point)
+    assert window.editor.controller_names(arm) == (
+        "L_shoulder",
+        "R_shoulder",
+        "L_hand",
+        "L_elbow",
+        "R_elbow",
+        "R_hand",
+    )
+    assert window.search_edit.text() == "L_"
+    window.search_edit.clear()
+    assert window.selected_controllers() == ("L_hand",)
+    assert cmds.ls(selection=True) == ["R_hand", "L_hand"]
+
+
+def test_tree_search_cancel_and_noop_preserve_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """非表示行だけを越える移動とEscによる中止では、検索前の選択を復元する。"""
+    arm = _register_search_arms(window)
+    tree = window.controller_tree
+    before = window.editor.controller_names(arm)
+    cmds.select("R_hand", "L_shoulder", replace=True)
+    window.refresh()
+    window.search_edit.setText("L_")
+    root = tree.topLevelItem(0)
+    _drag_row(
+        tree, root.child(0), tree.visualItemRect(root.child(2)).topLeft()
+    )
+    assert window.editor.controller_names(arm) == before
+    end = tree.visualItemRect(root.child(4)).bottomLeft()
+    _drag_row(
+        tree,
+        root.child(0),
+        end,
+        before_release=lambda: _press(tree, qt.Qt.Key.Key_Escape),
+    )
+    assert window.editor.controller_names(arm) == before
+    assert window.search_edit.text() == "L_"
+    window.search_edit.clear()
+    _assert_synced(window, "R_hand", "L_shoulder")
+
+    # 最後の表示行の下は非表示の右手も含めた末尾
+    window.search_edit.setText("L_")
+    _drag_row(tree, root.child(0), end)
+    assert window.editor.controller_names(arm) == (*before[1:], before[0])
+
+
+def test_tree_search_keeps_drop_target_closed_on_new_matches(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """移動先の名前で子が新しく一致しても、すぐにドロップした親は開かない。"""
+    editor = window.editor
+    source = editor.create_group("Body")
+    editor.add_controllers("arm", "hand", parent=source)
+    target = editor.create_group("Arm")
+    editor.create_group("L", parent=target)
+    window.refresh()
+    window.search_edit.setText("arm")
+    tree = window.controller_tree
+    branch = tree.topLevelItem(0)
+    assert branch.child(1).isHidden()
+    _click_row(tree, branch)
+    destination = tree.topLevelItem(1)
+    destination.setExpanded(False)
+    _drag_row(tree, branch, tree.visualItemRect(destination).center())
+    assert source.long_name == "Arm / Body"
+    destination = tree.topLevelItem(0)
+    assert not destination.isExpanded()
+    assert not destination.child(1).child(1).isHidden()
+    _assert_synced(window, "arm")
+
+
+def test_tree_search_drop_outside_matching_parent(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """親の名前で一致していた子を移すと、再検索で表示と選択から外れる。"""
+    editor = window.editor
+    arm = editor.create_group("Arm")
+    target = editor.create_group("Target")
+    sibling = editor.create_group("Arm", parent=target)
+    editor.add_controllers("hand", parent=arm)
+    editor.add_controllers("arm", parent=target)
+    window.refresh()
+    window.search_target_combo.setCurrentIndex(2)
+    window.search_edit.setText("Arm")
+    tree = window.controller_tree
+    hand = tree.topLevelItem(0).child(0)
+    _click_row(tree, hand)
+    _drag_row(tree, hand, tree.visualItemRect(tree.topLevelItem(1)).center())
+    assert editor.children(parent=target) == (
+        sibling,
+        ControllerEntry("arm", True),
+        ControllerEntry("hand", True),
+    )
+    assert tree.topLevelItem(1).child(2).isHidden()
+    assert not window.remove_button.isEnabled()
+    window.search_edit.clear()
+    assert not window.selected_controllers()
+    assert cmds.ls(selection=True) == ["hand"]
+
+
+@pytest.mark.parametrize("choice", ("rename", "merge", None))
+def test_tree_search_move_checks_hidden_conflicts(
+    window: CtrlShpEditorWindow,
+    monkeypatch: pytest.MonkeyPatch,
+    choice: MoveConflict | None,
+) -> None:
+    """隠れた同名グループも再帰的に確認し、移動の成否に合わせて選択を保つ。"""
+    editor = window.editor
+    for name in ("L_hand", "L_foot"):
+        cmds.createNode("transform", name=name, skipSelect=True)
+    source = editor.create_group("Source")
+    arm = editor.create_group("Arm", parent=source)
+    editor.add_controllers("L_hand", parent=arm)
+    right = editor.create_group("R", parent=arm)
+    editor.add_controllers("hand", parent=right)
+    target = editor.create_group("Target")
+    editor.add_controllers("L_foot", parent=target)
+    existing = editor.create_group("Arm", parent=target)
+    existing_right = editor.create_group("R", parent=existing)
+    editor.add_controllers("arm", parent=existing_right)
+    cmds.select("hand", "L_foot", replace=True)
+    window.refresh()
+    window.search_target_combo.setCurrentIndex(1)
+    window.search_edit.setText("L_")
+    tree = window.controller_tree
+    branch = tree.topLevelItem(0).child(0)
+    destination = tree.topLevelItem(1)
+    assert branch.child(1).isHidden() and destination.child(1).isHidden()
+    dialogs: list[MovePreview] = []
+
+    def choose(
+        parent: qt.QWidget, preview: MovePreview
+    ) -> MoveConflict | None:
+        """同名の確認で提示された移動先を記録する。"""
+        dialogs.append(preview)
+        return choice
+
+    monkeypatch.setattr(editor_window, "choose_move_conflict", choose)
+    _drag_row(tree, branch, tree.visualItemRect(destination).center())
+    (preview,) = dialogs
+    assert preview.renames == (GroupMove("Source / Arm", "Target / Arm1"),)
+    assert preview.merges == (
+        GroupMove("Source / Arm", "Target / Arm"),
+        GroupMove("Source / Arm / R", "Target / Arm / R"),
+    )
+    assert tree.topLevelItem(0).isHidden() == (choice is not None)
+    window.search_edit.clear()
+    assert cmds.ls(selection=True) == ["hand", "L_foot"]
+    if choice is None:
+        assert editor.children(parent=source) == (arm,)
+        assert window.selected_controllers() == ("hand", "L_foot")
+        return
+    assert window.selected_controllers() == ("L_foot",)
+    assert editor.children(parent=source) == ()
+    if choice == "rename":
+        assert arm.long_name == "Target / Arm1"
+        assert editor.controller_names(arm) == ("L_hand", "hand")
+    else:
+        assert editor.controller_names(existing_right) == ("arm", "hand")
+        assert editor.controller_names(existing) == ("arm", "hand", "L_hand")
 
 
 def test_tree_search_restores_partial_selection_in_order(

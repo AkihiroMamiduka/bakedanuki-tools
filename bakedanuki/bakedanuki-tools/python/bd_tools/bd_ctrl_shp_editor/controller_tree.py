@@ -132,6 +132,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self._query = ""
         self._target: SearchTarget = "all"
         self._matches: set[object] = set()
+        self._new_group: Group | None = None
         # 0件の案内をツリーの行やマウス操作の対象に含めない
         self._empty = qt.QLabel(self.viewport())
         self._empty.setObjectName("search_empty_message")
@@ -146,6 +147,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self._changed_on_click = False
         self.itemSelectionChanged.connect(self._selection_changed)
         self.itemClicked.connect(self._clicked)
+        self.itemDelegate().closeEditor.connect(self._end_group_edit)
 
     def resizeEvent(self, event: qt.QtGui.QResizeEvent) -> None:
         """検索結果が空の場合も案内を表示領域の中央に保つ。"""
@@ -200,16 +202,12 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         try:
             if not self.is_searching:
                 self._views[self._namespace] = self._view_state()
-                self.setEditTriggers(
-                    qt.QAbstractItemView.EditTrigger.NoEditTriggers
-                )
             self._query, self._target = query, target
             if self.is_searching:
                 self._filter_rows(restart=True)
                 return
 
             # 検索中に増えたグループは、通常の新規作成と同じく展開する
-            self.setEditTriggers(_GROUP_EDIT_TRIGGERS)
             self._empty.hide()
             self._matches.clear()
             view = self._views.pop(self._namespace, _ViewState())
@@ -237,6 +235,10 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         visible = matches.copy()
         reveal = matches.copy() if restart else matches - self._matches
         self._matches = matches
+        # 共通の親へ移した結果、初期名で一致しなくても名前の入力先を残す
+        if self._new_group is not None:
+            visible.add(self._new_group)
+            reveal.add(self._new_group)
 
         # 子から親へ一度たどり、同じ祖先を一致行ごとに探し直さない
         for parent, key in reversed(self._layout):
@@ -252,7 +254,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 row.setExpanded(True)
 
         self._empty.setText(_EMPTY_MESSAGES[self._target])
-        self._empty.setVisible(not matches)
+        self._empty.setVisible(not visible)
         self._apply_selection()
         if restart:
             self.verticalScrollBar().setValue(0)
@@ -261,9 +263,6 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         """中ボタンは移動に使い、右クリックはMayaの選択に書き戻さない。"""
         # 中ボタンの解放は基底クラスが追跡するため、選択用の状態を変更しない
         if event.button() == qt.Qt.MouseButton.MiddleButton:
-            if self.is_searching:
-                event.accept()
-                return
             super().mousePressEvent(event)
             return
         self._changed_on_click = False
@@ -286,6 +285,13 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
     def keyPressEvent(self, event: qt.QtGui.QKeyEvent) -> None:
         """キーボードでの範囲選択と個別の追加・解除を区別する。"""
+        # 検索前の現在行が隠れているときは、その行をF2で編集しない
+        if self.is_searching and event.key() == qt.Qt.Key.Key_F2:
+            group = self.single_group()
+            if group is not None:
+                self.edit_group(group)
+            event.accept()
+            return
         self._modifiers = event.modifiers()
         try:
             super().keyPressEvent(event)
@@ -324,11 +330,14 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         finally:
             self.blockSignals(blocked)
 
-    def _selection_changed(self) -> None:
-        """Ctrl操作では変化した枝だけを更新し、他の枝で外した行を維持する。"""
-        # 選択を確定する時点で、検索に隠れていた以前の選択を引き継がない
+    def _commit_search_selection(self) -> None:
+        """選択や編集を確定した時点で、検索で隠れていた以前の選択を外す。"""
         if self.is_searching:
             self._selected = dict(self._available_selection())
+
+    def _selection_changed(self) -> None:
+        """Ctrl操作では変化した枝だけを更新し、他の枝で外した行を維持する。"""
+        self._commit_search_selection()
         keys = {
             _key(row.entry)
             for row in self.selectedItems()
@@ -376,9 +385,9 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             # 配下を全て外した親も再クリックで選び直せる
             self._selected = self._branches({group})
             self._apply_selection()
-        elif self.is_searching:
+        else:
             # 1件だけが表示されている状態の再クリックも新しい選択として扱う
-            self._selected = dict(self._available_selection())
+            self._commit_search_selection()
         if self.selected_controllers():
             self.selection_requested.emit()
 
@@ -454,11 +463,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     def can_reorder(self, request: TreeReorderRequest) -> bool:
         """同名グループの処理を選べる位置も含め、移動で構成が変わるか返す。"""
         editor = self._editor
-        if (
-            self.is_searching
-            or editor is None
-            or editor.namespace != self._namespace
-        ):
+        if editor is None or editor.namespace != self._namespace:
             return False
         try:
             items, parent = self._move_arguments(request)
@@ -476,11 +481,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     ) -> MoveConflict | None:
         """同名の解決に成功したときだけ処理方法を返し、通常移動や中止時はNoneを返す。"""
         editor = self._editor
-        if (
-            self.is_searching
-            or editor is None
-            or editor.namespace != self._namespace
-        ):
+        if editor is None or editor.namespace != self._namespace:
             self.cancel_reorder()
             return None
         items, parent = self._move_arguments(request)
@@ -498,6 +499,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         preview = editor.preview_move(*items, parent=parent, index=index)
         if preview.has_conflicts:
             namespace = editor.namespace
+            search = self._query, self._target
             before = _row_state(rows)
             choice = choose(preview)
             if not qt.isValid(self):
@@ -509,6 +511,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 editor is not self._editor
                 or namespace != self._namespace
                 or namespace != editor.namespace
+                or search != (self._query, self._target)
                 or before != _row_state(editor.tree_rows())
             ):
                 raise ValueError(
@@ -521,11 +524,17 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         editor.move_items(
             *items, parent=parent, index=index, conflict=choice or "error"
         )
-        self.sync(editor, merged=choice == "merge")
+        self.sync(editor, edited=True, merged=choice == "merge")
 
-        # 元の行が親より上から消えても、展開矢印をカーソルの近くに残す
         if top is not None and parent is not None:
-            rect = self.visualItemRect(self._rows[parent])
+            # 移動先の名前で新たに一致した子があっても、閉じた親へのドロップを優先する
+            target = self._rows[parent]
+            target.setExpanded(False)
+            rect = self.visualItemRect(target)
+            if not rect.isValid():
+                return choice
+
+            # 元の行が親より上から消えても、展開矢印をカーソルの近くに残す
             delta = rect.top() - top
             if (
                 self.verticalScrollMode()
@@ -564,6 +573,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 self._views[self._namespace] = view
                 view = self._views.pop(namespace, _ViewState())
         self._namespace = namespace
+        self._new_group = None
         self.clear()
         self._rows.clear()
 
@@ -608,7 +618,9 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         else:
             self.verticalScrollBar().setValue(view.scroll)
 
-    def sync(self, editor: Editor, *, merged: bool = False) -> None:
+    def sync(
+        self, editor: Editor, *, edited: bool = False, merged: bool = False
+    ) -> None:
         """所属と表示名を更新し、統合では移動元の選択を残る行に引き継ぐ。"""
         self._editor = editor
         rows = editor.tree_rows()
@@ -616,6 +628,9 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         blocked = self.blockSignals(True)
         try:
             if self._namespace != editor.namespace or layout != self._layout:
+                # 登録や移動が成立したときだけ、変更前後の表示範囲で選択を確定する
+                if edited:
+                    self._commit_search_selection()
                 # 統合で選択中の親が消えた枝だけ、最上位に残った選択行を直接選択にする
                 if merged:
                     for parent, key in layout:
@@ -626,6 +641,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                             self._selected[key] = True
                 self._layout = layout
                 self._rebuild(rows, editor.namespace)
+                if edited:
+                    self._commit_search_selection()
             else:
                 changed = False
                 for _, entry in rows:
@@ -678,16 +695,40 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     def edit_group(self, group: Group) -> None:
         """新規グループを選択し、改名時は既存の部分選択を保つ。"""
         row = self._rows[group]
-        self._reveal(row)
         if self.single_group() is not group:
+            if self.is_searching and row.isHidden():
+                self._new_group = group
+                self._refilter_groups()
             self._selected = self._branches({group})
             self._apply_selection()
+        self._reveal(row)
         self.setCurrentItem(
             row, 0, qt.QItemSelectionModel.SelectionFlag.NoUpdate
         )
         self.scrollToItem(row)
         self.setFocus()
         self.editItem(row, 0)
+
+    def _end_group_edit(self) -> None:
+        """初期名のまま確定したときやEscでも、新規行の一時表示を終える。"""
+        if self._new_group is not None:
+            self.group_renamed()
+
+    def group_renamed(self) -> None:
+        """グループ名を確定し、祖先名も含めて表示と選択を判定し直す。"""
+        self._new_group = None
+        if self.is_searching:
+            self._commit_search_selection()
+            self._refilter_groups()
+            self._commit_search_selection()
+
+    def _refilter_groups(self) -> None:
+        """名前入力に伴う表示変更をツリーからの選択操作として扱わない。"""
+        blocked = self.blockSignals(True)
+        try:
+            self._filter_rows(restart=False)
+        finally:
+            self.blockSignals(blocked)
 
     def reset_scene(self) -> None:
         """前のシーンのグループ参照や選択状態を解放する。"""
@@ -696,9 +737,9 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self._namespace = ":"
         self._views.clear()
         self._matches.clear()
+        self._new_group = None
         self._query = ""
         self._empty.hide()
-        self.setEditTriggers(_GROUP_EDIT_TRIGGERS)
         self._selected.clear()
         self._maya_selection = ()
         self._rows.clear()

@@ -230,7 +230,8 @@ Ctrlクリックで個別の行や子グループを外せます。右クリッ�
 この状態で`Arm`をクリックすると、配下で条件に合うコントローラーだけを[Mayaでも一括選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-3-選択の復元とmayaとの同期)できます。
 **Esc**で検索前の開閉状態とスクロール位置に戻ります。
 検索しただけなら選択も元に戻り、検索中に選び直した場合はその選択が残ります。
-登録やグループの整理は検索を解除してから行います。
+検索中も登録・登録解除、[グループの作成・改名と中ボタンドラッグ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-4-検索中のグループ操作と移動)ができます。
+`Arm`自体を移動すると、検索で隠れている子も一緒に移ります。
 
 ```python
 from bd_tools import bd_ctrl_shp_editor
@@ -243,7 +244,8 @@ print(window.editor.search_controllers("Arm hand"))  # グループ名と短名�
 [検索用Python API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)は
 UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選択やツリーの表示は変わりません。
 
-自動展開前の点滅に対応した`bd_util.ui.MiddleDragReorderTreeWidget`を含むutilを利用してください。
+`bakedanuki-util`も更新してください。`bd_util.ui.MiddleDragReorderTreeWidget`には、
+自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。
 起動中のMayaでtoolsだけを更新した場合は`bd_tools.reload_package()`、utilも更新した場合は
 `bd_tools.reload_package(reload_util=True)`で反映します。登録はウィンドウを閉じるか、
 シーンを切り替えるか、reloadするまで有効です。

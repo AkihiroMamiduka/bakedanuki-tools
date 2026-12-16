@@ -105,6 +105,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.controller_tree.selection_requested.connect(self._select)
         self.controller_tree.reorder_requested.connect(self._reorder)
         self.controller_tree.itemChanged.connect(self._name_changed)
+        self.controller_tree.itemDelegate().closeEditor.connect(
+            self._update_buttons
+        )
         self.controller_tree.customContextMenuRequested.connect(
             self._show_context_menu
         )
@@ -289,7 +292,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
         self.refresh()
 
-    def refresh(self) -> None:
+    def refresh(self, *, edited: bool = False) -> None:
         """登録ツリーの表示を更新し、シーンへの選択の書き戻しを防ぐ。"""
         if self.is_disposed:
             return
@@ -304,19 +307,17 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             ):
                 self._sent_selection = None
                 self.controller_tree.invalidate_maya_selection()
-        self.controller_tree.sync(self.editor)
+        self.controller_tree.sync(self.editor, edited=edited)
         self._update_buttons()
 
     def _update_buttons(self) -> None:
-        """検索中の整理操作と、グループを含む選択の一括登録解除を防ぐ。"""
-        editable = not self.controller_tree.is_searching
-        self.add_button.setEnabled(editable)
-        self.group_button.setEnabled(editable)
+        """検索中の空グループ作成と、グループを含む選択の一括登録解除を防ぐ。"""
         items = self.controller_tree.selection()
+        self.group_button.setEnabled(
+            bool(items) or not self.controller_tree.is_searching
+        )
         self.remove_button.setEnabled(
-            editable
-            and bool(items)
-            and all(isinstance(item, str) for item in items)
+            bool(items) and all(isinstance(item, str) for item in items)
         )
 
     def _add(self) -> None:
@@ -327,7 +328,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             )
         except ValueError as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
-        self.refresh()
+            self.refresh()
+        else:
+            self.refresh(edited=True)
 
     def _remove(self) -> None:
         """コントローラーだけが選択されている場合に登録を解除する。"""
@@ -335,7 +338,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         names = [item for item in selected if isinstance(item, str)]
         if names and len(names) == len(selected):
             self.editor.remove_controllers(*names)
-            self.refresh()
+            self.refresh(edited=True)
 
     def selected_controllers(self) -> tuple[str, ...]:
         """検索に一致した有効な編集対象を、重複のない短名で選択順に返す。"""
@@ -383,20 +386,23 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._update_buttons()
 
     def _group(self) -> None:
-        """選択項目の親を作成し、選択なしなら最上位に空のグループを作る。"""
+        """選択項目の親を作成し、通常表示でのみ選択なしの作成も受け付ける。"""
+        selected = self.controller_tree.selection()
+        if not selected and self.controller_tree.is_searching:
+            return
         try:
-            group = self.editor.group_items(*self.controller_tree.selection())
+            group = self.editor.group_items(*selected)
         except ValueError as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             return
-        self.refresh()
+        self.refresh(edited=True)
         self.controller_tree.edit_group(group)
         self._update_buttons()
 
     def _create_child(self) -> None:
         """単独選択中のグループに空の子を追加して編集を始める。"""
         parent = self.controller_tree.single_group()
-        if parent is not None:
+        if parent is not None and not self.controller_tree.is_searching:
             group = self.editor.create_group(parent=parent)
             self.refresh()
             self.controller_tree.edit_group(group)
@@ -404,6 +410,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
 
     def _ungroup(self) -> None:
         """指定したグループだけを解除し、名前の衝突時は階層を保つ。"""
+        if self.controller_tree.is_searching:
+            return
         groups = [
             item
             for item in self.controller_tree.selection()
@@ -431,9 +439,14 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         except ValueError as error:
             item.setText(0, group.name)
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+        else:
+            self.controller_tree.group_renamed()
+            self._update_buttons()
 
     def _remove_empty_groups(self) -> None:
         """現在のリグで削除する全グループを表示し、承認された場合だけ削除する。"""
+        if self.controller_tree.is_searching:
+            return
         editor = self.editor
         groups = editor.empty_groups()
         if not groups:
@@ -486,15 +499,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         has_group = any(isinstance(item, Group) for item in selected)
         single_group = tree.single_group() is not None
         add_menu_section(menu, "コントローラー")
-        add("登録", self._add, editable and self.editor.can_add_selection())
-        add(
-            "解除", self._remove, editable and bool(selected) and not has_group
-        )
+        add("登録", self._add, self.editor.can_add_selection())
+        add("解除", self._remove, bool(selected) and not has_group)
 
         add_menu_section(menu, "グループ")
-        add("作成", self._group, editable)
+        add("作成", self._group, editable or bool(selected))
         add("解除", self._ungroup, editable and has_group)
-        add("名前の変更", self._rename, editable and single_group)
+        add("名前の変更", self._rename, single_group)
 
         add_menu_section(menu, "空グループ")
         if single_group:
