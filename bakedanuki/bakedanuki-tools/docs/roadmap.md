@@ -491,8 +491,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **4-1-1. [属性とグループの定義・取得](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
     `attribute_groups()`と`attribute_definition()`で`CubeSettings`と共有する77項目の定義を照会。
     `attribute_values()`で通常版Cubeの本体から指定した属性または全項目の現在値を取得できる。
-  - [ ] **4-1-2. 一括編集と初期化（util）**　絶対値・相対値の指定、初期化、編集できない属性の除外、
-    書き込み前の検証、途中失敗時の復旧、操作単位のUndo／Redoに対応する。
+  - [x] **4-1-2. [一括編集と初期化](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
+    `attribute_editability()`で編集可否を確認。`set_attributes()`と`reset_attributes()`で
+    絶対値・相対値の指定、初期化、属性単位の除外、事前検証、失敗時の復旧、一括Undo／Redoに対応。
   - [ ] **4-1-3. Editorからの照会と編集（tools）**　登録名やグループを可変長引数で受け取り、
     UIを開かずに各本体の対応する属性を一括編集できるようにする。
   - [ ] **4-2-1. 折りたたみ可能なグループ（util）**　各区画の開閉と一括展開・折りたたみに使う
