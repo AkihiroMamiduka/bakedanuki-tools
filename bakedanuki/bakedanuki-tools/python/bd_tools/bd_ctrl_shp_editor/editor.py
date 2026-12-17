@@ -1,5 +1,5 @@
 # coding: utf-8
-"""リグごとにコントローラーを登録・整理・検索し、選択やシェイプの照会を行う。"""
+"""リグごとにコントローラーを登録・整理・検索し、選択やシェイプの編集を行う。"""
 
 from __future__ import annotations
 
@@ -412,6 +412,13 @@ class Editor:
                     seen.add(row)
                     yield row
 
+    def _target_nodes(
+        self, items: tuple[str | Group, ...]
+    ) -> Iterator[om.MObject]:
+        """Mayaの現在の名前空間に左右されないよう登録先の実体を順に返す。"""
+        for row in self._targets(items):
+            yield cast(om.MObject, self._handles[row].object())
+
     def controller_names(self, *items: str | Group) -> tuple[str, ...]:
         """Mayaの選択を変更せずに指定項目の編集対象を短名で取得する。"""
         return tuple(
@@ -427,12 +434,28 @@ class Editor:
         タプルを返す。結果のcontroller_nameはネームスペースを含む。
         未登録の名前や別のリグの項目を指定するとValueErrorを送出する。
         """
-        # Mayaの現在のネームスペースに影響されないよう登録先の実体を渡す
-        controllers = (
-            cast(om.MObject, self._handles[row].object())
-            for row in self._targets(items)
+        return ctrl_shp.shape_states(*self._target_nodes(items))
+
+    def preview_shape(
+        self, *items: str | Group, shape_type: str | None
+    ) -> ctrl_shp.ShapePreview:
+        """登録名やグループを指定し、シェイプの変更内容と変更できない理由を返す。
+
+        shape_states()と同じ対象を同じ順で調べる。事前確認ではシーン、
+        Mayaの選択、Undo履歴を変更しない。
+        """
+        return ctrl_shp.preview_shape(
+            *self._target_nodes(items), shape_type=shape_type
         )
-        return ctrl_shp.shape_states(*controllers)
+
+    def set_shape(self, *items: str | Group, shape_type: str | None) -> None:
+        """登録名やグループを指定し、通常版のCubeを一括作成する。
+
+        shape_type="Cube"で、本体のない親だけに作成する。既存の通常版Cubeは
+        そのまま残す。実行時に全件を再確認し、変更できない対象があれば
+        ValueErrorを送出する。変更はMayaのUndoでまとめて取り消せる。
+        """
+        ctrl_shp.set_shape(*self._target_nodes(items), shape_type=shape_type)
 
     def selected_names(self) -> tuple[str, ...]:
         """Maya選択と対象リグの登録の共通部分を選択順で返す。"""
@@ -448,8 +471,8 @@ class Editor:
     def select_controllers(self, *items: str | Group) -> None:
         """有効な指定項目でMayaの選択を置き換える。空なら選択を解除する。"""
         selection = om.MSelectionList()
-        for row in self._targets(items):
-            selection.add(om.MDagPath.getAPathTo(self._handles[row].object()))
+        for node in self._target_nodes(items):
+            selection.add(om.MDagPath.getAPathTo(node))
 
         # 行の選択変更とクリックが続いても同じ操作をUndoに重複させない
         active = om.MGlobal.getActiveSelectionList()

@@ -253,6 +253,11 @@
 
 ### Added
 
+- `bdCtrlShpEditor`に`Editor.preview_shape()`と`Editor.set_shape()`を追加しました。
+  Pythonから変更内容とエラー理由を確認し、`shape_type="Cube"`で本体のない親に通常版Cubeを
+  一括作成できます。既存の通常版Cubeと選択を維持し、作成分は1回でUndoできます。
+  `bakedanuki-util`も工程3-2対応版へ更新し、旧版の`bdUtilCommands.py`をロード済みの場合は
+  Mayaを再起動してください。画面の変更や設定・シーンの移行はありません。
 - `bdCtrlShpEditor`に`Editor.shape_states(*items)`を追加しました。Pythonから登録名やグループを
   指定し、Mayaの選択を変えずに現在の形状、変形可能状態、FocusBoundingBoxの有無を確認できます。
   工程3-1-1の`bd_util.maya.ctrl_shp`を含む`bakedanuki-util`に更新してください。

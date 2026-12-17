@@ -1,5 +1,5 @@
 # coding: utf-8
-"""コントローラーの整理、検索、選択の同期、シェイプの照会を検証する。"""
+"""コントローラーの整理、検索、選択の同期、シェイプの照会と編集を検証する。"""
 
 from __future__ import annotations
 
@@ -319,6 +319,95 @@ def test_editor_shape_states_follow_scene_changes() -> None:
     assert editor.shape_states(group)[0].controller_name == "arm"
     cmds.undo()
     assert editor.shape_states("arm")[0].shape_type is None
+
+
+def test_editor_set_shape_uses_registered_targets_and_one_undo() -> None:
+    """入れ子と個別指定の重複や欠損を除き、既存のCubeを保って一括作成する。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("bdCtrlShp_Cube", name="original", parent="arm")
+    original = cmds.ls("original", uuid=True)
+    cmds.createNode("transform", name="wrist")
+    cmds.createNode("joint", name="finger")
+    editor = Editor()
+    arm = editor.create_group("Arm")
+    editor.add_controllers("arm", "wrist", parent=arm)
+    hand = editor.create_group("Hand", parent=arm)
+    editor.add_controllers("hand", "finger", parent=hand)
+    cmds.delete("finger")
+    rows = editor.tree_rows()
+
+    # Mayaで選択した別リグは対象に含めず、明示した手を先頭にする
+    cmds.select("Rig:arm", replace=True)
+    cmds.flushUndo()
+    items = ("hand", arm, hand, "finger")
+    preview = editor.preview_shape(*items, shape_type="Cube")
+    assert preview.can_apply and preview.would_change
+    assert [(c.controller_name, c.action) for c in preview.changes] == [
+        ("hand", "create"),
+        ("arm", "unchanged"),
+        ("wrist", "create"),
+    ]
+    assert cmds.ls(type="bdCtrlShp_Cube") == ["original"]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 同型の再指定はUndo履歴を増やさず、一度のUndoで新規分だけが消える
+    editor.set_shape(*items, shape_type="Cube")
+    assert [s.shape_type for s in editor.shape_states(arm)] == ["Cube"] * 3
+    assert cmds.ls("original", uuid=True) == original
+    assert not editor.preview_shape(arm, shape_type="Cube").would_change
+    editor.set_shape(arm, shape_type="Cube")
+    cmds.undo()
+    assert cmds.ls(type="bdCtrlShp_Cube") == ["original"]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    assert [s.shape_type for s in editor.shape_states(arm)] == ["Cube"] * 3
+    assert cmds.ls(selection=True) == ["Rig:arm"]
+    assert editor.tree_rows() == rows
+
+
+def test_editor_set_shape_respects_namespace_and_explicit_targets() -> None:
+    """未指定時や不正な項目の混在時は作成せず、登録先のリグだけを編集する。"""
+    editor = Editor()
+    editor.add_controllers("arm")
+    root = editor.group_items("arm")
+    editor.set_namespace("Rig:Sub")
+    editor.add_controllers("arm")
+    cmds.select("Rig:Sub:arm", replace=True)
+    cmds.flushUndo()
+    assert not editor.preview_shape(shape_type="Cube").changes
+    editor.set_shape(shape_type="Cube")
+    with pytest.raises(ValueError):
+        editor.set_shape("arm", root, shape_type="Cube")
+    with pytest.raises(ValueError):
+        editor.set_shape("arm", "missing", shape_type="Cube")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 短名と名前空間付きの指定を重ねても親と同じ名前空間に1つだけ作成する
+    (change,) = editor.preview_shape(
+        "arm", "Rig:Sub:arm", shape_type="Cube"
+    ).changes
+    assert change.controller_name == "Rig:Sub:arm"
+    editor.set_shape("arm", "Rig:Sub:arm", shape_type="Cube")
+    assert cmds.objExists("|Rig:Sub:arm|Rig:Sub:armBDMainShape")
+    assert cmds.ls(type="bdCtrlShp_Cube") == ["Rig:Sub:armBDMainShape"]
+
+
+def test_editor_set_shape_rechecks_group_before_creation() -> None:
+    """事前確認後に子がロックされたら、同じグループの他の子も変更しない。"""
+    editor = Editor()
+    arm = editor.create_group("Arm")
+    editor.add_controllers("arm", "hand", parent=arm)
+    assert editor.preview_shape(arm, shape_type="Cube").can_apply
+    cmds.lockNode("hand", lock=True)
+    cmds.flushUndo()
+    with pytest.raises(ValueError, match="hand"):
+        editor.set_shape(arm, shape_type="Cube")
+    preview = editor.preview_shape(arm, shape_type="Cube")
+    assert not preview.can_apply
+    (error,) = preview.errors
+    assert error.controller_name == "hand" and error.reason
+    assert all(not s.main_shapes for s in editor.shape_states(arm))
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_editor_search_uses_tree_order_without_changing_maya() -> None:

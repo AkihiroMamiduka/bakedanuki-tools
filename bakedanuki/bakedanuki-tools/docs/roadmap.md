@@ -472,9 +472,10 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **3-1-2. [登録済みコントローラーの照会](bd_ctrl_shp_editor.md#工程3-1-1と3-1-2-既存のシェイプの認識)（tools）**
     `Editor.shape_states(*items)`で登録名やグループを指定し、重複と欠損を除いて
     現在の形状、変形可能状態、FocusBoundingBoxの有無を取得できる。
-  - [ ] **3-2. Cubeの作成と事前確認（util・tools）**
-    変更内容のプレビュー、全件の事前検証、必要時のプラグインロード、命名、同型の再利用、
-    選択維持、失敗時の復旧と1回のUndoを確認する。
+  - [x] **3-2. [Cubeの作成と事前確認](bd_ctrl_shp_editor.md#工程3-2と3-3-作成と削除)（util・tools）**
+    `Editor.preview_shape()`で変更内容と理由を確認。`Editor.set_shape()`で全件を再検証し、
+    既存の通常版Cubeと選択を維持して本体のない親にだけ通常版Cubeを一括作成。
+    必要時のプラグインロード、命名、途中失敗時の復旧と1回のUndo／Redoに対応。
   - [ ] **3-3. 削除と再作成（util・tools）**
     `None`で親と登録を残して通常版Cubeを削除し、同じ`Editor`で名前・色・形状・描画設定を復元する。
   - [ ] **3-4. 形状タブと設定メニュー（tools）**

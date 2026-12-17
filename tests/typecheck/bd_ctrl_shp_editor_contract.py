@@ -1,7 +1,7 @@
 # coding: utf-8
 """シェイプエディターをPythonとUIから利用する際の公開型を固定する。"""
 
-from typing import assert_type
+from typing import Literal, assert_type
 
 from bd_tools import bd_ctrl_shp_editor
 from bd_tools.bd_ctrl_shp_editor import (
@@ -49,6 +49,19 @@ assert_type(states[0].controller_name, str)
 assert_type(states[0].shape_type, str | None)
 assert_type(states[0].deformable, bool | None)
 assert_type(states[0].has_focus_bounding_box, bool)
+shape_preview = editor.preview_shape("hand", group, shape_type="Cube")
+assert_type(shape_preview, ctrl_shp.ShapePreview)
+assert_type(shape_preview.can_apply, bool)
+assert_type(shape_preview.would_change, bool)
+assert_type(shape_preview.changes, tuple[ctrl_shp.ShapeChange, ...])
+assert_type(shape_preview.errors, tuple[ctrl_shp.ShapeChange, ...])
+assert_type(shape_preview.changes[0].controller_name, str)
+assert_type(
+    shape_preview.changes[0].action,
+    Literal["create", "replace", "delete", "unchanged"],
+)
+assert_type(shape_preview.changes[0].reason, str | None)
+assert_type(editor.set_shape("hand", group, shape_type="Cube"), None)
 assert_type(editor.search_controllers("hand"), tuple[str, ...])
 targets: tuple[SearchTarget, ...] = ("all", "controller", "group")
 for target in targets:

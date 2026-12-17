@@ -4,23 +4,24 @@
 リガーがビューポートで形状を試しながら調整し、その設定を別のリグや派生キャラクターにも
 適用できるようにします。
 
-**開発状態（2026-12-17）**　[工程3-1-2](#工程3-1-1と3-1-2-既存のシェイプの認識)で
-`Editor.shape_states()`から登録済みコントローラーのシェイプを照会できるようになりました。画面は
+**開発状態（2026-12-17）**　[工程3-2](#工程3-2と3-3-作成と削除)まで実装し、Pythonから
+登録済みコントローラーのシェイプを照会し、変更予定を確認して通常版Cubeを一括作成できます。画面は
 [工程2-6-2「全選択とショートカット」](#工程2-6-2-全選択とショートカット)まで実装済みです。
 [配下の一括選択と部分解除](#グループ選択とmayaの同期)や
 [中ボタンドラッグによる移動と並び替え](#工程2-4-移動と並び替え)ができます。
 [移動結果の事前確認と同名グループの処理](#移動結果の事前確認と同名グループの処理)と
 [登録の検索](#工程2-5-検索と展開状態の管理)はUIとPythonの両方から利用できます。
-次は[工程3-2](#工程3-2と3-3-作成と削除)でCubeの作成と事前確認に対応します。
+次は工程3-3で通常版Cubeの削除と再作成に対応します。形状タブは工程3-4で追加します。
 シーンへの保存は第7段階で扱います。
 
-**更新時の注意**　工程3-1-1の`bd_util.maya.ctrl_shp`を含む`bakedanuki-util`が必要です。
+**更新時の注意**　`bakedanuki-util`も工程3-2に対応した版へ更新してください。
+旧版の`bdUtilCommands.py`をロード済みの場合は、更新後にMayaを再起動してください。
 `bd_util.ui.MiddleDragReorderTreeWidget`には、
 自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。
 `GroupBox`、`TreeReorderRequest`、`add_menu_section`、`confirm_items_near`、
 `exec_dialog_near()`の`track_child_messages`引数も利用します。
 入力欄には`bd_util.maya.ui.maya_standard_control_height`と`bd_util.ui.apply_standard_control_style`を使います。
-起動中のMayaでtoolsだけを更新した場合は`bd_tools.reload_package()`、
+再起動が不要な場合、起動中のMayaでtoolsだけを更新したときは`bd_tools.reload_package()`、
 utilも更新した場合は`bd_tools.reload_package(reload_util=True)`を実行してください。
 ウィンドウを直接操作するコードでは`window.controller_list`を`window.controller_tree`に変更し、
 `QTreeWidget`のAPIを使います。
@@ -208,6 +209,8 @@ editor.select_controllers(arm)
 | `tree_rows()` | 現在のリグの全行を`(直上の親, 項目)`の組としてツリー順にタプルで取得。親は`Group`または最上位を表す`None`、項目は`Group`または`ControllerEntry` |
 | `controller_names(*items)` | 指定順に有効な短名を取得。グループ配下はツリー順にたどり、重複と欠損を除外 |
 | `shape_states(*items)` | `controller_names()`と同じ対象・順序で[現在のシェイプを照会](#工程3-1-1と3-1-2-既存のシェイプの認識) |
+| `preview_shape(*items, shape_type="Cube")` | [変更予定と実行できない理由を確認](#工程3-2と3-3-作成と削除) |
+| `set_shape(*items, shape_type="Cube")` | 全件を確認し、本体のない親に通常版Cubeを一括作成 |
 | `select_controllers(*items)` | 指定した項目からコントローラーを重複なくMayaで選択。引数なしで選択を解除 |
 
 `parent`は省略すると最上位を指します。`*items`にはコントローラー名と`Group`を混在させられます。
@@ -861,12 +864,12 @@ for state in editor.shape_states("L_hand_ctrl", arm):
 - `Group`を渡すと検索や部分解除にかかわらず配下全体が対象です。ツリーで選択中の対象に
   限るには、`window.editor.shape_states(*window.selected_controllers())`を使います。
 
-以下の表の「第3段階の扱い」は後続工程での編集方針です。
+`shape_type="Cube"`を指定したときの扱いは次のとおりです。
 
-| 直下にあるshape | 認識する状態 | 第3段階の扱い |
+| 直下にあるshape | 認識する状態 | 工程3-2の扱い |
 | --- | --- | --- |
 | なし、または`nurbsCurve`・`bdCtrlShp_Gallery`のみ | 本体なし | 既存の子を残してCubeを追加可能 |
-| 通常版Cubeが1つ | `Cube` | 同型を再利用。`None`で削除可能 |
+| 通常版Cubeが1つ | `Cube` | 既存ノードと設定をそのまま維持 |
 | `bdCtrlShp_DeformableCube` | `Cube`、変形可能 | 変形版を維持し、変更を制限 |
 | `bdCtrlShp_Sphere`など別の個別形状 | 実際の形状名 | 既存の本体を維持し、変更を制限 |
 | 本体が複数 | `main_shapes`に全候補を保持 | 構成エラーとして対象と理由を示し、変更を中止 |
@@ -877,27 +880,46 @@ FocusBoundingBoxは本体とは別に識別します。FocusBoundingBoxや未対
 
 ### 工程3-2と3-3 作成と削除
 
-以下は上の照会例に続く`Editor`のPython API案です（未実装）。対象は可変長位置引数で受け取り、
-登録名と`Group`を混在させられます。`shape_type`は指定必須のキーワード引数とし、
-省略による誤削除を防ぎます。
+**工程3-2（実装済み）**　上の照会例に続けて、腕のグループに通常版Cubeを作成する例です。
+肩と手がすでに通常版Cubeなら、肘だけに作成します。肩と手の独自の名前や設定は維持します。
 
 ```python
 preview = editor.preview_shape(arm, shape_type="Cube")
-editor.set_shape(arm, shape_type="Cube")
-editor.set_shape(arm, shape_type=None)
-editor.set_shape(arm, shape_type="Cube")
+for change in preview.changes:
+    print(change.controller_name, change.action, change.reason)
+
+if preview.would_change:
+    editor.set_shape(arm, shape_type="Cube")
 ```
 
-**工程3-2**　事前確認では作成・置換・削除・変更不要の対象とエラーの理由を返します。
-シーンや選択、Undo履歴は変えません。実行時にも全対象の構成と操作可否を検証します。
-作成に必要なときだけ`bdUtilNodes.mll`を自動ロードします。ロード失敗やロック、
-リファレンスなどで必要な変更ができない場合は、原因や該当する対象名をまとめて示し、
-全体を中止します。実行途中で失敗した場合は変更を巻き戻します。
+両メソッドとも`shape_states()`と同じ規則で登録名や`Group`を受け取り、重複と欠損を除きます。
+対象を省略すると何も変更しません。必須のキーワード引数`shape_type`には
+`ctrl_shp.shape_names()`にある形状名か`None`を指定します。現在実行できる変更は
+通常版Cubeの新規作成だけです。別の形状の作成、既存の本体の置換、`None`による削除が
+必要な場合は、事前確認で理由を返します。
 
-例えば肩と手がCubeで、肘だけ本体がない場合、`Arm`にCubeを指定すると肘だけに作成します。
-肩と手のノードと設定はそのままです。全件が変更不要ならUndo履歴も増やしません。
+`preview_shape()`はプラグインをロードせず、シーン、選択、Undo履歴を変えずに
+`bd_util.maya.ctrl_shp.ShapePreview`を返します。未定義の形状名を指定すると`ValueError`になります。
 
-**工程3-3**　`None`を明示すると確認ダイアログを挟まずに本体を削除します。
+| プロパティ | 内容 |
+| --- | --- |
+| `changes` | 対象順の`ShapeChange`のタプル。各要素に名前空間付きの`controller_name`、DAGフルパスの`controller_path`、`action`、`reason`を保持 |
+| `errors` | `changes`のうち、実行できない理由が`reason`にある項目のタプル |
+| `can_apply` | エラーがなければ`True` |
+| `would_change` | エラーがなく、変更が少なくとも1件あれば`True` |
+
+`action`は`create`（作成）、`replace`（置換）、`delete`（削除）、`unchanged`（変更不要）の
+いずれかです。実行できる項目の`reason`は`None`です。
+
+`set_shape()`は呼び出すたびに全件を再確認します。ロック中の親、リファレンス内の親、
+複数のDAGパスを持つ親への新規作成など、実行できない変更が1件でもあれば、
+該当する対象名と理由をまとめた`ValueError`で全体を中止します。
+作成時だけ`bdUtilNodes.mll`と`bdUtilCommands.py`を必要に応じて自動ロードします。
+ロード失敗時は`RuntimeError`で中止し、作成途中の失敗時は変更を巻き戻します。
+Mayaの選択を維持し、作成分をまとめて1回でUndo／Redoできます。全件が変更不要なら
+Undo履歴は増えません。戻り値は`None`です。
+
+**工程3-3（予定）**　`None`を明示すると確認ダイアログを挟まずに本体を削除します。
 親のtransformやjoint、その属性、管理対象外の子、登録と所属グループ、並び順を維持します。
 削除直前に本体名、shape側の`drawOverride`の色、Cubeの形状・描画属性をコントローラーごとに
 一時保持します。同じ`Editor`でCubeを再作成すると、各コントローラーに元の設定が戻ります。
@@ -915,9 +937,9 @@ Rig:L_arm_ctrl
 └─ Rig:L_arm_ctrlBDMainShape       (bdCtrlShp_Cube)
 ```
 
-役割は直下のノード型で判定します。置換では独自名も含めて元の名前を引き継ぎ、
-`None`を経由した再作成では一時保持した名前を復元します。名前が衝突した場合は既存ノードを
-維持し、新しい名前に`Rig:L_arm_ctrlBDMainShape1`のように連番を付けます。
+役割は直下のノード型で判定します。名前が衝突した場合は既存ノードを維持し、新しい名前に
+`Rig:L_arm_ctrlBDMainShape1`のように連番を付けます。工程3-3の再作成では一時保持した名前を
+復元し、後続の置換では独自名も含めて元の名前を引き継ぐ予定です。
 
 ### 工程3-4 形状タブとホイール編集
 

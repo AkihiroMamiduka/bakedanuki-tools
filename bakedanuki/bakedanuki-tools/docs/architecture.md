@@ -539,23 +539,20 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 
 #### 第3段階のシェイプ操作の分担
 
-[工程3-1-2の照会](bd_ctrl_shp_editor.md#工程3-1-1と3-1-2-既存のシェイプの認識)では、
-`Editor.shape_states(*items)`が`controller_names()`と同じ規則で現在のリグの登録を解決します。
-登録時のハンドルが指すノードを毎回`bd_util.maya.ctrl_shp`に渡し、取得した`ShapeState`を
-そのままタプルで返します。UIやMayaの選択には依存しません。未登録の親はutilから直接照会できます。
+[既存シェイプの照会](bd_ctrl_shp_editor.md#工程3-1-1と3-1-2-既存のシェイプの認識)と
+[Cubeの事前確認・作成](bd_ctrl_shp_editor.md#工程3-2と3-3-作成と削除)はUIやMayaの選択に
+依存しません。未登録の親も`bd_util.maya.ctrl_shp`から直接操作できます。
 
-今後の[Cubeの編集](bd_ctrl_shp_editor.md#工程3-2と3-3-作成と削除)では、
-UI、`Editor`、`bd_util.maya.ctrl_shp`の順に編集要求を渡します。
-
-- **`bd_util.maya.ctrl_shp`**　形状とノード型の対応、直下の本体とFocusBoundingBoxの判定、
-  命名、プラグインのロード、変更の事前確認、作成・置換・削除と設定値の取得・適用を担当します。
-  全件の検証と実行、失敗時の復旧、Maya標準の一括Undoを共通化します。
-  将来の形状アイコンとパスの取得もutil側に置きます。共通仕様は`bakedanuki-util`の
-  `bakedanuki/bakedanuki-util/docs/maya/ctrl_shp.md`にまとめています。
-- **`Editor`**　現在のリグの登録名と`Group`を有効なコントローラーに解決し、重複を除いて
-  共通操作に渡します。削除前の名前や色、形状設定をコントローラーごとに保持し、
-  再作成時に渡します。保持期間と改名への追従、将来のシーン保存やJSONの継承を管理します。
-- **ウィンドウ**　`selected_controllers()`で確定した短名をそのまま渡します。選択グループを
+- **`Editor`**　`shape_states()`、`preview_shape()`、`set_shape()`は`controller_names()`と
+  同じ規則で登録名と`Group`から重複・欠損を除き、登録先の`MObject`をutilに渡します。
+  照会で得た`ShapeState`のタプルや事前確認の`ShapePreview`はそのまま返します。
+  工程3-3で削除前の名前、色、形状設定をコントローラーごとに一時保持し、再作成時に渡す予定です。
+- **`bd_util.maya.ctrl_shp`**　直下の本体とFocusBoundingBoxの判定、変更予定と理由の生成、
+  実行時の全件再検証、通常版Cubeの命名と作成を担当します。作成時だけ`bdUtilNodes.mll`と
+  `bdUtilCommands.py`を必要に応じてロードし、作成途中の失敗時の復旧と一括Undoを担います。
+  後続の置換・削除や設定値の取得・適用、形状アイコンとパスの取得もutil側に置きます。
+  共通仕様は`bakedanuki-util`の`bakedanuki/bakedanuki-util/docs/maya/ctrl_shp.md`にまとめています。
+- **ウィンドウ（工程3-4以降）**　`selected_controllers()`で確定した短名をそのまま渡します。選択グループを
   展開し直すと検索や部分解除で外した対象まで編集されるためです。形状の確定操作だけが
   シーンに書き込み、選択変更やUndo／Redoの通知では表示を更新します。分割位置とホイール設定は
   ツールの個人設定として保存します。
