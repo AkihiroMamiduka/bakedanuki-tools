@@ -488,9 +488,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
 - [ ] **4. [属性編集](bd_ctrl_shp_editor.md#第4段階-属性編集)**
   通常版Cubeの形状・描画・カラーを対象に、[共通操作とUIの分担](architecture.md#第4段階の属性編集の分担)に
   沿って進める。各工程で[単独実行と操作感を検証する](testing.md#第4段階の検証計画)。
-  - [ ] **4-1-1. [属性とグループの定義・取得](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
-    `CubeSettings`と共有する77項目の定義、グループと属性の順序、現在値を取得する。
-    Channel Box上の区切り・登録順と照合するテストを用意する。
+  - [x] **4-1-1. [属性とグループの定義・取得](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
+    `attribute_groups()`と`attribute_definition()`で`CubeSettings`と共有する77項目の定義を照会。
+    `attribute_values()`で通常版Cubeの本体から指定した属性または全項目の現在値を取得できる。
   - [ ] **4-1-2. 一括編集と初期化（util）**　絶対値・相対値の指定、初期化、編集できない属性の除外、
     書き込み前の検証、途中失敗時の復旧、操作単位のUndo／Redoに対応する。
   - [ ] **4-1-3. Editorからの照会と編集（tools）**　登録名やグループを可変長引数で受け取り、

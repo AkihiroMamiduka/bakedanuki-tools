@@ -573,11 +573,14 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 #### 第4段階の属性編集の分担
 
 [通常版Cubeの属性編集](bd_ctrl_shp_editor.md#第4段階-属性編集)の設計方針です。
-実装は[工程4-1-1](roadmap.md#bdctrlshpeditorの開発計画)から進めます。
+[工程4-1-1](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)で、util側の定義と現在値の照会に
+対応しました。編集処理とUIは[後続の工程](roadmap.md#bdctrlshpeditorの開発計画)で追加します。
 
 - **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
-  Channel Boxのグループ順・属性順、型・単位・範囲・初期値・enum定義、現在値と編集可否を
-  取得し、指定属性だけを検証して一括変更します。失敗時の復旧とUndo／Redoも担当します。
+  `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
+  型・単位・範囲・初期値・enum定義を取得します。`attribute_values()`は指定した本体の
+  必要な属性だけを読み取ります。工程4-1-2で編集可否の確認、指定属性の一括変更、
+  失敗時の復旧とUndo／Redoに対応します。
 - **`bd_util.ui`と`bd_util.maya.ui`**　折りたたみ可能なグループ、属性行の共通レイアウトと
   入力操作、Mayaの属性との同期を担当します。既存の値・Step・Slider・bool・enumの入力部品と
   監視機構を利用します。両ツールがutilの部品を使い、bdChannelBoxの専用行やメニューへの
