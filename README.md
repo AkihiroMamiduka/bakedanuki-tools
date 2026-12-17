@@ -221,6 +221,7 @@ Ctrlクリックで個別の行や子グループを外せます。右クリッ�
 右側の[「形状」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程3-4-形状タブとホイール編集)で
 形状タイプを選ぶと、選択中のコントローラーに即時反映します。`Cube`で通常版Cubeを作成し、
 `None`で本体を削除します。親や登録は維持され、各操作はまとめてUndoできます。
+Mayaでシェイプを追加・削除したり、親を変更したりすると、選び直さずに形状表示が更新されます。
 
 ツリーにフォーカスがあるときは、**Ctrl＋R**で登録、**Ctrl＋G**でグループ作成、
 **Ctrl＋A**で全選択ができます。[ショートカットの一覧](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#右クリックメニュー)は

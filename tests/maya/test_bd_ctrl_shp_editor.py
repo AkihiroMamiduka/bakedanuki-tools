@@ -8,6 +8,7 @@ from typing import cast
 
 import pytest
 from maya import cmds
+from maya.api import OpenMaya as om
 
 from bd_tools.bd_ctrl_shp_editor import (
     ControllerEntry,
@@ -1132,6 +1133,210 @@ def test_shape_combo_edits_only_filtered_partial_group(
     assert cmds.ls(right, uuid=True) == before[1:]
     assert ctrl_shp.main_shape("L_elbow") is None
     _assert_synced(window, "L_shoulder", "L_hand")
+
+
+@pytest.mark.parametrize("show", (True, False))
+def test_shape_combo_undo_preserves_partial_group_and_view(
+    window: CtrlShpEditorWindow, show: bool
+) -> None:
+    """形状編集のUndo／Redoで絞り込み前のMaya選択と現在の部分選択を保つ。"""
+    extra = window.editor.create_group("L_extra")
+    for i in range(40):
+        window.editor.create_group(f"Group{i}", parent=extra)
+    arm = _register_search_arms(window)
+    window.editor.set_shape("L_shoulder", shape_type="Cube")
+    tree = window.controller_tree
+    other = tree.topLevelItem(0)
+    root = tree.topLevelItem(1)
+    other.setExpanded(False)
+
+    # 先に左手を選び、ツリーとは異なる順序で肩と手を編集対象にする
+    _click_row(tree, root.child(4))
+    _click_row(tree, root, modifiers=_CTRL)
+    _click_row(tree, root.child(2), modifiers=_CTRL)
+    maya_names = ("L_hand", "L_shoulder", "R_shoulder", "R_elbow", "R_hand")
+    _assert_synced(window, *maya_names)
+    window.search_edit.setText("L_")
+    window.show_controllers_check.setChecked(show)
+    root.setExpanded(False)
+    _events()
+    bar = tree.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    scroll = bar.value()
+    assert scroll > 0
+    cmds.flushUndo()
+
+    def check_state(label: str) -> None:
+        """通知だけで形状が更新され、検索や選択の起点が保たれることを確認する。"""
+        _events()
+        combo = window.shape_combo
+        assert (combo.currentText() or combo.placeholderText()) == label
+        assert window.search_edit.text() == "L_"
+        assert root.isSelected() and not root.isExpanded()
+        assert other.isExpanded() and bar.value() == scroll
+        assert root.child(4).isHidden() == (not show)
+        assert tree.selection() == (("L_hand", arm) if show else (arm,))
+        assert window.selected_controllers() == ("L_hand", "L_shoulder")
+        assert tuple(cmds.ls(selection=True)) == maya_names
+
+    # 作成と削除だけが履歴に入り、各段階の表示同期で編集を再実行しない
+    check_state("Mixed")
+    _activate_shape(window, 1)
+    check_state("Cube")
+    _activate_shape(window, 0)
+    check_state("None")
+    cmds.undo()
+    check_state("Cube")
+    cmds.undo()
+    check_state("Mixed")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    check_state("Cube")
+    cmds.redo()
+    check_state("None")
+    assert not cmds.ls(type="bdCtrlShp_Cube")
+
+
+def test_shape_combo_tracks_external_edits_without_reselecting(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択が変わらない外部の作成・削除・付け替えに形状表示だけを追従させる。"""
+    group = window.editor.create_group("Arm")
+    window.editor.add_controllers("arm", "hand", parent=group)
+    window.refresh()
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    root.setExpanded(False)
+    _click_row(tree, root)
+    combo = window.shape_combo
+
+    def check(label: str) -> None:
+        """グループの選択と開閉を保ち、現在の本体だけを表示する。"""
+        _events()
+        assert (combo.currentText() or combo.placeholderText()) == label
+        assert tree.selection() == (group,) and not root.isExpanded()
+        _assert_synced(window, "arm", "hand")
+
+    # Mayaの選択通知が発生しなくても、既存の親に対する変更を拾う
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    check("None")
+    cmds.flushUndo()
+    body = cmds.createNode(
+        "bdCtrlShp_Cube", name="body", parent="arm", skipSelect=True
+    )
+    check("Mixed")
+    other = cmds.createNode(
+        "bdCtrlShp_Cube", name="other", parent="hand", skipSelect=True
+    )
+    check("Cube")
+
+    # ノードの増減や選択を伴わない親変更でも、元の親と新しい親を照会する
+    selection = om.MSelectionList()
+    selection.add(other)
+    selection.add("Rig:arm")
+    modifier = om.MDagModifier()
+    modifier.reparentNode(
+        selection.getDependNode(0), selection.getDependNode(1)
+    )
+    modifier.doIt()
+    check("Mixed")
+    modifier.undoIt()
+    check("Cube")
+    cmds.delete(body, other)
+    check("None")
+    cmds.undo()
+    check("Cube")
+    cmds.undo()
+    check("Mixed")
+    cmds.undo()
+    check("None")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_shape_combo_tracks_external_protection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """本体の種類が同じでも、補助シェイプや重複による操作制限を更新する。"""
+    window.editor.add_controllers("arm")
+    window.editor.set_shape("arm", shape_type="Cube")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    combo = window.shape_combo
+    assert combo.currentText() == "Cube" and combo.isEnabled()
+
+    # 補助シェイプがあれば通常版Cubeの削除を禁止する
+    focus = cmds.createNode(
+        "bdCtrlShp_FocusBoundingBox", parent="arm", skipSelect=True
+    )
+    _events()
+    assert combo.currentText() == "Cube" and not combo.isEnabled()
+    assert "FocusBoundingBox" in combo.toolTip()
+    cmds.delete(focus)
+    _events()
+    assert combo.isEnabled() and "FocusBoundingBox" not in combo.toolTip()
+
+    # 2つ目の本体を追加し、元の本体だけを削除して未対応型へ移る
+    other = cmds.createNode("bdCtrlShp_Sphere", parent="arm", skipSelect=True)
+    _events()
+    assert not combo.isEnabled() and combo.placeholderText() == "本体が複数"
+    cmds.delete("armBDMainShape")
+    _events()
+    assert not combo.isEnabled() and combo.placeholderText() == "Sphere"
+    cmds.delete(other)
+    _events()
+    assert combo.isEnabled() and combo.currentText() == "None"
+
+
+def test_shape_combo_coalesces_notifications_and_stops_on_close(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """本体の連続変更だけをまとめ、終了時は保留中の再照会も解除する。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("arm", "hand", replace=True)
+    _events()
+    seen: list[tuple[str, ...]] = []
+    sync = window.shape_combo.sync
+
+    def record(editor: Editor, names: tuple[str, ...]) -> None:
+        """通知ごとにシーンを再照会していないことを確認する。"""
+        seen.append(names)
+        sync(editor, names)
+
+    monkeypatch.setattr(window.shape_combo, "sync", record)
+    cmds.createNode("locator", parent="arm", skipSelect=True)
+    cmds.createNode("bdCtrlShp_Gallery", parent="hand", skipSelect=True)
+    _events()
+    assert not seen
+    for parent in ("arm", "hand"):
+        cmds.createNode("bdCtrlShp_Cube", parent=parent, skipSelect=True)
+    assert not seen
+    _events()
+    assert seen == [("arm", "hand")]
+    assert window.shape_combo.currentText() == "Cube"
+
+    cmds.delete(*cmds.ls(type="bdCtrlShp_Cube"))
+    window.dock_closed.emit()
+    _events()
+    cmds.createNode("bdCtrlShp_Cube", parent="arm", skipSelect=True)
+    _events()
+    assert window.is_disposed and seen == [("arm", "hand")]
+
+
+def test_shape_combo_uses_pending_maya_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """形状確定と同じイベントループ内で直前に選んだコントローラーを編集する。"""
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    assert window.selected_controllers() == ("arm",)
+    cmds.select("hand", replace=True)
+    _activate_shape(window, 1)
+    _assert_synced(window, "hand")
+    assert ctrl_shp.main_shape("arm") is None
+    assert cmds.objExists("handBDMainShape")
+    assert window.shape_combo.currentText() == "Cube"
 
 
 @pytest.mark.parametrize("shape", ("Sphere", "DeformableCube"))

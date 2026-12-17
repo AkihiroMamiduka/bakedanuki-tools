@@ -9,6 +9,8 @@ from typing import cast
 
 from maya.api import OpenMaya as om
 
+from bd_util import node_types
+from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import (
     MayaCallbackRegistry,
     MayaDockableWindow,
@@ -98,6 +100,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.resize(INITIAL_WIDTH, INITIAL_HEIGHT)
         self.editor = Editor()
         self._namespaces: tuple[str, ...] = ()
+        self._tree_pending = False
         self._selection_pending = False
         self._sent_selection: tuple[str, ...] | None = None
         self._reopen_token = object()
@@ -220,7 +223,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         )
         self._timer = qt.QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.refresh)
+        self._timer.timeout.connect(self._flush_updates)
         self.dock_closed.connect(self._shutdown)
         self.dock_about_to_dispose.connect(self._shutdown)
         self._callbacks = MayaCallbackRegistry(self)
@@ -388,7 +391,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         register_open_tool(*CTRL_SHP_EDITOR_REOPEN, token=self._reopen_token)
 
     def _watch_scene(self) -> None:
-        """選択、改名、transform系の増減とシーンの切替を監視する。"""
+        """選択や登録先の変更、シェイプの親子関係、シーンの切替を監視する。"""
         self._callbacks.register(
             om.MEventMessage.addEventCallback(
                 "SelectionChanged", self._maya_selected
@@ -407,6 +410,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._callbacks.register(
             om.MDGMessage.addNodeRemovedCallback(self._schedule, "transform")
         )
+        # ノード生成を伴わない付け替えやインスタンスの増減も受け取る
+        for name in ("addChildAddedCallback", "addChildRemovedCallback"):
+            register = cast(
+                Callable[[Callable[..., None]], int],
+                getattr(om.MDagMessage, name),
+            )
+            self._callbacks.register(register(self._child_changed))
         for message in (
             om.MSceneMessage.kAfterNew,
             om.MSceneMessage.kAfterOpen,
@@ -414,6 +424,21 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._callbacks.register(
                 om.MSceneMessage.addCallback(message, self._scene_changed)
             )
+
+    def _child_changed(self, child: om.MDagPath, *_args: object) -> None:
+        """管理対象の子が増減したら、操作完了後に形状だけを再照会する。"""
+        if self.is_disposed or self._timer.isActive():
+            return
+        # 作成途中の名前や親パスは未確定のため、ここでは型だけを判定する
+        node = child.node()
+        if not node.hasFn(om.MFn.kShape):
+            return
+        node_type = om.MFnDependencyNode(node).typeName
+        if (
+            node_type == node_types.BdCtrlShpFocusBoundingBox.NODE_TYPE
+            or ctrl_shp.definition_for_node_type(node_type) is not None
+        ):
+            self._timer.start(0)
 
     def _maya_selected(self, *_args: object) -> None:
         """同じ操作中の選択通知をまとめ、確定した選択との照合を予約する。"""
@@ -440,9 +465,19 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._schedule()
 
     def _schedule(self, *_args: object) -> None:
-        """Undoや複数ノード操作の途中の通知を次のイベントループにまとめる。"""
-        if not self.is_disposed and not self._timer.isActive():
+        """選択やUndoなどの通知があれば、形状のみの更新を全体更新に切り替える。"""
+        if self.is_disposed:
+            return
+        self._tree_pending = True
+        if not self._timer.isActive():
             self._timer.start(0)
+
+    def _flush_updates(self) -> None:
+        """同じ操作で届いた通知をまとめ、必要な範囲だけを更新する。"""
+        if self._tree_pending:
+            self.refresh()
+        else:
+            self._sync_shape()
 
     def _update_namespaces(self) -> None:
         """選択可能なリグを表示し、対象がなくなったらルートに戻す。"""
@@ -477,6 +512,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if self.is_disposed:
             return
         self._timer.stop()
+        self._tree_pending = False
         self._update_namespaces()
         # 自分が送った選択の再通知で、親や部分選択を個別選択に変換しない
         if self._selection_pending:
@@ -515,6 +551,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
 
     def _sync_shape(self) -> None:
         """選択状態から形状欄を更新し、照会失敗時に古い表示を残さない。"""
+        if self.is_disposed:
+            return
+        # コンボ確定直後の再照会で自分の変更通知を消化し、全体更新は残す
+        if not self._tree_pending:
+            self._timer.stop()
         try:
             self.shape_combo.sync(self.editor, self.selected_controllers())
         except (ValueError, RuntimeError, TypeError) as error:
@@ -523,6 +564,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
 
     def _apply_shape(self, index: int) -> None:
         """利用者の確定時だけ選択分を編集し、失敗した場合も実際の形状を示す。"""
+        # 直前のMaya選択や登録先の改名・削除を、対象の確定より先に反映する
+        if self._tree_pending:
+            self.refresh()
         if self.is_disposed or not self.shape_combo.isEnabled():
             return
         try:

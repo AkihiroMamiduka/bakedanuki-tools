@@ -563,6 +563,12 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   有効状態を決めます。`activated`だけを`Editor.set_shape()`へつなぎ、表示の同期では
   シーンを変更しません。左右の分割位置とホイール設定は`MayaUiStateTracker`で
   `bd_ctrl_shp_editor/preferences/main`に保存します。形状の選択値は保存しません。
+- **表示の同期（工程3-5）**　`MDagMessage`の子の追加・削除通知で、個別形状と
+  FocusBoundingBoxの増減や親変更を検出します。作成途中のパスには依存せず、型だけを
+  判定し、Galleryや標準シェイプは除外します。`MayaCallbackRegistry`で監視を管理し、
+  同じ操作の通知を既存の単発タイマーでまとめます。親子関係の変更だけなら選択中の
+  形状欄だけを再照会し、選択変更やUndo／Redoも届いた場合はツリーから同期します。
+  形状の確定時に保留中の選択変更があれば、先に反映してから対象を取得します。
 
 ## UI Lifecycle
 
