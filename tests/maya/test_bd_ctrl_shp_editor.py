@@ -918,6 +918,299 @@ def test_reject_ambiguous_names_before_registering() -> None:
     assert editor.entries() == ()
 
 
+def _activate_shape(window: CtrlShpEditorWindow, index: int) -> None:
+    """形状のプルダウンで利用者が候補を確定したときの通知を送る。"""
+    combo = window.shape_combo
+    assert combo.isEnabled()
+    combo.setCurrentIndex(index)
+    combo.activated.emit(index)
+    _events()
+
+
+def _wheel_shape(window: CtrlShpEditorWindow, delta: int) -> None:
+    """フォーカスを移さずに形状欄へホイールの1ノッチを送る。"""
+    combo = window.shape_combo
+    point = combo.rect().center()
+    event = qt.QtGui.QWheelEvent(
+        qt.QPointF(point),
+        qt.QPointF(combo.mapToGlobal(point)),
+        qt.QPoint(),
+        qt.QPoint(0, delta),
+        qt.Qt.MouseButton.NoButton,
+        qt.Qt.KeyboardModifier.NoModifier,
+        qt.Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    qt.QApplication.sendEvent(combo, event)
+    _events()
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+@pytest.mark.parametrize("focused", (False, True))
+def test_shape_combo_wheel_requires_focus_and_never_deletes(
+    window: CtrlShpEditorWindow, enabled: bool, focused: bool
+) -> None:
+    """設定とフォーカスに応じて作成だけを許可し、混在時も削除を防ぐ。"""
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    combo = window.shape_combo
+    window.wheel_editing_action.setChecked(enabled)
+    policy = qt.Qt.FocusPolicy
+    assert combo.focusPolicy() == (
+        policy.WheelFocus if enabled else policy.StrongFocus
+    )
+    window.activateWindow()
+    (combo if focused else window.search_edit).setFocus()
+    _events()
+    assert combo.hasFocus() == focused
+    assert combo.currentText() == "None"
+    cmds.flushUndo()
+    _wheel_shape(window, -120)
+    if not (enabled or focused):
+        assert combo.currentText() == "None"
+        assert not cmds.ls(type="bdCtrlShp_Cube")
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        return
+
+    assert combo.currentText() == "Cube"
+    assert cmds.ls(type="bdCtrlShp_Cube") == ["armBDMainShape"]
+    _wheel_shape(window, 120)
+    assert combo.currentText() == "Cube"
+    assert cmds.objExists("armBDMainShape")
+
+    # Mixedの内部インデックスは-1なので、下方向にも削除を許可しない
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    assert combo.placeholderText() == "Mixed"
+    cmds.flushUndo()
+    for delta in (-120, 120):
+        _wheel_shape(window, delta)
+        assert combo.currentIndex() == -1
+        assert cmds.ls(type="bdCtrlShp_Cube") == ["armBDMainShape"]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.mark.parametrize("close_from_qt", (False, True))
+def test_shape_tab_layout_and_preferences(
+    window: CtrlShpEditorWindow, close_from_qt: bool
+) -> None:
+    """形状欄を右側に置き、分割位置と設定メニューの選択だけを復元する。"""
+    splitter = window.splitter
+    assert splitter.orientation() == qt.Qt.Orientation.Horizontal
+    assert not splitter.childrenCollapsible()
+    assert splitter.count() == 2 and splitter.widget(1) is window.tabs
+    left = splitter.widget(0)
+    assert left.isAncestorOf(window.controller_tree)
+    assert left.isAncestorOf(window.filter_group)
+    assert not splitter.isAncestorOf(window.namespace_combo)
+    assert window.tabs.count() == 1 and window.tabs.tabText(0) == "形状"
+    assert window.tabs.widget(0).isAncestorOf(window.shape_combo)
+    assert window.shape_combo.height() == window.namespace_combo.height()
+    assert window.settings_menu.title() == "設定"
+    assert window.settings_menu.menuAction() in window.menu_bar.actions()
+    action = window.wheel_editing_action
+    assert action in window.settings_menu.actions()
+    assert action.text() == "未フォーカス時のホイール編集"
+    assert action.isCheckable() and not action.isChecked()
+
+    # 検索と表示の既存設定を残したまま、分割位置とホイール設定を保存する
+    window.search_target_combo.setCurrentIndex(2)
+    window.show_controllers_check.setChecked(False)
+    action.trigger()
+    before = splitter.sizes()
+    splitter.moveSplitter(before[0] + 50, 1)
+    saved = splitter.sizes()
+    assert saved != before
+    if close_from_qt:
+        qt.QWidget.close(window)
+    else:
+        window.dock_closed.emit()
+    assert window.is_disposed
+    reopened = CtrlShpEditorWindow()
+    try:
+        qt.QWidget.setVisible(reopened, True)
+        reopened.dock_attached.emit()
+        _events()
+        assert abs(reopened.splitter.sizes()[0] - saved[0]) <= 1
+        assert reopened.wheel_editing_action.isChecked()
+        assert (
+            reopened.shape_combo.focusPolicy() == qt.Qt.FocusPolicy.WheelFocus
+        )
+        assert reopened.search_target_combo.currentIndex() == 2
+        assert not reopened.show_controllers_check.isChecked()
+        assert not reopened.shape_combo.isEnabled()
+        assert reopened.shape_combo.currentIndex() == -1
+    finally:
+        reopened.dock_closed.emit()
+        reopened.deleteLater()
+        _events()
+
+
+def test_shape_combo_follows_registered_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """未選択と空グループでは空欄にし、登録済みの本体を選択に応じて示す。"""
+    combo = window.shape_combo
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "None",
+        "Cube",
+    ]
+    assert combo.currentIndex() == -1 and not combo.placeholderText()
+    assert not combo.isEnabled()
+
+    # 独自名の既存Cubeを登録し、表示上の変更だけでは削除しない
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("bdCtrlShp_Cube", name="original", parent="arm")
+    original = cmds.ls("original", uuid=True)
+    cmds.select("arm", replace=True)
+    _events()
+    _trigger(window, "コントローラー/登録")
+    assert combo.isEnabled() and combo.currentText() == "Cube"
+    cmds.flushUndo()
+    combo.setCurrentIndex(0)
+    window.refresh()
+    _events()
+    assert combo.currentText() == "Cube"
+    assert cmds.ls("original", uuid=True) == original
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # ツリーからの選択とMayaからの選択をどちらも表示に反映する
+    window.editor.add_controllers("hand")
+    window.editor.create_group("Empty")
+    window.refresh()
+    tree = window.controller_tree
+    _click_row(tree, tree.topLevelItem(1))
+    assert combo.isEnabled() and combo.currentText() == "None"
+    cmds.select("arm", replace=True)
+    _events()
+    assert combo.currentText() == "Cube"
+    _click_row(tree, tree.topLevelItem(2))
+    assert not window.selected_controllers()
+    assert not combo.isEnabled() and combo.currentIndex() == -1
+    assert not combo.placeholderText()
+
+
+def test_shape_combo_edits_only_filtered_partial_group(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """検索中に枝から外した子と検索対象外の子を保ち、選択分だけを復元する。"""
+    _register_search_arms(window)
+    window.editor.set_shape("L_shoulder", "R_hand", shape_type="Cube")
+    shoulder = "L_shoulderBDMainShape"
+    right = "R_handBDMainShape"
+    _set_scalar(shoulder + ".geoScaleX", 2.5)
+    before = cmds.ls(shoulder, right, uuid=True)
+    tree = window.controller_tree
+    window.search_edit.setText("L_")
+    root = tree.topLevelItem(0)
+    _click_row(tree, root)
+    _click_row(tree, root.child(2), modifiers=_CTRL)
+    window.show_controllers_check.setChecked(False)
+    _assert_synced(window, "L_shoulder", "L_hand")
+
+    # Mixedは候補に含めず、Cubeを選ぶと本体がない左手だけに追加する
+    combo = window.shape_combo
+    assert combo.currentIndex() == -1 and combo.placeholderText() == "Mixed"
+    assert combo.count() == 2 and combo.findText("Mixed") == -1
+    _activate_shape(window, 1)
+    assert combo.currentText() == "Cube"
+    assert cmds.ls(shoulder, right, uuid=True) == before
+    assert set(cmds.ls(type="bdCtrlShp_Cube")) == {
+        shoulder,
+        right,
+        "L_handBDMainShape",
+    }
+
+    # Noneの明示選択で両方を削除し、再作成すると肩の設定も戻る
+    _activate_shape(window, 0)
+    assert combo.currentText() == "None"
+    assert cmds.ls(type="bdCtrlShp_Cube") == [right]
+    _assert_synced(window, "L_shoulder", "L_hand")
+    _activate_shape(window, 1)
+    assert cmds.getAttr(shoulder + ".geoScaleX") == 2.5
+    assert cmds.ls(right, uuid=True) == before[1:]
+    assert ctrl_shp.main_shape("L_elbow") is None
+    _assert_synced(window, "L_shoulder", "L_hand")
+
+
+@pytest.mark.parametrize("shape", ("Sphere", "DeformableCube"))
+def test_shape_combo_preserves_unsupported_shape(
+    window: CtrlShpEditorWindow, shape: str
+) -> None:
+    """未対応の形状を識別し、混在時にも対象全体の編集を制限する。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("bdCtrlShp_" + shape, name="original", parent="arm")
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    combo = window.shape_combo
+    assert not combo.isEnabled() and combo.currentIndex() == -1
+    assert combo.placeholderText() == shape
+
+    # 検索条件で未対応の行を外したときだけ残りの親を編集できる
+    cmds.select("arm", "hand", replace=True)
+    _events()
+    assert not combo.isEnabled() and combo.placeholderText() == "Mixed"
+    window.search_edit.setText("hand")
+    assert combo.isEnabled() and combo.currentText() == "None"
+    window.search_edit.clear()
+    assert not combo.isEnabled() and combo.placeholderText() == "Mixed"
+    assert cmds.nodeType("original") == "bdCtrlShp_" + shape
+
+
+@pytest.mark.parametrize("create", (True, False))
+def test_shape_combo_restores_display_when_parent_locked(
+    window: CtrlShpEditorWindow, create: bool
+) -> None:
+    """選択後にロックされた親があれば全件を残し、コンボを実際の形状に戻す。"""
+    window.editor.add_controllers("arm", "hand")
+    if not create:
+        window.editor.set_shape("arm", "hand", shape_type="Cube")
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    combo = window.shape_combo
+    previous = "None" if create else "Cube"
+    assert combo.currentText() == previous
+    before = cmds.ls(long=True)
+    cmds.lockNode("hand", lock=True)
+    cmds.flushUndo()
+    _activate_shape(window, 1 if create else 0)
+    assert combo.currentText() == previous
+    assert cmds.ls(long=True) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _assert_synced(window, "arm", "hand")
+
+
+def test_shape_combo_restricts_only_unavailable_change(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """補助シェイプのあるCubeは残し、別の親への作成だけを許可する。"""
+    window.editor.add_controllers("arm", "hand")
+    window.editor.set_shape("arm", shape_type="Cube")
+    focus = cmds.createNode("bdCtrlShp_FocusBoundingBox", parent="arm")
+    original = cmds.ls("armBDMainShape", focus, uuid=True)
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    combo = window.shape_combo
+    assert combo.isEnabled() and combo.placeholderText() == "Mixed"
+    enabled = qt.Qt.ItemFlag.ItemIsEnabled
+    assert not combo.model().index(0, 0).flags() & enabled
+    assert combo.model().index(1, 0).flags() & enabled
+    assert "FocusBoundingBox" in combo.toolTip()
+
+    _activate_shape(window, 1)
+    assert combo.currentText() == "Cube" and not combo.isEnabled()
+    assert cmds.ls("armBDMainShape", focus, uuid=True) == original
+    assert cmds.objExists("handBDMainShape")
+
+    # 保護対象から離れた後には、削除の候補が再び有効になる
+    cmds.select("hand", replace=True)
+    window.refresh()
+    assert combo.isEnabled() and combo.model().index(0, 0).flags() & enabled
+    assert "FocusBoundingBox" not in combo.toolTip()
+
+
 def test_tree_selection_sync(window: CtrlShpEditorWindow) -> None:
     """Mayaからは共通部分だけを反映し、ツリー外の選択を上書きしない。"""
     tree = window.controller_tree
@@ -2233,7 +2526,9 @@ def test_tree_compact_filter_layout(window: CtrlShpEditorWindow) -> None:
     assert group.title() == "フィルター"
     assert not group.isAncestorOf(namespace)
     assert all(group.isAncestorOf(w) for w in (combo, field, check))
-    assert namespace.geometry().bottom() < group.geometry().top()
+    namespace_top = namespace.mapTo(window, qt.QPoint(0, 0)).y()
+    group_top = group.mapTo(window, qt.QPoint(0, 0)).y()
+    assert namespace_top + namespace.height() <= group_top
     assert group.geometry().bottom() < window.controller_tree.geometry().top()
     assert combo.y() == field.y()
     assert field.geometry().bottom() < check.geometry().top()

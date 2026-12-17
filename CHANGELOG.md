@@ -253,6 +253,11 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の右側に「形状」タブを追加しました。形状タイプで`Cube`を選ぶと
+  通常版Cubeを作成・復元し、`None`を選ぶと確認なしで本体を削除します。
+  混在時は`Mixed`を表示し、ホイールでの削除を防ぎます。
+  左右の分割位置と「設定」→「未フォーカス時のホイール編集」（初期OFF）は
+  ツールごとに保存します。既存の設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`で`Editor.set_shape(*items, shape_type=None)`を実行すると、確認なしで
   通常版Cubeを一括削除します。親と登録を維持し、同じ`Editor`で`shape_type="Cube"`を
   指定すると短名、色、形状、描画設定が戻ります。削除可否は`Editor.preview_shape()`で

@@ -1,5 +1,5 @@
 # coding: utf-8
-"""リグごとにコントローラーを登録し、グループを整理するウィンドウ。"""
+"""リグごとにコントローラーを整理し、シェイプを編集するウィンドウ。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from maya.api import OpenMaya as om
 from bd_util.maya.ui import (
     MayaCallbackRegistry,
     MayaDockableWindow,
+    MayaUiStateTracker,
+    create_ui_state_manager,
     maya_standard_control_height,
     register_open_tool,
     unregister_open_tool,
@@ -29,13 +31,14 @@ from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from ._hierarchy import MoveConflict, MovePreview
 from ._preferences import read_preference, save_preference
 from ._search import SearchTarget
+from ._shape_combo import ShapeComboBox
 from .controller_tree import ControllerTree
 from .editor import Editor, Group
 from .move_dialog import choose_move_conflict, save_move_conflict
 
 __all__ = ["CtrlShpEditorWindow"]
 
-INITIAL_WIDTH = 340
+INITIAL_WIDTH = 640
 INITIAL_HEIGHT = 480
 # 最長の検索対象名と矢印領域のほかに確保する余白（論理px）
 _SEARCH_TARGET_EXTRA_WIDTH = 4
@@ -86,7 +89,7 @@ class _NamespaceCombo(qt.QComboBox):
 
 
 class CtrlShpEditorWindow(MayaDockableWindow):
-    """コントローラーを登録し、現在のリグ内で選択する。"""
+    """現在のリグのコントローラーを登録・選択し、形状を変更する。"""
 
     def __init__(self, parent: qt.QWidget | None = None) -> None:
         """編集状態、操作部品、Maya通知をまとめて更新するタイマーを用意する。"""
@@ -99,15 +102,45 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._sent_selection: tuple[str, ...] | None = None
         self._reopen_token = object()
 
+        # リグをまたいで使う操作設定はウィンドウ上部にまとめる
+        self.menu_bar = qt.QMenuBar(self)
+        self.menu_bar.setNativeMenuBar(False)
+        self.settings_menu = qt.QMenu("設定", self.menu_bar)
+        self.menu_bar.addMenu(self.settings_menu)
+        self.wheel_editing_action = qt.QAction(
+            "未フォーカス時のホイール編集", self
+        )
+        self.wheel_editing_action.setObjectName(
+            "wheelEditingWithoutFocusAction"
+        )
+        self.wheel_editing_action.setCheckable(True)
+        self.wheel_editing_action.setToolTip(
+            "フォーカスのない形状欄でもホイール編集を有効にします。"
+            "ホイールでは本体を削除できません。"
+        )
+        add_action = cast(
+            Callable[[qt.QAction], None],
+            getattr(self.settings_menu, "addAction"),
+        )
+        add_action(self.wheel_editing_action)
+
         # リグの切替はフィルターの外に置き、単行の入力欄は共通の高さに揃える
         self.namespace_combo = _NamespaceCombo(self)
-        self.filter_group = GroupBox("フィルター", self)
+        self.splitter = qt.QSplitter(qt.Qt.Orientation.Horizontal, self)
+        self.splitter.setChildrenCollapsible(False)
+        left = qt.QWidget()
+        self.filter_group = GroupBox("フィルター", left)
         self.search_target_combo = qt.QComboBox(self.filter_group)
         self.search_edit = qt.QLineEdit(self.filter_group)
+        self.tabs = qt.QTabWidget()
+        shape_tab = qt.QWidget()
+        self.tabs.addTab(shape_tab, "形状")
+        self.shape_combo = ShapeComboBox(shape_tab)
         controls = (
             self.namespace_combo,
             self.search_target_combo,
             self.search_edit,
+            self.shape_combo,
         )
         height = max(maya_standard_control_height(w) for w in controls)
         for control in controls:
@@ -127,7 +160,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         )
         show = read_preference("show_controllers", "true") != "false"
         self.show_controllers_check.setChecked(show)
-        self.controller_tree = ControllerTree(self)
+        self.controller_tree = ControllerTree(left)
         self.controller_tree.set_show_controllers(show)
         namespace_row = qt.QHBoxLayout()
         namespace_row.addWidget(qt.QLabel("ネームスペース", self))
@@ -137,13 +170,36 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         filters.setSpacing(4)
         filters.addLayout(self._search_row())
         filters.addWidget(self.show_controllers_check)
+        left_layout = qt.QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(5)
+        left_layout.addWidget(self.filter_group)
+        left_layout.addWidget(self.controller_tree, 1)
+
+        # 形状の選択欄をタブ上部に固定し、左右の領域は独立して伸縮させる
+        shape_row = qt.QHBoxLayout()
+        shape_row.addWidget(qt.QLabel("形状タイプ", shape_tab))
+        shape_row.addWidget(self.shape_combo, 1)
+        shape_layout = qt.QVBoxLayout(shape_tab)
+        shape_layout.setContentsMargins(6, 6, 6, 6)
+        shape_layout.addLayout(shape_row)
+        shape_layout.addStretch(1)
+        self.splitter.addWidget(left)
+        self.splitter.addWidget(self.tabs)
+        cast(Callable[[list[int]], None], getattr(self.splitter, "setSizes"))(
+            [300, 320]
+        )
         layout = qt.QVBoxLayout(self)
+        layout.setMenuBar(self.menu_bar)
         layout.setSpacing(5)
         layout.addLayout(namespace_row)
-        layout.addWidget(self.filter_group)
-        layout.addWidget(self.controller_tree, 1)
+        layout.addWidget(self.splitter, 1)
 
         # Qtからの明示操作とMayaからの表示更新を分ける
+        self.wheel_editing_action.toggled.connect(
+            self.shape_combo.set_wheel_editing_without_focus
+        )
+        self.shape_combo.activated.connect(self._apply_shape)
         self.namespace_combo.opening.connect(self.refresh)
         self.namespace_combo.currentIndexChanged.connect(
             self._switch_namespace
@@ -156,6 +212,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._controller_visibility_changed
         )
         self.controller_tree.selection_requested.connect(self._select)
+        self.controller_tree.targets_changed.connect(self._sync_shape)
         self.controller_tree.reorder_requested.connect(self._reorder)
         self.controller_tree.itemChanged.connect(self._name_changed)
         self.controller_tree.customContextMenuRequested.connect(
@@ -170,6 +227,19 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             self._watch_scene()
             self.refresh()
+            # ドックの配置完了後に左右の幅と入力設定だけを復元する
+            self.ui_state = create_ui_state_manager(
+                "bd_ctrl_shp_editor/preferences/main"
+            )
+            self.ui_state.register_splitter("splitter", self.splitter)
+            self.ui_state.register_checkable_action(
+                "wheel_editing_without_focus", self.wheel_editing_action
+            )
+            self.ui_state_tracker = MayaUiStateTracker.for_dockable(
+                self.ui_state, self
+            )
+            # retain=Falseのため、通常の閉じ操作でも保存直後に監視を解除する
+            self.dock_closed.connect(self.ui_state_tracker.dispose)
         except Exception:
             self._shutdown()
             raise
@@ -221,6 +291,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.search_edit,
             self.show_controllers_check,
             self.controller_tree,
+            self.tabs,
+            self.shape_combo,
         ):
             widget.installEventFilter(self)
         return layout
@@ -292,6 +364,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.refresh()
         target = _SEARCH_TARGETS[self.search_target_combo.currentIndex()][0]
         self.controller_tree.set_search(self.search_edit.text(), target)
+        self._sync_shape()
 
     def _controller_visibility_changed(self, show: bool) -> None:
         """直前のMaya選択を反映してから、リストでの表示だけを切り替える。"""
@@ -439,6 +512,28 @@ class CtrlShpEditorWindow(MayaDockableWindow):
     def selected_controllers(self) -> tuple[str, ...]:
         """検索に一致した有効な編集対象を、重複のない短名で選択順に返す。"""
         return self.controller_tree.selected_controllers()
+
+    def _sync_shape(self) -> None:
+        """選択状態から形状欄を更新し、照会失敗時に古い表示を残さない。"""
+        try:
+            self.shape_combo.sync(self.editor, self.selected_controllers())
+        except (ValueError, RuntimeError, TypeError) as error:
+            self.shape_combo.clear_selection(str(error))
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+
+    def _apply_shape(self, index: int) -> None:
+        """利用者の確定時だけ選択分を編集し、失敗した場合も実際の形状を示す。"""
+        if self.is_disposed or not self.shape_combo.isEnabled():
+            return
+        try:
+            self.editor.set_shape(
+                *self.selected_controllers(),
+                shape_type=self.shape_combo.shape_at(index),
+            )
+        except (ValueError, RuntimeError, TypeError) as error:
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+        finally:
+            self._sync_shape()
 
     def _select(self) -> None:
         """明示的に外した行を含めず、有効なコントローラーだけを同期する。"""
@@ -650,6 +745,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         unregister_open_tool(owner, tool_id, token=self._reopen_token)
 
     def closeEvent(self, event: qt.QCloseEvent) -> None:
-        """Qt側から画面を閉じた場合にも監視を解除する。"""
-        self._shutdown()
+        """Qt側から閉じた場合もドックと同じ順で保存と監視の解除を行う。"""
+        if not self.is_disposed:
+            self.dock_closed.emit()
         super().closeEvent(event)

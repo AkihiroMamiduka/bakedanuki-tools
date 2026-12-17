@@ -556,10 +556,13 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   設定は新規作成分だけに反映し、一括Undo／Redoと途中失敗時の復旧も担います。
   後続の置換、形状アイコンとパスの取得もutil側に置きます。
   共通仕様は`bakedanuki-util`の`bakedanuki/bakedanuki-util/docs/maya/ctrl_shp.md`にまとめています。
-- **ウィンドウ（工程3-4以降）**　`selected_controllers()`で確定した短名をそのまま渡します。選択グループを
-  展開し直すと検索や部分解除で外した対象まで編集されるためです。形状の確定操作だけが
-  シーンに書き込み、選択変更やUndo／Redoの通知では表示を更新します。分割位置とホイール設定は
-  ツールの個人設定として保存します。
+- **ウィンドウ（工程3-4）**　`selected_controllers()`で確定した短名をそのまま渡します。
+  ツリーの`targets_changed`は、Mayaの選択を変えない空グループや右クリックでも
+  形状欄を更新します。検索条件を変えた場合も、絞り込み後の選択から表示を更新します。
+  `_shape_combo.py`は`shape_states()`で現在の本体を調べ、`preview_shape()`で各候補の
+  有効状態を決めます。`activated`だけを`Editor.set_shape()`へつなぎ、表示の同期では
+  シーンを変更しません。左右の分割位置とホイール設定は`MayaUiStateTracker`で
+  `bd_ctrl_shp_editor/preferences/main`に保存します。形状の選択値は保存しません。
 
 ## UI Lifecycle
 

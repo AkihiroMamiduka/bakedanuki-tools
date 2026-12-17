@@ -99,6 +99,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     """登録ツリーの表示状態、移動要求とMayaからの選択通知を管理する。"""
 
     selection_requested = qt.Signal()
+    # 空グループや右クリックでも編集対象は変わるため、Maya選択の要求と分ける
+    targets_changed = qt.Signal()
 
     def __init__(self, parent: qt.QWidget) -> None:
         """グループのインライン編集と範囲選択を有効にする。"""
@@ -330,6 +332,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 self.setFocus(qt.Qt.FocusReason.MouseFocusReason)
                 self._selected.clear()
                 self._apply_selection()
+                self.targets_changed.emit()
             super().mousePressEvent(event)
         finally:
             self._selecting_for_menu = False
@@ -408,6 +411,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         # 以前の部分選択や検索で隠れた選択を引き継がず、配下は自動選択にする
         self._selected = self._branches(roots)
         self._apply_selection()
+        self.targets_changed.emit()
         if self.selected_controllers():
             self.selection_requested.emit()
 
@@ -457,6 +461,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
         # 空グループの選択と、最後の有効な行を明示的に外す操作を区別する
         self._changed_on_click = True
+        self.targets_changed.emit()
         if not self._selecting_for_menu:
             cleared = toggle and any(
                 not isinstance(key, Group) for key in removed
@@ -476,6 +481,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         else:
             # 1件だけが表示されている状態の再クリックも新しい選択として扱う
             self._commit_search_selection()
+        self.targets_changed.emit()
         if self.selected_controllers():
             self.selection_requested.emit()
 
@@ -759,6 +765,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self._maya_selection = active
         finally:
             self.blockSignals(blocked)
+        self.targets_changed.emit()
 
     def _select_controllers(self, keys: tuple[object, ...]) -> None:
         """Mayaの選択を取り込み、行を表示する場合だけ選択先まで移動する。"""
@@ -791,6 +798,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 self._refilter_groups()
             self._selected = self._branches({group})
             self._apply_selection()
+            self.targets_changed.emit()
         self._reveal(row)
         self.setCurrentItem(
             row, 0, qt.QItemSelectionModel.SelectionFlag.NoUpdate
@@ -811,6 +819,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self._commit_search_selection()
             self._refilter_groups()
             self._commit_search_selection()
+            self.targets_changed.emit()
 
     def _refilter_groups(self) -> None:
         """名前入力に伴う表示変更をツリーからの選択操作として扱わない。"""
