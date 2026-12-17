@@ -568,6 +568,167 @@ def test_editor_cube_settings_do_not_transfer_to_a_different_parent() -> None:
     assert cmds.getAttr("armBDMainShape.geoScaleX") == 1.0
 
 
+def test_editor_attributes_follow_registered_order_and_one_undo() -> None:
+    """入れ子と短名の指定が重なっても各本体を一度だけ指定順に編集する。"""
+    editor = Editor()
+    arm = editor.create_group("Arm")
+    hand = editor.create_group("Hand", parent=arm)
+    editor.add_controllers("hand", parent=hand)
+    editor.add_controllers("arm", parent=arm)
+    editor.set_shape(arm, shape_type="Cube")
+    editor.set_attributes("arm", values={"size": 2.0})
+    items = ("arm", arm, hand, "hand")
+    names = ("size", "geoScaleX")
+    before = editor.attribute_values(*items, names=iter(names))
+    assert tuple(before) == ("arm", "hand")
+    assert before == {
+        "arm": {"size": 2.0, "geoScaleX": 1.0},
+        "hand": {"size": 1.0, "geoScaleX": 1.0},
+    }
+    assert len(editor.attribute_values("arm")["arm"]) == 77
+
+    # 照会後にロックされた属性は実行時に判定し直す
+    targets = editor.attribute_editability(*items, names=names)
+    assert len(targets) == 4 and all(t.editable for t in targets)
+    cmds.setAttr("handBDMainShape.geoScaleX", lock=True)
+    cmds.select("Rig:arm", replace=True)
+    cmds.flushUndo()
+    result = editor.set_attributes(
+        *items, values={"size": 0.5, "geoScaleX": -0.25}, relative=True
+    )
+    assert result.changed == targets[:3]
+    (skip,) = result.skipped
+    assert (skip.controller_name, skip.name) == ("hand", "geoScaleX")
+    assert skip.reason and not skip.editable
+    after = editor.attribute_values(*items, names=names)
+    assert after == {
+        "arm": {"size": 2.5, "geoScaleX": 0.75},
+        "hand": {"size": 1.5, "geoScaleX": 1.0},
+    }
+    cmds.undo()
+    assert editor.attribute_values(*items, names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    assert editor.attribute_values(*items, names=names) == after
+    assert cmds.ls(selection=True) == ["Rig:arm"]
+
+
+def test_editor_attributes_distinguish_missing_and_unsupported() -> None:
+    """本体なし・未対応・本体重複は空欄にし、欠損した親だけを除く。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("transform", name="empty")
+    cmds.createNode("transform", name="multiple")
+    cmds.createNode("bdCtrlShp_DeformableCube", parent="hand")
+    cmds.createNode("bdCtrlShp_Cube", parent="multiple")
+    cmds.createNode("bdCtrlShp_Sphere", parent="multiple")
+    editor = Editor()
+    group = editor.create_group("Body")
+    editor.add_controllers("arm", "hand", "multiple", "empty", parent=group)
+    editor.set_shape("arm", shape_type="Cube")
+    cmds.rename("arm", "upperArm")
+    cmds.flushUndo()
+    values = editor.attribute_values(group, names="size")
+    assert values == {
+        "upperArm": {"size": 1.0},
+        "hand": {},
+        "multiple": {},
+        "empty": {},
+    }
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 欠損中の親は除外理由の対象にも含めず、Undoで戻ったら再編集する
+    cmds.delete("upperArm")
+    assert "upperArm" not in editor.attribute_values(group)
+    result = editor.set_attributes(group, "upperArm", values={"size": 3})
+    assert not result.changed
+    assert [t.controller_name for t in result.skipped] == [
+        "hand",
+        "multiple",
+        "empty",
+    ]
+    cmds.undo()
+    assert editor.attribute_values(group, names="size") == values
+    editor.set_attributes(group, values={"size": 3})
+    assert editor.attribute_values("upperArm", names="size") == {
+        "upperArm": {"size": 3.0}
+    }
+
+
+def test_editor_attributes_respect_namespace_and_explicit_targets() -> None:
+    """Mayaの相対名モードでも登録先に限定し、不正な指定で一部を変更しない。"""
+    editor = Editor()
+    editor.add_controllers("arm")
+    root = editor.group_items("arm")
+    editor.set_shape(root, shape_type="Cube")
+    editor.set_namespace("Rig:Sub")
+    editor.add_controllers("arm")
+    editor.set_shape("arm", shape_type="Cube")
+    cmds.select("Rig:Sub:arm", replace=True)
+    cmds.namespace(setNamespace=":Rig")
+    try:
+        cmds.namespace(relativeNames=True)
+        cmds.flushUndo()
+        assert editor.attribute_values() == {}
+        assert editor.attribute_editability(names="size") == ()
+        assert not editor.set_attributes(values={"size": 4}).changed
+        assert not editor.reset_attributes(groups="Transform").changed
+        with pytest.raises(ValueError):
+            editor.set_attributes("arm", root, values={"size": 4})
+        with pytest.raises(ValueError):
+            editor.set_attributes("arm", "unknown", values={"size": 4})
+        with pytest.raises(ValueError):
+            editor.reset_attributes("arm", "Rig:arm", names="size")
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+        result = editor.set_attributes(
+            "arm", "Rig:Sub:arm", values={"size": 2}
+        )
+        (target,) = result.changed
+        assert target.controller_name == "Rig:Sub:arm"
+        assert editor.attribute_values("arm", names="size") == {
+            "arm": {"size": 2.0}
+        }
+    finally:
+        cmds.namespace(relativeNames=False)
+        cmds.namespace(setNamespace=":")
+    assert cmds.getAttr("armBDMainShape.size") == 1.0
+    assert cmds.getAttr("Rig:Sub:armBDMainShape.size") == 2.0
+
+
+def test_editor_attribute_reset_and_recreation_use_latest_values() -> None:
+    """範囲外なら全体を維持し、初期化を含む最新の設定で本体を再作成する。"""
+    editor = Editor()
+    editor.add_controllers("arm", "hand")
+    group = editor.group_items("arm", "hand")
+    editor.set_shape(group, shape_type="Cube")
+    editor.set_attributes(group, values={"axis1": 4, "size": 2.5})
+    editor.set_attributes("hand", values={"overrideColor": 31})
+    before = editor.attribute_values(group)
+    cmds.flushUndo()
+
+    # 手のカラーだけが上限を超えても、それ以前の対象に変更を残さない
+    with pytest.raises(ValueError, match="hand"):
+        editor.set_attributes(
+            group, values={"size": 1, "overrideColor": 1}, relative=True
+        )
+    assert editor.attribute_values(group) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    result = editor.reset_attributes("arm", group, names="size", groups="Axis")
+    assert len(result.changed) == 4
+    assert result.unchanged and not result.skipped
+    after = editor.attribute_values(group)
+    assert after["hand"]["overrideColor"] == 31
+    assert after["arm"]["size"] == 1.0 and after["arm"]["axis1"] == 0
+    cmds.undo()
+    assert editor.attribute_values(group) == before
+    cmds.redo()
+    editor.set_shape(group, shape_type=None)
+    assert not editor.set_attributes(group, values={"size": 4}).changed
+    editor.set_shape(group, shape_type="Cube")
+    assert editor.attribute_values(group) == after
+
+
 def test_editor_search_uses_tree_order_without_changing_maya() -> None:
     """登録順やDAG階層に依存せず、選択とUndo履歴を維持して検索する。"""
     editor = Editor()
@@ -1133,6 +1294,45 @@ def test_shape_combo_edits_only_filtered_partial_group(
     assert cmds.ls(right, uuid=True) == before[1:]
     assert ctrl_shp.main_shape("L_elbow") is None
     _assert_synced(window, "L_shoulder", "L_hand")
+
+
+def test_editor_attribute_edits_follow_explicit_selection_or_whole_group(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """検索中の部分選択を渡す場合とグループ全体を指定する場合を区別する。"""
+    arm = _register_search_arms(window)
+    editor = window.editor
+    editor.set_shape(arm, shape_type="Cube")
+    _events()
+    tree = window.controller_tree
+    window.search_edit.setText("L_")
+    root = tree.topLevelItem(0)
+    _click_row(tree, root)
+    _click_row(tree, root.child(2), modifiers=_CTRL)
+    window.show_controllers_check.setChecked(False)
+    selected = window.selected_controllers()
+    assert selected == ("L_shoulder", "L_hand")
+    cmds.flushUndo()
+
+    # 選択を外した左肘と検索で隠れた右側を維持する
+    result = editor.set_attributes(*selected, values={"size": 2})
+    assert tuple(item.controller_name for item in result.changed) == selected
+    values = editor.attribute_values(arm, names="size")
+    assert len(values) == 6
+    for name, attrs in values.items():
+        assert attrs["size"] == (2.0 if name in selected else 1.0)
+
+    # Group指定ではフィルターに関係なく6個とも一度ずつ編集する
+    result = editor.set_attributes(arm, values={"size": 1}, relative=True)
+    assert len(result.changed) == 6
+    _events()
+    _assert_synced(window, *selected)
+    cmds.undo()
+    _events()
+    assert editor.attribute_values(arm, names="size") == values
+    _assert_synced(window, *selected)
+    assert window.search_edit.text() == "L_"
+    assert not window.show_controllers_check.isChecked()
 
 
 @pytest.mark.parametrize("show", (True, False))

@@ -257,14 +257,17 @@ from bd_tools import bd_ctrl_shp_editor
 window = bd_ctrl_shp_editor.show()
 print(window.selected_controllers())  # ツリーで選択中の有効なコントローラーの短名
 print(window.editor.search_controllers("Arm hand"))  # グループ名と短名を組み合わせて検索
+print(window.editor.attribute_values(*window.selected_controllers(), names="size"))
 ```
 
 [検索用Python API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)は
 UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選択やツリーの表示は変わりません。
+通常版Cubeは登録名やグループから[属性の照会・一括編集・初期化](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)もできます。
 
-`bakedanuki-util`も更新してください。`bd_util.ui.MiddleDragReorderTreeWidget`には、
+`bakedanuki-util`も工程4-1-2対応版へ更新してください。旧版の`bdUtilCommands.py`をロード済みなら、
+シーンを保存してMayaを再起動してください。`bd_util.ui.MiddleDragReorderTreeWidget`には、
 自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。
-起動中のMayaでtoolsだけを更新した場合は`bd_tools.reload_package()`、utilも更新した場合は
+再起動が不要な場合、toolsだけを更新したときは`bd_tools.reload_package()`、utilも更新したときは
 `bd_tools.reload_package(reload_util=True)`で反映します。登録はウィンドウを閉じるか、
 シーンを切り替えるか、reloadするまで有効です。
 [ツリーの操作とPythonの使用例](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#第2段階のツリー管理)も参照してください。

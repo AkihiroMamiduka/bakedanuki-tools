@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from typing import cast
 
 from maya.api import OpenMaya as om
@@ -500,6 +500,74 @@ class Editor:
         # 実行直前にも全件を再確認し、失敗時は以前の設定を維持する
         ctrl_shp.set_shape(*nodes, shape_type=None)
         self._cube_settings.update(pending)
+
+    def attribute_values(
+        self, *items: str | Group, names: Iterable[str] = ()
+    ) -> dict[str, dict[str, ctrl_shp.AttributeValue]]:
+        """現在のリグの登録短名ごとに通常版Cubeの現在値を返す。
+
+        `names`には末端属性のロングネームを1つ、または列で指定する。
+        省略時や空の列では全項目を取得する。距離はcm、角度は度で返す。
+        `controller_names()`と同じ順で重複と欠損を除き、本体なし・複数本体・
+        未対応の形状は登録短名を残して空の辞書にする。ロック中の値も取得できる。
+        """
+        # ジェネレーターで指定された場合も全コントローラーで同じ属性を読む
+        keys = (names,) if isinstance(names, str) else tuple(names)
+        values: dict[str, dict[str, ctrl_shp.AttributeValue]] = {}
+        for state in self.shape_states(*items):
+            name = state.controller_name.rpartition(":")[2]
+            main = state.main_shape if len(state.main_shapes) == 1 else None
+            values[name] = (
+                ctrl_shp.attribute_values(main, *keys)
+                if isinstance(main, node_types.BdCtrlShpCube)
+                else {}
+            )
+        return values
+
+    def attribute_editability(
+        self, *items: str | Group, names: Iterable[str]
+    ) -> tuple[ctrl_shp.AttributeTarget, ...]:
+        """登録名やグループから、親と属性ごとの編集可否と除外理由を返す。
+
+        `names`には末端属性名を1つ、または列で指定する。欠損した登録は
+        除き、本体がない親は除外理由付きで返す。選択やUndo履歴は変えない。
+        """
+        return ctrl_shp.attribute_editability(
+            *self._target_nodes(items), names=names
+        )
+
+    def set_attributes(
+        self,
+        *items: str | Group,
+        values: Mapping[str, ctrl_shp.AttributeValue],
+        relative: bool = False,
+    ) -> ctrl_shp.AttributeEditResult:
+        """登録名やグループを指定して通常版Cubeの属性を一括編集する。
+
+        `values`に末端属性名と値を指定する。`relative=True`では各本体の
+        現在値に数値を加算する。重複と欠損を除き、ロックや入力接続などの
+        除外理由は結果の`skipped`から取得できる。編集可能な項目のうち
+        1件でも範囲外なら全体を中止する。変更分は1回のUndoで戻せる。
+        """
+        return ctrl_shp.set_attributes(
+            *self._target_nodes(items), values=values, relative=relative
+        )
+
+    def reset_attributes(
+        self,
+        *items: str | Group,
+        names: Iterable[str] = (),
+        groups: Iterable[str] = (),
+    ) -> ctrl_shp.AttributeEditResult:
+        """指定した登録先の属性を通常版Cubeの既定値に戻す。
+
+        `items`の`Group`は対象のコントローラーをまとめたもの。
+        `names`は末端属性名、`groups`は`Axis`などの属性グループ名で、
+        それぞれ文字列か列を受け取る。両方を省略した場合は何も変更しない。
+        """
+        return ctrl_shp.reset_attributes(
+            *self._target_nodes(items), names=names, groups=groups
+        )
 
     def selected_names(self) -> tuple[str, ...]:
         """Maya選択と対象リグの登録の共通部分を選択順で返す。"""

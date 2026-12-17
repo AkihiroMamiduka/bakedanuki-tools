@@ -4,8 +4,8 @@
 リガーがビューポートで形状を試しながら調整し、その設定を別のリグや派生キャラクターにも
 適用できるようにします。
 
-**開発状態（2026-12-18）**　[工程4-1-2](#工程4-1-pythonからの属性編集)まで実装し、
-utilのPython APIから通常版Cubeの属性を照会・一括編集・初期化できます。Editorの画面は
+**開発状態（2026-12-18）**　[工程4-1-3](#工程4-1-3-editorからの照会と編集)まで実装し、
+`Editor`に登録した名前やグループから通常版Cubeの属性を照会・一括編集・初期化できます。画面は
 [工程3-5](#工程3-5-選択の維持と表示の同期)まで実装済みです。
 左のツリーでコントローラーを選び、右の「形状」タブで通常版Cubeを一括作成・削除できます。
 同じウィンドウで再作成すると削除前の名前、色、形状、描画設定を復元します。
@@ -15,7 +15,7 @@ utilのPython APIから通常版Cubeの属性を照会・一括編集・初期�
 [移動結果の事前確認と同名グループの処理](#移動結果の事前確認と同名グループの処理)と
 [登録の検索](#工程2-5-検索と展開状態の管理)はUIとPythonの両方から利用できます。
 Maya上でのシェイプの追加・削除や親の変更に形状表示が追従します。
-登録名や`Group`を使った属性編集は工程4-1-3、シーンへの保存は第7段階で扱います。
+属性行のUIは工程4-2から、シーンへの保存は第7段階で扱います。
 
 **更新時の注意**　`bakedanuki-util`も工程4-1-2に対応した版へ更新してください。
 旧版の`bdUtilCommands.py`をロード済みの場合は、作業中のシーンを保存してからMayaを
@@ -218,6 +218,10 @@ editor.select_controllers(arm)
 | `preview_shape(*items, shape_type=...)` | `"Cube"`で作成、`None`で削除の[変更予定と実行できない理由を確認](#工程3-2と3-3-作成と削除) |
 | `set_shape(*items, shape_type="Cube")` | 本体のない親に通常版Cubeを一括作成。削除時に保持した設定があれば復元 |
 | `set_shape(*items, shape_type=None)` | 親と登録を維持して通常版Cubeを一括削除 |
+| `attribute_values(*items, names=...)` | [通常版Cubeの現在値](#工程4-1-3-editorからの照会と編集)を登録短名ごとに取得。属性の省略時は全77項目 |
+| `attribute_editability(*items, names=...)` | 各登録先の指定属性について編集可否と除外理由を取得 |
+| `set_attributes(*items, values=..., relative=False)` | 指定値に揃える。`relative=True`で各本体の現在値に加算 |
+| `reset_attributes(*items, names=..., groups=...)` | 末端属性や属性グループを指定して既定値に戻す |
 | `select_controllers(*items)` | 指定した項目からコントローラーを重複なくMayaで選択。引数なしで選択を解除 |
 
 `parent`は省略すると最上位を指します。`*items`にはコントローラー名と`Group`を混在させられます。
@@ -1088,8 +1092,61 @@ ctrl_shp.reset_attributes(*controllers, names="drawWidth", groups="Axis")
 - 編集可能な項目の変更後の値をすべて検証し、1件でも範囲外なら全体を中止します。
   変更がある呼び出しごとに1回でUndo／Redoでき、同値と除外だけなら履歴を増やしません。
 
-**工程4-1-3（計画）**　`Editor`が登録名や`Group`を可変長引数で受け取り、
-PythonとUIで[同じ編集処理](architecture.md#第4段階の属性編集の分担)を使います。
+### 工程4-1-3 Editorからの照会と編集
+
+`Editor`は現在のネームスペースに登録したコントローラーの短名と`Group`を受け取り、
+[utilの共通処理](architecture.md#第4段階の属性編集の分担)で各本体を編集します。
+ルートに通常版Cubeを持つ`L_arm_ctrl`と`R_arm_ctrl`がある場合の例です。
+
+```python
+from bd_tools import bd_ctrl_shp_editor
+
+editor = bd_ctrl_shp_editor.Editor()
+arm = editor.create_group("Arm")
+editor.add_controllers("L_arm_ctrl", "R_arm_ctrl", parent=arm)
+
+# 左右の現在値と、各属性を編集できるかどうかを確認
+names = ("size", "geoScaleX")
+print(editor.attribute_values(arm, names=names))
+for item in editor.attribute_editability(arm, names=names):
+    print(item.controller_name, item.name, item.editable, item.reason)
+
+# 左腕を先に指定しても、加算は各本体に1回だけ
+result = editor.set_attributes(
+    "L_arm_ctrl", arm, values={"size": 0.1}, relative=True
+)
+for item in result.skipped:
+    print(item.controller_path, item.name, item.reason)
+
+editor.set_attributes(arm, values={"geoScaleX": 1.5, "drawStyle": 1})
+editor.reset_attributes(arm, names="geoScaleX", groups="Draw")
+```
+
+- 対象は`controller_names()`と同じ順序です。重複と欠損を除き、引数に対象がなければ
+  Mayaの選択にかかわらず何も編集しません。別リグの名前や`Group`、未登録名を混ぜると、
+  書き込み前に`ValueError`になります。
+- `attribute_values()`は`{"L_arm_ctrl": {"size": 1.0}, ...}`のように登録短名をキーにします。
+  `names`は文字列または名前の列で、省略時や空の列では全77項目を読みます。
+  ロック中の値も取得できます。本体なし、複数本体、未対応の形状は短名を残して`{}`を返します。
+  シーンに親がない欠損行は結果に含めません。
+- `attribute_editability()`の項目と、編集・初期化の結果の`changed`、`unchanged`、`skipped`は
+  utilと同じ形式です。`controller_name`はネームスペースを含みます。本体なしなどの理由は
+  `reason`で確認できます。Python APIは警告を表示せず、実行ごとに編集可否を確認します。
+- `reset_attributes(arm, groups="Draw")`では、`arm`がコントローラーをまとめた`Group`、
+  `"Draw"`が初期化する属性グループです。変更した項目は呼び出しごとに1回のUndoで戻せます。
+
+**ツリーの選択だけを編集する場合**　`Group`を直接渡すと、検索や個別の選択解除に関係なく
+有効な配下全体が対象です。開いているウィンドウで選んだ対象だけに適用する場合は、
+そのウィンドウの`Editor`に選択中の短名を展開して渡します。
+
+```python
+from bd_tools import bd_ctrl_shp_editor
+
+window = bd_ctrl_shp_editor.show()
+selected = window.selected_controllers()
+print(window.editor.attribute_values(*selected, names="size"))
+window.editor.set_attributes(*selected, values={"size": 0.1}, relative=True)
+```
 
 ### 工程4-2 属性行と複数選択
 

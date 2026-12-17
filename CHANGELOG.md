@@ -253,6 +253,11 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の`Editor`に`attribute_values()`、`attribute_editability()`、
+  `set_attributes()`、`reset_attributes()`を追加しました。登録名と`Group`を組み合わせて
+  通常版Cubeの現在値と編集可否を調べ、指定属性を一括編集・初期化できます。
+  `bakedanuki-util`は工程4-1-2対応版を使用し、旧版の`bdUtilCommands.py`をロード済みの場合は
+  作業を保存してMayaを再起動してください。既存コード・設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`で選択中のコントローラーに対し、Maya上でシェイプを追加・削除したり、
   別の親に移したりすると、「形状」タブの表示と操作可否が自動で更新されます。
   一括編集やUndo／Redoの後も、検索条件、部分選択、開閉状態、スクロール位置を維持します。

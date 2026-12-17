@@ -573,8 +573,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 #### 第4段階の属性編集の分担
 
 [通常版Cubeの属性編集](bd_ctrl_shp_editor.md#第4段階-属性編集)の設計方針です。
-[工程4-1-2](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)までに、util側で照会と
-一括編集に対応しました。`Editor`からの呼び出しとUIは[後続の工程](roadmap.md#bdctrlshpeditorの開発計画)で追加します。
+[工程4-1-3](bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)までに、utilと
+`Editor`からの照会・一括編集に対応しました。属性行は[工程4-2](roadmap.md#bdctrlshpeditorの開発計画)から追加します。
 
 - **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
@@ -587,9 +587,10 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   入力操作、Mayaの属性との同期を担当します。既存の値・Step・Slider・bool・enumの入力部品と
   監視機構を利用します。両ツールがutilの部品を使い、bdChannelBoxの専用行やメニューへの
   依存を避けます。
-- **`Editor`**　現在のリグの登録名や`Group`を指定順に解決し、共通操作に渡します。
-  UIとPythonは同じ書き込み処理を使い、一つの入力から二重に編集を実行しません。
-  `Group`を直接指定するときは検索に関係なく有効な配下をすべて対象にします。
+- **`Editor`**　形状変更と同じ経路で現在のリグの登録名や`Group`を解決し、重複と欠損を除いた
+  親の`MObject`を指定順に共通操作へ渡します。`attribute_values()`は登録短名ごとに値を返し、
+  通常版Cubeを一意に特定できない親も空の辞書で残します。編集可否・編集・初期化は
+  utilの結果をそのまま返します。`Group`を直接指定すると検索に関係なく有効な配下全体が対象です。
 - **ウィンドウ**　ツリーで部分選択した場合も`window.selected_controllers()`の短名を渡し、
   末尾を代表にします。属性行の選択、タブ構成、条件付き表示、右クリックメニュー、ツリーの
   色見本を管理します。展開状態とStepはツールごとの個人設定に保存し、シーンや`Editor`の
