@@ -540,17 +540,21 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 #### 第3段階のシェイプ操作の分担
 
 [既存シェイプの照会](bd_ctrl_shp_editor.md#工程3-1-1と3-1-2-既存のシェイプの認識)と
-[Cubeの事前確認・作成](bd_ctrl_shp_editor.md#工程3-2と3-3-作成と削除)はUIやMayaの選択に
+[Cubeの事前確認・作成・削除・再作成](bd_ctrl_shp_editor.md#工程3-2と3-3-作成と削除)はUIやMayaの選択に
 依存しません。未登録の親も`bd_util.maya.ctrl_shp`から直接操作できます。
 
 - **`Editor`**　`shape_states()`、`preview_shape()`、`set_shape()`は`controller_names()`と
   同じ規則で登録名と`Group`から重複・欠損を除き、登録先の`MObject`をutilに渡します。
   照会で得た`ShapeState`のタプルや事前確認の`ShapePreview`はそのまま返します。
-  工程3-3で削除前の名前、色、形状設定をコントローラーごとに一時保持し、再作成時に渡す予定です。
+  削除前に`capture_cube_settings()`で本体の短名、色、形状、描画設定を取得し、
+  一括削除の成功時だけ親の`MObjectHandle`ごとに`CubeSettings`を更新します。
+  再作成時には同じ親の現在のDAGフルパスに対応付け、`cube_settings`として渡します。
+  改名やリグの切り替えに追従し、同名の別の親や別の`Editor`へは引き継ぎません。
 - **`bd_util.maya.ctrl_shp`**　直下の本体とFocusBoundingBoxの判定、変更予定と理由の生成、
-  実行時の全件再検証、通常版Cubeの命名と作成を担当します。作成時だけ`bdUtilNodes.mll`と
-  `bdUtilCommands.py`を必要に応じてロードし、作成途中の失敗時の復旧と一括Undoを担います。
-  後続の置換・削除や設定値の取得・適用、形状アイコンとパスの取得もutil側に置きます。
+  実行時の全件再検証、通常版Cubeの作成・削除、設定値の取得・適用を担当します。
+  作成時は`bdUtilNodes.mll`、作成・削除時は`bdUtilCommands.py`を必要に応じてロードします。
+  設定は新規作成分だけに反映し、一括Undo／Redoと途中失敗時の復旧も担います。
+  後続の置換、形状アイコンとパスの取得もutil側に置きます。
   共通仕様は`bakedanuki-util`の`bakedanuki/bakedanuki-util/docs/maya/ctrl_shp.md`にまとめています。
 - **ウィンドウ（工程3-4以降）**　`selected_controllers()`で確定した短名をそのまま渡します。選択グループを
   展開し直すと検索や部分解除で外した対象まで編集されるためです。形状の確定操作だけが

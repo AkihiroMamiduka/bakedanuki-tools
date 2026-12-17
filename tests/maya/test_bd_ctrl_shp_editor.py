@@ -20,6 +20,7 @@ from bd_tools.bd_ctrl_shp_editor import (
 )
 from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
+from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import get_ui_settings_file, maya_standard_control_height
 from bd_util.ui import GroupBox, qt
 
@@ -29,6 +30,7 @@ _CONFLICT_KEY = "preferences/main/move_conflict"
 _CTRL = qt.Qt.KeyboardModifier.ControlModifier
 _SHIFT = qt.Qt.KeyboardModifier.ShiftModifier
 _ALT = qt.Qt.KeyboardModifier.AltModifier
+_set_scalar = cast(Callable[[str, bool | int | float], None], cmds.setAttr)
 
 
 def _new_scene() -> None:
@@ -408,6 +410,161 @@ def test_editor_set_shape_rechecks_group_before_creation() -> None:
     assert error.controller_name == "hand" and error.reason
     assert all(not s.main_shapes for s in editor.shape_states(arm))
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_editor_deletes_and_restores_cubes_per_controller() -> None:
+    """重複を含む指定でも、各Cubeの設定と登録位置を一括操作の前後で保つ。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("bdCtrlShp_Cube", name="armCustom", parent="arm")
+    cmds.createNode("bdCtrlShp_Cube", name="handCustom", parent="hand")
+    cmds.createNode("locator", name="otherShape", parent="hand")
+    _set_scalar("arm.tx", 8.0)
+    _set_scalar("armCustom.geoScaleX", 2.5)
+    _set_scalar("armCustom.drawStyle", 1)
+    _set_scalar("armCustom.overrideEnabled", True)
+    _set_scalar("armCustom.overrideColor", 13)
+    _set_scalar("handCustom.geoScaleX", 0.5)
+    _set_scalar("handCustom.overrideEnabled", True)
+    _set_scalar("handCustom.overrideRGBColors", True)
+    _set_scalar("handCustom.overrideColorG", 0.25)
+    editor = Editor()
+    group = editor.create_group("Arm")
+    editor.add_controllers("arm", "hand", parent=group)
+    rows = editor.tree_rows()
+    cmds.select("hand", "arm", replace=True)
+    cmds.flushUndo()
+
+    # 唯一の子を削除しても親は残り、削除の再指定では履歴が増えない
+    preview = editor.preview_shape(group, shape_type=None)
+    assert preview.would_change
+    assert [c.action for c in preview.changes] == ["delete", "delete"]
+    editor.set_shape("hand", group, shape_type=None)
+    editor.set_shape(group, shape_type=None)
+    assert cmds.listRelatives("arm", children=True) is None
+    assert cmds.listRelatives("hand", children=True) == ["otherShape"]
+    assert cmds.getAttr("arm.tx") == 8.0
+    assert editor.tree_rows() == rows
+    assert cmds.ls(selection=True) == ["hand", "arm"]
+    cmds.undo()
+    assert cmds.objExists("armCustom") and cmds.objExists("handCustom")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    assert not cmds.ls(type="bdCtrlShp_Cube")
+
+    # 作成と設定の適用もまとめて取り消し、Redoで個別の設定を再現する
+    editor.set_shape(group, shape_type="Cube")
+    assert cmds.getAttr("armCustom.geoScaleX") == 2.5
+    assert cmds.getAttr("handCustom.geoScaleX") == 0.5
+    cmds.undo()
+    assert not cmds.ls(type="bdCtrlShp_Cube")
+    cmds.redo()
+    assert cmds.getAttr("armCustom.drawStyle") == 1
+    assert cmds.getAttr("armCustom.overrideEnabled")
+    assert cmds.getAttr("armCustom.overrideColor") == 13
+    assert cmds.getAttr("handCustom.overrideRGBColors")
+    assert cmds.getAttr("handCustom.overrideColorG") == 0.25
+    assert cmds.ls(selection=True) == ["hand", "arm"]
+    assert editor.tree_rows() == rows
+
+
+def test_editor_cube_settings_follow_parent_across_rigs() -> None:
+    """同名の別リグを区別し、改名した親の現在の名前空間で復元する。"""
+    editor = Editor()
+    for rig, shape, scale in (
+        (":", "rootCustom", 2.0),
+        ("Rig", "Rig:rigCustom", 3.0),
+    ):
+        editor.set_namespace(rig)
+        editor.add_controllers("arm")
+        editor.set_shape("arm", shape_type="Cube")
+        main = editor.shape_states("arm")[0].main_shape
+        assert main is not None
+        cmds.rename(main.full_path, shape)
+        _set_scalar(shape + ".geoScaleX", scale)
+        editor.set_shape("arm", shape_type=None)
+
+    # 登録の短名と所属リグが両方変わっても元の実体にだけ設定を戻す
+    cmds.rename("Rig:arm", ":Rig:Sub:upperArm")
+    editor.set_namespace(":")
+    editor.set_shape("arm", shape_type="Cube")
+    editor.set_namespace("Rig:Sub")
+    editor.set_shape("upperArm", shape_type="Cube")
+    assert cmds.getAttr("rootCustom.geoScaleX") == 2.0
+    assert cmds.getAttr("Rig:Sub:rigCustom.geoScaleX") == 3.0
+    assert not editor.shape_states("upperArm")[0].deformable
+
+
+def test_editor_cube_settings_use_latest_successful_delete() -> None:
+    """Undo後の再編集を優先し、失敗した削除で以前の設定を上書きしない。"""
+    editor = Editor()
+    editor.add_controllers("arm", "hand")
+    editor.set_shape("arm", "hand", shape_type="Cube")
+    cmds.createNode("locator", name="otherShape", parent="arm")
+    _set_scalar("armBDMainShape.geoScaleX", 2.0)
+    editor.set_shape("arm", shape_type=None)
+    cmds.undo()
+    _set_scalar("armBDMainShape.geoScaleX", 3.0)
+    editor.set_shape("arm", shape_type="Cube")
+    assert cmds.getAttr("armBDMainShape.geoScaleX") == 3.0
+    editor.set_shape("arm", shape_type=None)
+    editor.set_shape("arm", shape_type="Cube")
+    assert cmds.getAttr("armBDMainShape.geoScaleX") == 3.0
+
+    # 別の親のロックで失敗した後、外部で削除すると最後の成功時の値に戻る
+    _set_scalar("armBDMainShape.geoScaleX", 4.0)
+    cmds.lockNode("hand", lock=True)
+    with pytest.raises(ValueError, match="hand"):
+        editor.set_shape("arm", "hand", shape_type=None)
+    assert cmds.getAttr("armBDMainShape.geoScaleX") == 4.0
+    cmds.delete("armBDMainShape")
+    editor.set_shape("arm", shape_type="Cube")
+    assert cmds.getAttr("armBDMainShape.geoScaleX") == 3.0
+
+
+def test_editor_rejects_connections_before_reading_cube_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """削除できない本体が混在する場合、設定の取得前に全体を中止する。"""
+    editor = Editor()
+    editor.add_controllers("arm", "hand")
+    editor.set_shape("arm", "hand", shape_type="Cube")
+    cmds.connectAttr("arm.visibility", "handBDMainShape.visibility")
+    cmds.flushUndo()
+
+    def reject_capture(shape: object) -> None:
+        """事前確認で止めるべき対象の属性にアクセスしたら失敗させる。"""
+        pytest.fail(f"設定の取得が呼ばれました。{shape}")
+
+    monkeypatch.setattr(ctrl_shp, "capture_cube_settings", reject_capture)
+    with pytest.raises(ValueError, match="handBDMainShape.visibility"):
+        editor.set_shape("arm", "hand", shape_type=None)
+    assert len(cmds.ls(type="bdCtrlShp_Cube")) == 2
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_editor_cube_settings_do_not_transfer_to_a_different_parent() -> None:
+    """一時情報を別のEditor、同名の新しい親、新規シーンへ引き継がない。"""
+    editor = Editor()
+    editor.add_controllers("arm")
+    editor.set_shape("arm", shape_type="Cube")
+    _set_scalar("armBDMainShape.geoScaleX", 2.0)
+    editor.set_shape("arm", shape_type=None)
+    other = Editor()
+    other.add_controllers("arm")
+    other.set_shape("arm", shape_type="Cube")
+    assert cmds.getAttr("armBDMainShape.geoScaleX") == 1.0
+
+    # 同じ登録位置に別のノードを再捕捉しても既定値で開始する
+    cmds.delete("arm")
+    cmds.createNode("transform", name="arm")
+    editor.set_shape("arm", shape_type="Cube")
+    assert cmds.getAttr("armBDMainShape.geoScaleX") == 1.0
+    _set_scalar("armBDMainShape.geoScaleX", 3.0)
+    editor.set_shape("arm", shape_type=None)
+    _new_scene()
+    cmds.createNode("transform", name="arm")
+    editor.set_shape("arm", shape_type="Cube")
+    assert cmds.getAttr("armBDMainShape.geoScaleX") == 1.0
 
 
 def test_editor_search_uses_tree_order_without_changing_maya() -> None:

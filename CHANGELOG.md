@@ -253,6 +253,13 @@
 
 ### Added
 
+- `bdCtrlShpEditor`で`Editor.set_shape(*items, shape_type=None)`を実行すると、確認なしで
+  通常版Cubeを一括削除します。親と登録を維持し、同じ`Editor`で`shape_type="Cube"`を
+  指定すると短名、色、形状、描画設定が戻ります。削除可否は`Editor.preview_shape()`で
+  確認できます。工程3-2で`None`を渡していたスクリプトは削除の意図を確認してください。
+  `bakedanuki-util`も工程3-3対応版へ更新してください。旧版の`bdUtilCommands.py`をロード済みなら、
+  シーンを保存してMayaを再起動し、utilを追加でリロードせずに試してください。
+  画面の変更や設定・シーンの移行はありません。
 - `bdCtrlShpEditor`に`Editor.preview_shape()`と`Editor.set_shape()`を追加しました。
   Pythonから変更内容とエラー理由を確認し、`shape_type="Cube"`で本体のない親に通常版Cubeを
   一括作成できます。既存の通常版Cubeと選択を維持し、作成分は1回でUndoできます。

@@ -9,6 +9,7 @@ from typing import cast
 
 from maya.api import OpenMaya as om
 
+from bd_util import node_types
 from bd_util.maya import ctrl_shp
 from bd_util.maya.node import selected_node_names
 
@@ -65,6 +66,7 @@ class Editor:
         self._namespace = ":"
         self._trees: defaultdict[str, Hierarchy] = defaultdict(Hierarchy)
         self._handles: dict[Registration, om.MObjectHandle] = {}
+        self._cube_settings: dict[om.MObjectHandle, ctrl_shp.CubeSettings] = {}
 
     @property
     def _tree(self) -> Hierarchy:
@@ -449,13 +451,55 @@ class Editor:
         )
 
     def set_shape(self, *items: str | Group, shape_type: str | None) -> None:
-        """登録名やグループを指定し、通常版のCubeを一括作成する。
+        """登録名やグループを指定し、通常版のCubeを一括作成・削除する。
 
-        shape_type="Cube"で、本体のない親だけに作成する。既存の通常版Cubeは
-        そのまま残す。実行時に全件を再確認し、変更できない対象があれば
-        ValueErrorを送出する。変更はMayaのUndoでまとめて取り消せる。
+        shape_type=Noneで削除したCubeの名前、色、形状、描画設定を親ごとに
+        保持する。同じEditorでshape_type="Cube"を指定すると再作成時に
+        復元する。既存のCubeは変更しない。変更できない対象があれば
+        ValueErrorを送出し、成功時はMayaのUndoでまとめて取り消せる。
         """
-        ctrl_shp.set_shape(*self._target_nodes(items), shape_type=shape_type)
+        nodes = tuple(self._target_nodes(items))
+        # シーン切替などで消滅した親を除き、Undoで戻せる親の設定は残す
+        self._cube_settings = {
+            handle: settings
+            for handle, settings in self._cube_settings.items()
+            if handle.isAlive()
+        }
+        if shape_type is None:
+            self._delete_cubes(nodes)
+            return
+
+        # 改名やリグの切替後も親の実体から現在のパスへ設定を対応付ける
+        restore: dict[str, ctrl_shp.CubeSettings] = {}
+        if shape_type == "Cube" and self._cube_settings:
+            for node in nodes:
+                settings = self._cube_settings.get(om.MObjectHandle(node))
+                if settings is not None:
+                    path = om.MDagPath.getAPathTo(node)
+                    restore[cast(str, path.fullPathName())] = settings
+        ctrl_shp.set_shape(
+            *nodes, shape_type=shape_type, cube_settings=restore
+        )
+
+    def _delete_cubes(self, nodes: tuple[om.MObject, ...]) -> None:
+        """今回の削除に成功した本体だけ、直前の値で一時情報を更新する。"""
+        # 接続のある本体などが含まれる場合は、入力を評価する前に全件を中止する
+        preview = ctrl_shp.preview_shape(*nodes, shape_type=None)
+        preview.raise_for_errors()
+        if not preview.would_change:
+            return
+
+        pending: dict[om.MObjectHandle, ctrl_shp.CubeSettings] = {}
+        states = ctrl_shp.shape_states(*nodes)
+        for node, state in zip(nodes, states, strict=True):
+            main = state.main_shape
+            if isinstance(main, node_types.BdCtrlShpCube):
+                handle = om.MObjectHandle(node)
+                pending[handle] = ctrl_shp.capture_cube_settings(main)
+
+        # 実行直前にも全件を再確認し、失敗時は以前の設定を維持する
+        ctrl_shp.set_shape(*nodes, shape_type=None)
+        self._cube_settings.update(pending)
 
     def selected_names(self) -> tuple[str, ...]:
         """Maya選択と対象リグの登録の共通部分を選択順で返す。"""
