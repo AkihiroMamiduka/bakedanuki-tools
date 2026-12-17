@@ -574,7 +574,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 
 [通常版Cubeの属性編集](bd_ctrl_shp_editor.md#第4段階-属性編集)の設計方針です。
 [工程4-1-3](bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)までに、utilと
-`Editor`からの照会・一括編集に対応しました。属性行は[工程4-2](roadmap.md#bdctrlshpeditorの開発計画)から追加します。
+`Editor`からの照会・一括編集に対応しました。[工程4-2-1](bd_ctrl_shp_editor.md#工程4-2-1-折りたたみ可能なグループ)で
+グループを開閉する部品をutilに追加し、工程4-2-3から形状タブに組み込む計画です。
 
 - **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
@@ -583,7 +584,11 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   `set_attributes()`と`reset_attributes()`は実行時に全件を検証します。変更がある場合だけ
   `bdUtilCommands.py`を使い、失敗時の復旧と一括Undo／Redoを担当します。
   除外理由は`AttributeEditResult.skipped`の各項目で返し、警告の表示はtools側で扱います。
-- **`bd_util.ui`と`bd_util.maya.ui`**　折りたたみ可能なグループ、属性行の共通レイアウトと
+- **`bd_util.ui.CollapsibleGroup`**　見出しの操作に応じて`content_widget`の表示を切り替えます。
+  tools側でタブごとに親を分け、その直下にグループを並べて各`content_widget`に属性行を配置します。
+  工程4-2-4で各グループの`toggle_action`を固定キーで
+  `UiStateManager.register_checkable_action()`に登録します。
+- **`bd_util.ui`と`bd_util.maya.ui`**　属性行の共通レイアウトと
   入力操作、Mayaの属性との同期を担当します。既存の値・Step・Slider・bool・enumの入力部品と
   監視機構を利用します。両ツールがutilの部品を使い、bdChannelBoxの専用行やメニューへの
   依存を避けます。
