@@ -70,14 +70,14 @@ assert_type(
 )
 assert_type(shape_preview.changes[0].reason, str | None)
 assert_type(editor.set_shape("hand", group, shape_type="Cube"), None)
-values = editor.attribute_values("hand", group, names=("geoScaleX", "axis1"))
+values = editor.get_values("hand", group, names=("geoScaleX", "axis1"))
 assert_type(values, dict[str, dict[str, ctrl_shp.AttributeValue]])
 assert_type(values["hand"]["axis1"], bool | int | float)
 attributes = editor.attribute_editability(group, "arm", names="size")
 assert_type(attributes, tuple[ctrl_shp.AttributeTarget, ...])
 assert_type(attributes[0].editable, bool)
 assert_type(attributes[0].reason, str | None)
-edit = editor.set_attributes(
+edit = editor.set_values(
     group, "arm", values={"geoScaleX": 1.5, "drawStyle": 0, "fin": True}
 )
 assert_type(edit, ctrl_shp.AttributeEditResult)
@@ -85,11 +85,21 @@ assert_type(edit.changed, tuple[ctrl_shp.AttributeTarget, ...])
 assert_type(edit.unchanged, tuple[ctrl_shp.AttributeTarget, ...])
 assert_type(edit.skipped[0].controller_name, str)
 assert_type(
-    editor.set_attributes(group, values={"size": -0.1}, relative=True),
+    editor.add_values(group, values={"size": -0.1}),
     ctrl_shp.AttributeEditResult,
 )
 assert_type(
-    editor.reset_attributes(group, names="size", groups=("Axis", "Draw")),
+    editor.multiply_values(
+        "arm", group, values={"size": 1.5, "geoScaleX": -2}
+    ),
+    ctrl_shp.AttributeEditResult,
+)
+assert_type(
+    editor.negate_values(group, names=("geoOffsetX", "geoRotateY")),
+    ctrl_shp.AttributeEditResult,
+)
+assert_type(
+    editor.reset_values(group, names="size", groups=("Axis", "Draw")),
     ctrl_shp.AttributeEditResult,
 )
 assert_type(editor.search_controllers("hand"), tuple[str, ...])
@@ -146,7 +156,7 @@ assert_type(
     tuple[ctrl_shp.ShapeState, ...],
 )
 assert_type(
-    window.editor.attribute_values(*window.selected_controllers()),
+    window.editor.get_values(*window.selected_controllers()),
     dict[str, dict[str, ctrl_shp.AttributeValue]],
 )
 assert_type(bd_ctrl_shp_editor.close(), None)

@@ -656,27 +656,29 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             if isinstance(edit, dict):
                 # 色の確定では有効化・方式・色を同じ検証とUndoで処理する
-                result = self.editor.set_attributes(*names, values=edit)
+                result = self.editor.set_values(*names, values=edit)
             elif edit == "reset":
-                result = self.editor.reset_attributes(*names, names=attributes)
+                result = self.editor.reset_values(*names, names=attributes)
             elif edit == "align":
                 # 桁数で丸めた入力欄を経由せず、各行を代表の実値に揃える
-                current = self.editor.attribute_values(
-                    names[-1], names=attributes
-                )
+                current = self.editor.get_values(names[-1], names=attributes)
                 values = current.get(names[-1])
                 if not values:
                     return
-                result = self.editor.set_attributes(*names, values=values)
+                result = self.editor.set_values(*names, values=values)
             else:
                 if isinstance(edit.value, str):
                     raise TypeError("文字列は形状属性に指定できません")
+                apply_values = (
+                    self.editor.add_values
+                    if edit.relative
+                    else self.editor.set_values
+                )
                 # 押下だけで履歴を作らず、連続する書き込みを1回のUndoにまとめる
                 with session.write() if session.is_editing else nullcontext():
-                    result = self.editor.set_attributes(
+                    result = apply_values(
                         *names,
                         values={name: edit.value for name in attributes},
-                        relative=edit.relative,
                     )
             if result.skipped:
                 details = "\n".join(

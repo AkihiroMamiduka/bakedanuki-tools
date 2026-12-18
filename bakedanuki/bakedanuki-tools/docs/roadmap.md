@@ -495,9 +495,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   沿って進める。各工程で[単独実行と操作感を検証する](testing.md#第4段階の検証計画)。
   - [x] **4-1-1. [属性とグループの定義・取得](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
     `attribute_groups()`と`attribute_definition()`で`CubeSettings`と共有する77項目の定義を照会。
-    `attribute_values()`で通常版Cubeの本体から指定した属性または全項目の現在値を取得できる。
+    `get_values()`で通常版Cubeの本体から指定した属性または全項目の現在値を取得できる。
   - [x] **4-1-2. [一括編集と初期化](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
-    `attribute_editability()`で編集可否を確認。`set_attributes()`と`reset_attributes()`で
+    `attribute_editability()`で編集可否を確認。`set_values()`、`add_values()`、`reset_values()`で
     絶対値・相対値の指定、初期化、属性単位の除外、事前検証、失敗時の復旧、一括Undo／Redoに対応。
   - [x] **4-1-3. [Editorからの照会と編集](bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)（tools）**
     登録名やグループを可変長引数で受け取り、UIを開かずに通常版Cubeの現在値と編集可否を
@@ -526,7 +526,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     コントローラー名の右に形状名、左に本体色の塗りつぶしまたは親の色の枠線を表示。
     設定元と値のツールチップ、Maya側の変更とUndo／Redoへの追従に対応。
   - [ ] **4-7. [四則演算入力と倍率編集](bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)（tools・util）**
-    - [ ] **4-7-1（tools・util）**　値操作のPython APIを整理し、乗算と正負反転を追加する。
+    - [x] **4-7-1（tools・util）**　値操作のPython APIを統一し、`multiply_values()`と`negate_values()`を追加。
     - [ ] **4-7-2（util）**　共通SpinBoxで四則演算の入力を受け取り、確定した演算子と数値を通知する。
     - [ ] **4-7-3（tools）**　bdCtrlShpEditorの形状・描画・カラーに演算入力と「正負を反転する」を追加する。
     - [ ] **4-7-4（util）**　属性名・値欄での中ボタンドラッグと倍率表示を共通部品にする。

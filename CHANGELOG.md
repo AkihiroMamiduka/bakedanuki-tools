@@ -9,6 +9,12 @@
 
 ### Changed
 
+- **破壊的変更**　`bdCtrlShpEditor`の`Editor`と`bd_util.maya.ctrl_shp`で
+  [値操作API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)の名前を揃え、旧名を廃止しました。
+  `attribute_values()`は`get_values()`、`reset_attributes()`は`reset_values()`に置き換えてください。
+  `set_attributes()`は`relative`引数を外し、省略時・`False`時は`set_values()`、`True`時は
+  `add_values()`を使います。`bakedanuki-util`も工程4-7-1対応版へ更新し、起動中のMayaには
+  `bd_tools.reload_package(reload_util=True)`で反映してください。設定・シーンの移行は不要です。
 - `bdChannelBox`の値編集行に共通部品`bd_util.maya.ui.MayaAttributeRow`を採用しました。
   行の配置や操作方法は従来どおりです。`bakedanuki-util`もこの部品を含む版へ更新してください。
   既存のStep設定、ウィンドウ配置、シーンの移行は不要です。
@@ -256,6 +262,9 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の`Editor`に`multiply_values()`と`negate_values()`を追加しました。
+  登録名やグループを指定して各本体の現在値に倍率を掛けたり、反転できる属性だけ正負を
+  入れ替えたりできます。複数の本体と属性を1回のUndo／Redoで戻せます。
 - `bdCtrlShpEditor`のツリーに形状名と色見本を追加しました。本体の設定色は塗りつぶし、
   親の設定色は枠線で示します。未選択の行もMaya側の変更やUndo／Redoに追従します。
   設定・シーンの移行は不要です。工程4-5対応版の`bakedanuki-util`を使用中なら、

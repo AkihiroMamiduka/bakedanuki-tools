@@ -585,16 +585,16 @@ def test_editor_attributes_follow_registered_order_and_one_undo() -> None:
     editor.add_controllers("hand", parent=hand)
     editor.add_controllers("arm", parent=arm)
     editor.set_shape(arm, shape_type="Cube")
-    editor.set_attributes("arm", values={"size": 2.0})
+    editor.set_values("arm", values={"size": 2.0})
     items = ("arm", arm, hand, "hand")
     names = ("size", "geoScaleX")
-    before = editor.attribute_values(*items, names=iter(names))
+    before = editor.get_values(*items, names=iter(names))
     assert tuple(before) == ("arm", "hand")
     assert before == {
         "arm": {"size": 2.0, "geoScaleX": 1.0},
         "hand": {"size": 1.0, "geoScaleX": 1.0},
     }
-    assert len(editor.attribute_values("arm")["arm"]) == 77
+    assert len(editor.get_values("arm")["arm"]) == 77
 
     # 照会後にロックされた属性は実行時に判定し直す
     targets = editor.attribute_editability(*items, names=names)
@@ -602,24 +602,92 @@ def test_editor_attributes_follow_registered_order_and_one_undo() -> None:
     cmds.setAttr("handBDMainShape.geoScaleX", lock=True)
     cmds.select("Rig:arm", replace=True)
     cmds.flushUndo()
-    result = editor.set_attributes(
-        *items, values={"size": 0.5, "geoScaleX": -0.25}, relative=True
+    result = editor.add_values(
+        *items, values={"size": 0.5, "geoScaleX": -0.25}
     )
     assert result.changed == targets[:3]
     (skip,) = result.skipped
     assert (skip.controller_name, skip.name) == ("hand", "geoScaleX")
     assert skip.reason and not skip.editable
-    after = editor.attribute_values(*items, names=names)
+    after = editor.get_values(*items, names=names)
     assert after == {
         "arm": {"size": 2.5, "geoScaleX": 0.75},
         "hand": {"size": 1.5, "geoScaleX": 1.0},
     }
     cmds.undo()
-    assert editor.attribute_values(*items, names=names) == before
+    assert editor.get_values(*items, names=names) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     cmds.redo()
-    assert editor.attribute_values(*items, names=names) == after
+    assert editor.get_values(*items, names=names) == after
     assert cmds.ls(selection=True) == ["Rig:arm"]
+
+
+def test_editor_multiply_values_uses_each_current_value_once() -> None:
+    """登録が重複しても各本体の実値に一度だけ倍率を掛け、一括でUndoできる。"""
+    editor = Editor()
+    group = editor.create_group("Arm")
+    editor.add_controllers("arm", "hand", parent=group)
+    editor.set_shape(group, shape_type="Cube")
+    editor.set_values(
+        "arm", values={"geoOffsetX": 3, "geoRotateY": 45, "overrideColor": 13}
+    )
+    editor.set_values(
+        "hand",
+        values={"geoOffsetX": -4, "geoRotateY": -30, "overrideColor": 6},
+    )
+    factors = {"geoOffsetX": -2, "geoRotateY": 0, "overrideColor": 1.5}
+    before = editor.get_values(group, names=factors)
+    cmds.flushUndo()
+
+    # 距離・角度・カラーをまとめて変更し、色番号の中間値を四捨五入する
+    result = editor.multiply_values("arm", group, values=factors)
+    assert len(result.changed) == 6 and not result.skipped
+    after = editor.get_values(group, names=factors)
+    assert after == {
+        "arm": {"geoOffsetX": -6, "geoRotateY": 0, "overrideColor": 20},
+        "hand": {"geoOffsetX": 8, "geoRotateY": 0, "overrideColor": 9},
+    }
+    cmds.undo()
+    assert editor.get_values(group, names=factors) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    assert editor.get_values(group, names=factors) == after
+
+
+def test_editor_negate_values_skips_only_ineligible_targets() -> None:
+    """負の倍率では範囲外で全体を止め、正負反転では反転可能な項目だけ変える。"""
+    editor = Editor()
+    group = editor.create_group("Arm")
+    editor.add_controllers("arm", "hand", parent=group)
+    editor.set_shape(group, shape_type="Cube")
+    editor.set_values(group, values={"geoOffsetX": 3, "wideWidth": 2})
+    cmds.setAttr("handBDMainShape.geoOffsetX", lock=True)
+    names = ("geoOffsetX", "wideWidth")
+    before = editor.get_values(group, names=names)
+    cmds.flushUndo()
+
+    # 倍率指定では幅の範囲外エラーでオフセットも変わらない
+    with pytest.raises(ValueError, match="wideWidth"):
+        editor.multiply_values(group, values={name: -1 for name in names})
+    assert editor.get_values(group, names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 正負反転では幅とロックされた手のオフセットを個別に除外する
+    result = editor.negate_values(group, "arm", names=iter(names))
+    (changed,) = result.changed
+    assert (changed.controller_name, changed.name) == ("arm", "geoOffsetX")
+    assert {(item.controller_name, item.name) for item in result.skipped} == {
+        ("arm", "wideWidth"),
+        ("hand", "geoOffsetX"),
+        ("hand", "wideWidth"),
+    }
+    assert editor.get_values(group, names=names) == {
+        "arm": {"geoOffsetX": -3, "wideWidth": 2},
+        "hand": {"geoOffsetX": 3, "wideWidth": 2},
+    }
+    cmds.undo()
+    assert editor.get_values(group, names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_editor_attributes_distinguish_missing_and_unsupported() -> None:
@@ -636,7 +704,7 @@ def test_editor_attributes_distinguish_missing_and_unsupported() -> None:
     editor.set_shape("arm", shape_type="Cube")
     cmds.rename("arm", "upperArm")
     cmds.flushUndo()
-    values = editor.attribute_values(group, names="size")
+    values = editor.get_values(group, names="size")
     assert values == {
         "upperArm": {"size": 1.0},
         "hand": {},
@@ -647,8 +715,8 @@ def test_editor_attributes_distinguish_missing_and_unsupported() -> None:
 
     # 欠損中の親は除外理由の対象にも含めず、Undoで戻ったら再編集する
     cmds.delete("upperArm")
-    assert "upperArm" not in editor.attribute_values(group)
-    result = editor.set_attributes(group, "upperArm", values={"size": 3})
+    assert "upperArm" not in editor.get_values(group)
+    result = editor.set_values(group, "upperArm", values={"size": 3})
     assert not result.changed
     assert [t.controller_name for t in result.skipped] == [
         "hand",
@@ -656,9 +724,9 @@ def test_editor_attributes_distinguish_missing_and_unsupported() -> None:
         "empty",
     ]
     cmds.undo()
-    assert editor.attribute_values(group, names="size") == values
-    editor.set_attributes(group, values={"size": 3})
-    assert editor.attribute_values("upperArm", names="size") == {
+    assert editor.get_values(group, names="size") == values
+    editor.set_values(group, values={"size": 3})
+    assert editor.get_values("upperArm", names="size") == {
         "upperArm": {"size": 3.0}
     }
 
@@ -677,26 +745,25 @@ def test_editor_attributes_respect_namespace_and_explicit_targets() -> None:
     try:
         cmds.namespace(relativeNames=True)
         cmds.flushUndo()
-        assert editor.attribute_values() == {}
+        assert editor.get_values() == {}
         assert editor.attribute_editability(names="size") == ()
-        assert not editor.set_attributes(values={"size": 4}).changed
-        assert not editor.reset_attributes(groups="Transform").changed
+        assert not editor.set_values(values={"size": 4}).changed
+        assert not editor.add_values(values={"size": 1}).changed
+        assert not editor.multiply_values(values={"size": 2}).changed
+        assert not editor.negate_values(names="geoOffsetX").changed
+        assert not editor.reset_values(groups="Transform").changed
         with pytest.raises(ValueError):
-            editor.set_attributes("arm", root, values={"size": 4})
+            editor.set_values("arm", root, values={"size": 4})
         with pytest.raises(ValueError):
-            editor.set_attributes("arm", "unknown", values={"size": 4})
+            editor.set_values("arm", "unknown", values={"size": 4})
         with pytest.raises(ValueError):
-            editor.reset_attributes("arm", "Rig:arm", names="size")
+            editor.reset_values("arm", "Rig:arm", names="size")
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
-        result = editor.set_attributes(
-            "arm", "Rig:Sub:arm", values={"size": 2}
-        )
+        result = editor.set_values("arm", "Rig:Sub:arm", values={"size": 2})
         (target,) = result.changed
         assert target.controller_name == "Rig:Sub:arm"
-        assert editor.attribute_values("arm", names="size") == {
-            "arm": {"size": 2.0}
-        }
+        assert editor.get_values("arm", names="size") == {"arm": {"size": 2.0}}
     finally:
         cmds.namespace(relativeNames=False)
         cmds.namespace(setNamespace=":")
@@ -710,32 +777,30 @@ def test_editor_attribute_reset_and_recreation_use_latest_values() -> None:
     editor.add_controllers("arm", "hand")
     group = editor.group_items("arm", "hand")
     editor.set_shape(group, shape_type="Cube")
-    editor.set_attributes(group, values={"axis1": 4, "size": 2.5})
-    editor.set_attributes("hand", values={"overrideColor": 31})
-    before = editor.attribute_values(group)
+    editor.set_values(group, values={"axis1": 4, "size": 2.5})
+    editor.set_values("hand", values={"overrideColor": 31})
+    before = editor.get_values(group)
     cmds.flushUndo()
 
     # 手のカラーだけが上限を超えても、それ以前の対象に変更を残さない
     with pytest.raises(ValueError, match="hand"):
-        editor.set_attributes(
-            group, values={"size": 1, "overrideColor": 1}, relative=True
-        )
-    assert editor.attribute_values(group) == before
+        editor.add_values(group, values={"size": 1, "overrideColor": 1})
+    assert editor.get_values(group) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
-    result = editor.reset_attributes("arm", group, names="size", groups="Axis")
+    result = editor.reset_values("arm", group, names="size", groups="Axis")
     assert len(result.changed) == 4
     assert result.unchanged and not result.skipped
-    after = editor.attribute_values(group)
+    after = editor.get_values(group)
     assert after["hand"]["overrideColor"] == 31
     assert after["arm"]["size"] == 1.0 and after["arm"]["axis1"] == 0
     cmds.undo()
-    assert editor.attribute_values(group) == before
+    assert editor.get_values(group) == before
     cmds.redo()
     editor.set_shape(group, shape_type=None)
-    assert not editor.set_attributes(group, values={"size": 4}).changed
+    assert not editor.set_values(group, values={"size": 4}).changed
     editor.set_shape(group, shape_type="Cube")
-    assert editor.attribute_values(group) == after
+    assert editor.get_values(group) == after
 
 
 def test_editor_search_uses_tree_order_without_changing_maya() -> None:
@@ -1327,21 +1392,21 @@ def test_editor_attribute_edits_follow_explicit_selection_or_whole_group(
     cmds.flushUndo()
 
     # 選択を外した左肘と検索で隠れた右側を維持する
-    result = editor.set_attributes(*selected, values={"size": 2})
+    result = editor.set_values(*selected, values={"size": 2})
     assert tuple(item.controller_name for item in result.changed) == selected
-    values = editor.attribute_values(arm, names="size")
+    values = editor.get_values(arm, names="size")
     assert len(values) == 6
     for name, attrs in values.items():
         assert attrs["size"] == (2.0 if name in selected else 1.0)
 
     # Group指定ではフィルターに関係なく6個とも一度ずつ編集する
-    result = editor.set_attributes(arm, values={"size": 1}, relative=True)
+    result = editor.add_values(arm, values={"size": 1})
     assert len(result.changed) == 6
     _events()
     _assert_synced(window, *selected)
     cmds.undo()
     _events()
-    assert editor.attribute_values(arm, names="size") == values
+    assert editor.get_values(arm, names="size") == values
     _assert_synced(window, *selected)
     assert window.search_edit.text() == "L_"
     assert not window.show_controllers_check.isChecked()
@@ -1754,8 +1819,8 @@ def test_shape_attributes_offset_step_and_absolute_edit(
     """m表示のまま各本体への差分と絶対値を区別し、各入力を一度で戻す。"""
     _select_cubes(window)
     editor = window.editor
-    editor.set_attributes("arm", values={"offset1P": 100.0})
-    editor.set_attributes("hand", values={"offset1P": 200.0})
+    editor.set_values("arm", values={"offset1P": 100.0})
+    editor.set_values("hand", values={"offset1P": 200.0})
     original = str(cmds.currentUnit(query=True, linear=True))
     try:
         cmds.currentUnit(linear="m")
@@ -1769,7 +1834,7 @@ def test_shape_attributes_offset_step_and_absolute_edit(
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
         spin.stepBy(1)
         _events()
-        values = editor.attribute_values("arm", "hand", names="offset1P")
+        values = editor.get_values("arm", "hand", names="offset1P")
         assert values == {
             "arm": {"offset1P": 125.0},
             "hand": {"offset1P": 225.0},
@@ -1793,9 +1858,7 @@ def test_shape_attributes_offset_step_and_absolute_edit(
         assert cmds.getAttr("handBDMainShape.offset1P") == 3
         cmds.undo()
         _events()
-        assert (
-            editor.attribute_values("arm", "hand", names="offset1P") == values
-        )
+        assert editor.get_values("arm", "hand", names="offset1P") == values
         _assert_synced(window, "arm", "hand")
     finally:
         cmds.currentUnit(linear=original)
@@ -1945,7 +2008,7 @@ def test_shape_attributes_edit_only_filtered_group_selection(
     # 編集とUndoのどちらも選択や検索条件を変更しない
     _offset_editor(window).spin_box.setValue(2)
     _events()
-    values = window.editor.attribute_values(arm, names="offset1P")
+    values = window.editor.get_values(arm, names="offset1P")
     assert {n for n, v in values.items() if v["offset1P"] == 2} == {
         "L_shoulder",
         "L_hand",
@@ -2090,7 +2153,7 @@ def test_shape_groups_reset_includes_inactive_part_details(
     _select_cubes(window)
     panel = window.shape_attributes
     values = {"partShape": 2, "partMainSize": 3, "partSubSize": 4, "size": 5}
-    window.editor.set_attributes("arm", "hand", values=values)
+    window.editor.set_values("arm", "hand", values=values)
     _events()
     assert panel.rows["partMainSize"].isHidden()
     assert not panel.rows["partShape"].isEnabled()
@@ -2098,7 +2161,7 @@ def test_shape_groups_reset_includes_inactive_part_details(
     cmds.flushUndo()
     _attribute_action(menu, "初期値に戻す").trigger()
     _events()
-    result = window.editor.attribute_values("arm", "hand", names=values)
+    result = window.editor.get_values("arm", "hand", names=values)
     defaults = {
         "partShape": 0,
         "partMainSize": 1,
@@ -2109,7 +2172,7 @@ def test_shape_groups_reset_includes_inactive_part_details(
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    assert window.editor.attribute_values("arm", "hand", names=values) == {
+    assert window.editor.get_values("arm", "hand", names=values) == {
         "arm": values,
         "hand": values,
     }
@@ -2233,8 +2296,8 @@ def test_shape_attribute_actions_bulk_offset_edits(
     editor = window.editor
     panel = window.shape_attributes
     names = ("offset1P", "offset1N")
-    editor.set_attributes("arm", values={"offset1P": 1, "offset1N": 2})
-    editor.set_attributes("hand", values={"offset1P": 3, "offset1N": 4})
+    editor.set_values("arm", values={"offset1P": 1, "offset1N": 2})
+    editor.set_values("hand", values={"offset1P": 3, "offset1N": 4})
     _events()
     offset = _offset_editor(window)
     offset.setSingleStep(0.25)
@@ -2248,7 +2311,7 @@ def test_shape_attribute_actions_bulk_offset_edits(
     # 操作元のStepを使い、行ごと・本体ごとの元の値から増やす
     offset.spin_box.stepBy(1)
     _events()
-    assert editor.attribute_values("arm", "hand", names=names) == {
+    assert editor.get_values("arm", "hand", names=names) == {
         "arm": {"offset1P": 1.25, "offset1N": 2.25},
         "hand": {"offset1P": 3.25, "offset1N": 4.25},
     }
@@ -2256,7 +2319,7 @@ def test_shape_attribute_actions_bulk_offset_edits(
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     assert panel.selection.selected_names() == names
-    assert editor.attribute_values("arm", "hand", names=names) == {
+    assert editor.get_values("arm", "hand", names=names) == {
         "arm": {"offset1P": 1, "offset1N": 2},
         "hand": {"offset1P": 3, "offset1N": 4},
     }
@@ -2268,7 +2331,7 @@ def test_shape_attribute_actions_bulk_offset_edits(
     other.spin_box.setValue(6)
     _events()
     expected = {"offset1P": 5, "offset1N": 5, "offset2P": 6}
-    assert editor.attribute_values("arm", "hand", names=expected) == {
+    assert editor.get_values("arm", "hand", names=expected) == {
         "arm": expected,
         "hand": expected,
     }
@@ -2279,7 +2342,7 @@ def test_shape_attribute_actions_only_explicit_retyping_aligns_rows(
 ) -> None:
     """未編集のEnterと同じ表示値の再入力を区別し、1回だけ書き込む。"""
     _select_cubes(window)
-    window.editor.set_attributes("hand", values={"offset1P": 2.0})
+    window.editor.set_values("hand", values={"offset1P": 2.0})
     _events()
     _click_attribute(window, "offset1P")
     _click_attribute(window, "offset1N", _SHIFT)
@@ -2325,7 +2388,7 @@ def test_shape_attribute_actions_match_types_and_remove_hidden_rows(
     axis.setCurrentIndex(4)
     _events()
     for node in ("arm", "hand"):
-        values = window.editor.attribute_values(node, names=names)[node]
+        values = window.editor.get_values(node, names=names)[node]
         assert values == {
             "axis1": 4,
             "axis2": 4,
@@ -2350,7 +2413,7 @@ def test_shape_attribute_actions_align_each_unrounded_value(
     panel = window.shape_attributes
     editor = window.editor
     values = {"offset1P": 1.23456789, "offset3N": 2.34567891}
-    editor.set_attributes("hand", values=values)
+    editor.set_values("hand", values=values)
     _events()
     _click_attribute(window, "offset1P")
     _click_attribute(window, "offset3N", _CTRL)
@@ -2361,14 +2424,14 @@ def test_shape_attribute_actions_align_each_unrounded_value(
     cmds.flushUndo()
     align.trigger()
     _events()
-    assert editor.attribute_values("arm", "hand", names=values) == {
+    assert editor.get_values("arm", "hand", names=values) == {
         "arm": values,
         "hand": values,
     }
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    assert editor.attribute_values("arm", names=values)["arm"] == {
+    assert editor.get_values("arm", names=values)["arm"] == {
         "offset1P": 0.5,
         "offset3N": 0.5,
     }
@@ -2382,7 +2445,7 @@ def test_shape_attribute_actions_row_and_group_defaults(
     panel = window.shape_attributes
     editor = window.editor
     values = {"axis1": 4, "axis2": 0, "axisSwap": True, "offset1P": 3}
-    editor.set_attributes("arm", "hand", values=values)
+    editor.set_values("arm", "hand", values=values)
     cmds.setAttr("armBDMainShape.axis2", lock=True)
     _events()
     _click_attribute(window, "axis1")
@@ -2391,7 +2454,7 @@ def test_shape_attribute_actions_row_and_group_defaults(
     _attribute_action(menu, "初期値に戻す").trigger()
     _events()
     for node in ("arm", "hand"):
-        assert editor.attribute_values(node, names=values)[node] == {
+        assert editor.get_values(node, names=values)[node] == {
             **values,
             "offset1P": 0.5,
         }
@@ -2403,14 +2466,14 @@ def test_shape_attribute_actions_row_and_group_defaults(
     _attribute_action(group_menu, "初期値に戻す").trigger()
     _events()
     expected = {"axis1": 0, "axis2": 2, "axisSwap": False, "offset1P": 3}
-    assert editor.attribute_values("arm", "hand", names=values) == {
+    assert editor.get_values("arm", "hand", names=values) == {
         "arm": {**expected, "axis2": 0},
         "hand": expected,
     }
     assert cmds.getAttr("armBDMainShape.axis2", lock=True)
     cmds.undo()
     _events()
-    assert editor.attribute_values("arm", "hand", names=values) == {
+    assert editor.get_values("arm", "hand", names=values) == {
         "arm": values,
         "hand": values,
     }
@@ -2423,7 +2486,7 @@ def test_shape_attribute_actions_ignore_stale_menu(
     """メニューを開いた後に代表や属性選択が変われば、古い操作を適用しない。"""
     _select_cubes(window)
     values = {"offset1P": 3, "offset1N": 4}
-    window.editor.set_attributes("arm", "hand", values=values)
+    window.editor.set_values("arm", "hand", values=values)
     _events()
     menu = window.shape_attributes.create_row_menu("offset1P")
     reset = _attribute_action(menu, "初期値に戻す")
@@ -2436,7 +2499,7 @@ def test_shape_attribute_actions_ignore_stale_menu(
     if qt.isValid(reset):
         reset.trigger()
         _events()
-    assert window.editor.attribute_values("arm", "hand", names=values) == {
+    assert window.editor.get_values("arm", "hand", names=values) == {
         "arm": values,
         "hand": values,
     }
@@ -2606,9 +2669,7 @@ def test_draw_fill_hides_only_line_rows(window: CtrlShpEditorWindow) -> None:
     assert panel.selection.selected_names() == ("transparency",)
     for node in ("arm", "hand"):
         assert cmds.getAttr(node + "BDMainShape.drawStyle") == 1
-        assert (
-            window.editor.attribute_values(node, names=hidden)[node] == hidden
-        )
+        assert window.editor.get_values(node, names=hidden)[node] == hidden
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -2811,7 +2872,7 @@ def test_draw_group_reset_includes_hidden_attributes(
         "drawStyle": 1,
         "drawWidth": 3,
     }
-    window.editor.set_attributes("arm", "hand", values=values)
+    window.editor.set_values("arm", "hand", values=values)
     _show_draw_tab(window)
     panel = window.draw_attributes
     assert panel.rows["rateTmp"].isHidden()
@@ -2820,7 +2881,7 @@ def test_draw_group_reset_includes_hidden_attributes(
     _attribute_action(menu, "初期値に戻す").trigger()
     _events()
     reset = {**values, "rateTmp": 0.7, "invertTmp": False}
-    assert window.editor.attribute_values("arm", "hand", names=values) == {
+    assert window.editor.get_values("arm", "hand", names=values) == {
         "arm": reset,
         "hand": reset,
     }
@@ -2828,7 +2889,7 @@ def test_draw_group_reset_includes_hidden_attributes(
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    assert window.editor.attribute_values("arm", "hand", names=values) == {
+    assert window.editor.get_values("arm", "hand", names=values) == {
         "arm": values,
         "hand": values,
     }
@@ -2965,9 +3026,7 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
 def test_color_modes_retain_values(window: CtrlShpEditorWindow) -> None:
     """インデックスとRGBAを往復し、隠れた行は選択から外して値を保つ。"""
     _select_cubes(window)
-    window.editor.set_attributes(
-        "arm", "hand", values={"overrideEnabled": True}
-    )
+    window.editor.set_values("arm", "hand", values={"overrideEnabled": True})
     _show_color_tab(window)
     panel = window.color_attributes
     assert panel.colors is not None
@@ -3003,7 +3062,7 @@ def test_color_modes_retain_values(window: CtrlShpEditorWindow) -> None:
         == 31
     )
     expected = {**rgba, "overrideColor": 31, "transparency": 0.0}
-    assert window.editor.attribute_values("arm", "hand", names=expected) == {
+    assert window.editor.get_values("arm", "hand", names=expected) == {
         "arm": expected,
         "hand": expected,
     }
@@ -3050,10 +3109,10 @@ def test_color_palette_reselection_is_one_undo(
     _select_cubes(window)
     _set_scalar("arm.overrideEnabled", True)
     _set_scalar("arm.overrideColor", 6)
-    window.editor.set_attributes(
+    window.editor.set_values(
         "arm", values={"overrideRGBColors": True, "overrideColor": 17}
     )
-    window.editor.set_attributes("hand", values={"overrideColor": 13})
+    window.editor.set_values("hand", values={"overrideColor": 13})
     _show_color_tab(window)
     panel = window.color_attributes
     assert panel.colors is not None
@@ -3064,11 +3123,11 @@ def test_color_palette_reselection_is_one_undo(
         "overrideRGBColors": False,
         "overrideColor": 13,
     }
-    before = window.editor.attribute_values("arm", "hand", names=expected)
+    before = window.editor.get_values("arm", "hand", names=expected)
     cmds.flushUndo()
     palette.button(13).click()
     _events()
-    assert window.editor.attribute_values("arm", "hand", names=expected) == {
+    assert window.editor.get_values("arm", "hand", names=expected) == {
         "arm": expected,
         "hand": expected,
     }
@@ -3080,12 +3139,10 @@ def test_color_palette_reselection_is_one_undo(
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    assert (
-        window.editor.attribute_values("arm", "hand", names=expected) == before
-    )
+    assert window.editor.get_values("arm", "hand", names=expected) == before
     cmds.redo()
     _events()
-    assert window.editor.attribute_values("arm", "hand", names=expected) == {
+    assert window.editor.get_values("arm", "hand", names=expected) == {
         "arm": expected,
         "hand": expected,
     }
@@ -3107,7 +3164,7 @@ def test_color_group_reset_includes_hidden_rgba(
         "overrideColorA": 0.75,
         "transparency": 0.5,
     }
-    window.editor.set_attributes("arm", "hand", values=values)
+    window.editor.set_values("arm", "hand", values=values)
     _show_color_tab(window)
     panel = window.color_attributes
     assert panel.colors is not None
@@ -3121,7 +3178,7 @@ def test_color_group_reset_includes_hidden_rgba(
         for name in values
     }
     reset["transparency"] = 0.5
-    assert window.editor.attribute_values("arm", "hand", names=values) == {
+    assert window.editor.get_values("arm", "hand", names=values) == {
         "arm": reset,
         "hand": reset,
     }
@@ -3129,7 +3186,7 @@ def test_color_group_reset_includes_hidden_rgba(
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    assert window.editor.attribute_values("arm", "hand", names=values) == {
+    assert window.editor.get_values("arm", "hand", names=values) == {
         "arm": values,
         "hand": values,
     }
@@ -3141,7 +3198,7 @@ def test_color_follows_last_cube_and_maya_changes(
 ) -> None:
     """選択順とMayaの外部変更に合わせて代表の色見本とパレットを更新する。"""
     _select_cubes(window)
-    window.editor.set_attributes(
+    window.editor.set_values(
         "arm",
         values={
             "overrideEnabled": True,
@@ -3186,22 +3243,22 @@ def test_color_picker_applies_rgb_on_accept_only(
 ) -> None:
     """確定時だけ色と有効化とモードを一括変更し、Aと親の色は維持する。"""
     _select_cubes(window)
-    window.editor.set_attributes(
+    window.editor.set_values(
         "arm", values={"overrideColor": 6, "overrideColorA": 0.25}
     )
-    window.editor.set_attributes(
+    window.editor.set_values(
         "hand",
         values={"overrideRGBColors": True, "overrideColorR": 0.5},
     )
     _show_color_tab(window)
     names = tuple(window.color_attributes.rows)
-    before = window.editor.attribute_values("arm", "hand", names=names)
+    before = window.editor.get_values("arm", "hand", names=names)
     cmds.flushUndo()
     color = qt.QColor("#336699")
     picker = _open_rgb_picker(window)
     picker.setCurrentColor(color)
     _events()
-    assert window.editor.attribute_values("arm", "hand", names=names) == before
+    assert window.editor.get_values("arm", "hand", names=names) == before
     picker.reject()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -3210,7 +3267,7 @@ def test_color_picker_applies_rgb_on_accept_only(
     picker.setCurrentColor(color)
     picker.accept()
     _events()
-    after = window.editor.attribute_values("arm", "hand", names=names)
+    after = window.editor.get_values("arm", "hand", names=names)
     for node in ("arm", "hand"):
         assert after[node]["overrideEnabled"]
         assert after[node]["overrideRGBColors"]
@@ -3222,10 +3279,10 @@ def test_color_picker_applies_rgb_on_accept_only(
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    assert window.editor.attribute_values("arm", "hand", names=names) == before
+    assert window.editor.get_values("arm", "hand", names=names) == before
     cmds.redo()
     _events()
-    assert window.editor.attribute_values("arm", "hand", names=names) == after
+    assert window.editor.get_values("arm", "hand", names=names) == after
 
 
 def test_color_picker_does_not_round_existing_rgb(
@@ -3239,7 +3296,7 @@ def test_color_picker_does_not_round_existing_rgb(
         "overrideColorG": -0.25,
         "overrideColorB": 0.1875,
     }
-    window.editor.set_attributes("hand", values=values)
+    window.editor.set_values("hand", values=values)
     cmds.flushUndo()
     _show_color_tab(window)
     panel = window.color_attributes
@@ -3256,7 +3313,7 @@ def test_color_picker_does_not_round_existing_rgb(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _open_rgb_picker(window).accept()
     _events()
-    assert window.editor.attribute_values("arm", "hand", names=values) == {
+    assert window.editor.get_values("arm", "hand", names=values) == {
         "arm": values,
         "hand": values,
     }
@@ -3267,7 +3324,7 @@ def test_color_picker_closes_on_selection_change(
 ) -> None:
     """ピッカー表示中に対象が変わったら旧入力を破棄する。"""
     _select_cubes(window)
-    window.editor.set_attributes("hand", values={"overrideRGBColors": True})
+    window.editor.set_values("hand", values={"overrideRGBColors": True})
     _show_color_tab(window)
     picker = _open_rgb_picker(window)
     picker.setCurrentColor(qt.QColor("#cc44aa"))
@@ -3315,7 +3372,7 @@ def test_color_rgb_drag_multiple_components(
 ) -> None:
     """RGBの複数行へドラッグ入力してもモードや有効化、他の成分は維持する。"""
     _select_cubes(window)
-    window.editor.set_attributes("hand", values={"overrideRGBColors": True})
+    window.editor.set_values("hand", values={"overrideRGBColors": True})
     _show_color_tab(window)
     panel = window.color_attributes
     assert panel.colors is not None
@@ -3532,7 +3589,7 @@ def test_tree_appearance_preserves_filtered_view(
     assert position > 0 and arm.isHidden()
 
     window.editor.set_shape("arm", "hand", shape_type="Cube")
-    window.editor.set_attributes(
+    window.editor.set_values(
         "arm", "hand", values={"overrideEnabled": True, "overrideColor": 6}
     )
     _events()

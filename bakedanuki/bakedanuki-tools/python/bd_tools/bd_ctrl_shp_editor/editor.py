@@ -501,7 +501,7 @@ class Editor:
         ctrl_shp.set_shape(*nodes, shape_type=None)
         self._cube_settings.update(pending)
 
-    def attribute_values(
+    def get_values(
         self, *items: str | Group, names: Iterable[str] = ()
     ) -> dict[str, dict[str, ctrl_shp.AttributeValue]]:
         """現在のリグの登録短名ごとに通常版Cubeの現在値を返す。
@@ -518,7 +518,7 @@ class Editor:
             name = state.controller_name.rpartition(":")[2]
             main = state.main_shape if len(state.main_shapes) == 1 else None
             values[name] = (
-                ctrl_shp.attribute_values(main, *keys)
+                ctrl_shp.get_values(main, *keys)
                 if isinstance(main, node_types.BdCtrlShpCube)
                 else {}
             )
@@ -536,24 +536,44 @@ class Editor:
             *self._target_nodes(items), names=names
         )
 
-    def set_attributes(
+    def set_values(
         self,
         *items: str | Group,
         values: Mapping[str, ctrl_shp.AttributeValue],
-        relative: bool = False,
     ) -> ctrl_shp.AttributeEditResult:
-        """登録名やグループを指定して通常版Cubeの属性を一括編集する。
+        """登録名やグループを指定して通常版Cubeの属性を指定値に揃える。
 
-        `values`に末端属性名と値を指定する。`relative=True`では各本体の
-        現在値に数値を加算する。重複と欠損を除き、ロックや入力接続などの
+        `values`に末端属性名と値を指定する。重複と欠損を除き、ロックや入力接続などの
         除外理由は結果の`skipped`から取得できる。編集可能な項目のうち
         1件でも範囲外なら全体を中止する。変更分は1回のUndoで戻せる。
         """
-        return ctrl_shp.set_attributes(
-            *self._target_nodes(items), values=values, relative=relative
+        return ctrl_shp.set_values(*self._target_nodes(items), values=values)
+
+    def add_values(
+        self, *items: str | Group, values: Mapping[str, int | float]
+    ) -> ctrl_shp.AttributeEditResult:
+        """各本体の現在値に、末端属性ごとに指定した数値を加算する。"""
+        return ctrl_shp.add_values(*self._target_nodes(items), values=values)
+
+    def multiply_values(
+        self, *items: str | Group, values: Mapping[str, int | float]
+    ) -> ctrl_shp.AttributeEditResult:
+        """各本体の現在値に、末端属性ごとに指定した倍率を掛ける。
+
+        0倍と負の倍率も指定できる。編集可能な項目で結果が1件でも範囲外なら
+        全体を中止する。整数属性の中間値は0から遠い方の整数に丸める。
+        """
+        return ctrl_shp.multiply_values(
+            *self._target_nodes(items), values=values
         )
 
-    def reset_attributes(
+    def negate_values(
+        self, *items: str | Group, names: Iterable[str]
+    ) -> ctrl_shp.AttributeEditResult:
+        """指定した末端属性の正負を反転し、反転できない項目は`skipped`に返す。"""
+        return ctrl_shp.negate_values(*self._target_nodes(items), names=names)
+
+    def reset_values(
         self,
         *items: str | Group,
         names: Iterable[str] = (),
@@ -565,7 +585,7 @@ class Editor:
         `names`は末端属性名、`groups`は`Axis`などの属性グループ名で、
         それぞれ文字列か列を受け取る。両方を省略した場合は何も変更しない。
         """
-        return ctrl_shp.reset_attributes(
+        return ctrl_shp.reset_values(
             *self._target_nodes(items), names=names, groups=groups
         )
 

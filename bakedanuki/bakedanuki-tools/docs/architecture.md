@@ -586,9 +586,9 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 
 - **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
-  型・単位・範囲・初期値・enum定義を取得します。`attribute_values()`は指定した本体の
+  型・単位・範囲・初期値・enum定義を取得します。`get_values()`は指定した本体の
   必要な属性だけを読み取ります。`attribute_editability()`で親と属性ごとの編集可否を調べ、
-  `set_attributes()`と`reset_attributes()`は実行時に全件を検証します。変更がある場合だけ
+  設定・加算・乗算・正負反転・初期化では実行時に全件を検証します。変更がある場合だけ
   `bdUtilCommands.py`を使い、失敗時の復旧と一括Undo／Redoを担当します。
   除外理由は`AttributeEditResult.skipped`の各項目で返し、警告の表示はtools側で扱います。
 - **`bd_util.ui.CollapsibleGroup`**　見出しの操作に応じて`content_widget`の表示を切り替えます。
@@ -601,13 +601,13 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   担当します。bdCtrlShpEditorはutilの共通部品を直接使い、`MayaAttributeEdit.value`を
   公開単位のまま`Editor`へ渡します。bdChannelBoxの専用行やメニューには依存しません。
 - **`Editor`**　形状変更と同じ経路で現在のリグの登録名や`Group`を解決し、重複と欠損を除いた
-  親の`MObject`を指定順に共通操作へ渡します。`attribute_values()`は登録短名ごとに値を返し、
+  親の`MObject`を指定順に共通操作へ渡します。`get_values()`は登録短名ごとに値を返し、
   通常版Cubeを一意に特定できない親も空の辞書で残します。編集可否・編集・初期化は
   utilの結果をそのまま返します。`Group`を直接指定すると検索に関係なく有効な配下全体が対象です。
 - **ウィンドウ**　`window.selected_controllers()`の末尾を表示の代表にします。
   形状タイプは選択全体を示し、代表の本体が通常版Cubeで一意に決まるときだけ属性欄を表示します。
-  ツリーでグループの一部を選んだ場合も、選択中の短名だけを`Editor.set_attributes()`に渡します。
-  各入力を1回の呼び出しにまとめ、数値欄の上下操作とホイールによる増減は`relative=True`で渡します。
+  ツリーでグループの一部を選んだ場合も、選択中の短名だけを渡します。各入力を1回の呼び出しにまとめ、
+  直接入力には`Editor.set_values()`、上下操作とホイールによる増減には`Editor.add_values()`を使います。
 - **形状タブ**　`ctrl_shp.attribute_groups("Cube")`のうち`category`が`"shape"`の定義だけを順に使います。
   表示名が「Guide Line」と「Offset Line」のグループも、内部では`GuideLine`と`OffsetLine`で識別します。
   代表の`fin`・`part`・`wide`で詳細行の有効状態を、`partType`で`partMainSize`と`partSubSize`の表示を
@@ -625,13 +625,13 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 - **パレットとRGBの色見本**　`bd_util.maya.ui.ColorIndexPalette`はMayaの色番号を表示し、
   操作時に選択した番号を通知します。tools側でパレットの選択枠と`#RRGGBB`の色見本を代表の実値に
   同期します。パレットの選択時とQtのカラーピッカーの確定時には、有効化・モード・色を
-  `Editor.set_attributes()`の1回の呼び出しにまとめます。RGBの確定時はAを渡さず、
+  `Editor.set_values()`の1回の呼び出しにまとめます。RGBの確定時はAを渡さず、
   各本体のAを維持します。キャンセルや対象変更で閉じたピッカーからは入力を受け付けません。
 - **[複数行の編集と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)**
   選択中の行から入力したときは、同じタブで型・単位・enum定義が一致する選択行に同じ値や増減量を渡します。
   「表示されている値に揃える」では代表の選択属性を行ごとに丸めずに取得します。
   「初期値に戻す」では、右クリックした場所に応じて選択行またはグループ全体の属性名を
-  `Editor.reset_attributes()`へ渡します。グループ全体の初期化には無効・非表示の行も含めます。
+  `Editor.reset_values()`へ渡します。グループ全体の初期化には無効・非表示の行も含めます。
 
 **個人設定**　`bd_ctrl_shp_editor/preferences/main`でグループの`toggle_action`を
 `UiStateManager.register_checkable_action()`に、`FloatStepProfile`を
@@ -670,12 +670,15 @@ Undoで同じ選択が再通知されることがあるため、登録外を含�
 外部変更やUndo／Redoによる表示更新は読み取りだけにします。
 [検証計画](testing.md#第4段階の検証計画)には共通化前後の速度比較も含めます。
 
-**[工程4-7 四則演算入力と倍率編集](bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)（実装予定）**
+**[工程4-7 四則演算入力と倍率編集](bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)**
 
-| 担当 | 実装する内容 |
+工程4-7-1で`Editor`と`bd_util.maya.ctrl_shp`の値操作APIを統一しました。
+`multiply_values()`と`negate_values()`もutil側で各本体の実値から結果を求め、
+既存のMayaコマンドに変更前後の値を渡します。Redoでは確定済みの値を復元します。
+
+| 担当 | 工程4-7-2以降に実装する内容 |
 | --- | --- |
 | `bd_util.ui` | 整数・小数の演算入力と中ボタンドラッグを共通化。初期OFFで、演算子と入力値、ドラッグの開始・倍率・確定・取消を通知 |
-| `bd_util.maya.ctrl_shp` | 既存の対象判定、検証、復旧、履歴を使い、UIを開かずに各本体の値を編集。`Editor`と値操作のAPI名を統一 |
 | `bdCtrlShpEditor` | タブと属性行の選択を登録先に対応付け、`Editor`経由で編集。対象外の理由を表示 |
 | [`bdChannelBox`](bd_channel_box.md#工程4-7-四則演算入力と倍率編集) | 個々のノードの属性を解決し、通常時間カーブ・Animation Layer・SDKなど既存の編集経路を利用 |
 

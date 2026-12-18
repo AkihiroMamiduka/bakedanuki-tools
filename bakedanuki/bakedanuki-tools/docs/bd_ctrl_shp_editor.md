@@ -4,12 +4,13 @@
 リガーがビューポートで形状を試しながら調整し、その設定を別のリグや派生キャラクターにも
 適用できるようにします。
 
-**開発状態（2026-12-18）**　通常版Cubeの[形状59項目](#工程4-3-形状タブの残り7区画)、
+**開発状態（2026-12-19）**　通常版Cubeの[形状59項目](#工程4-3-形状タブの残り7区画)、
 [描画11項目](#工程4-4-描画タブ)、[カラー7項目](#工程4-5-カラータブ)の計77項目を編集できます。
 [複数の属性行への一括入力](#工程4-2-4-属性行の複数選択と右クリックメニュー)、
 右クリックでの値の統一・初期化、グループの開閉状態とStepの保存に対応しています。
 [Pythonからの属性編集](#工程4-1-3-editorからの照会と編集)では、
 `Editor`に登録した名前やグループから通常版Cubeの属性を照会・一括編集・初期化できます。
+各本体の現在値を基準にした[乗算と正負反転](#工程4-7-四則演算入力と倍率編集)にも対応しています。
 左のツリーで[各コントローラーの形状と色](#工程4-6-ツリーの形状と色見本)を確認できます。
 行を選び、形状タイプを切り替えると通常版Cubeを一括作成・削除できます。
 同じウィンドウで再作成すると削除前の名前、色、形状、描画設定を復元します。
@@ -21,7 +22,8 @@
 Maya上でのシェイプの追加・削除や親の変更に[形状表示が追従](#工程3-5-選択の維持と表示の同期)します。
 ツリーの登録情報をシーンに保存する機能は第7段階で扱います。
 
-**更新時の注意**　工程4-6は工程4-5対応版の`bakedanuki-util`を引き続き使えます。カラータブでは
+**更新時の注意**　[値操作APIの移行](#工程4-7-四則演算入力と倍率編集)に合わせ、
+`bakedanuki-util`も工程4-7-1対応版へ更新してください。カラータブでは
 `bd_util.maya.ui.ColorIndexPalette`と`MayaAttributeRow`の`bool_labels`、`slider_range`を使います。
 3つのタブで`CollapsibleGroup`、`MayaAttributeRow`、`bd_util.ui.AttributeRowSelection`を共用します。
 旧版の`bdUtilCommands.py`をロード済みの場合は、作業中のシーンを保存してからMayaを
@@ -233,10 +235,13 @@ editor.select_controllers(arm)
 | `preview_shape(*items, shape_type=...)` | `"Cube"`で作成、`None`で削除の[変更予定と実行できない理由を確認](#工程3-2と3-3-作成と削除) |
 | `set_shape(*items, shape_type="Cube")` | 本体のない親に通常版Cubeを一括作成。削除時に保持した設定があれば復元 |
 | `set_shape(*items, shape_type=None)` | 親と登録を維持して通常版Cubeを一括削除 |
-| `attribute_values(*items, names=...)` | [通常版Cubeの現在値](#工程4-1-3-editorからの照会と編集)を登録短名ごとに取得。属性の省略時は全77項目 |
+| `get_values(*items, names=...)` | [通常版Cubeの現在値](#工程4-1-3-editorからの照会と編集)を登録短名ごとに取得。属性の省略時は全77項目 |
 | `attribute_editability(*items, names=...)` | 各登録先の指定属性について編集可否と除外理由を取得 |
-| `set_attributes(*items, values=..., relative=False)` | 指定値に揃える。`relative=True`で各本体の現在値に加算 |
-| `reset_attributes(*items, names=..., groups=...)` | 末端属性や属性グループを指定して既定値に戻す |
+| `set_values(*items, values=...)` | 指定値に揃える |
+| `add_values(*items, values=...)` | 各本体の現在値に加算 |
+| `multiply_values(*items, values=...)` | 各本体の現在値に属性ごとの倍率を掛ける |
+| `negate_values(*items, names=...)` | 反転できる数値属性だけ正負を入れ替える |
+| `reset_values(*items, names=..., groups=...)` | 末端属性や属性グループを指定して既定値に戻す |
 | `select_controllers(*items)` | 指定した項目からコントローラーを重複なくMayaで選択。引数なしで選択を解除 |
 
 `parent`は省略すると最上位を指します。`*items`にはコントローラー名と`Group`を混在させられます。
@@ -1069,14 +1074,14 @@ print(scale.attr_type, scale.default_value)
 
 cube = ctrl_shp.main_shape("L_arm_ctrl")
 if isinstance(cube, bdu.node_types.BdCtrlShpCube):
-    print(ctrl_shp.attribute_values(cube, "geoScaleX", "drawWidth"))
+    print(ctrl_shp.get_values(cube, "geoScaleX", "drawWidth"))
 ```
 
 `attribute_groups("Cube")`はChannel Boxの区切りに沿った形状9区画、描画2区画、
 カラーの`DrawOverride`を順に返します。個別の定義では型・単位・初期値・数値の上下限・
 enumの項目を確認できます。
 
-`attribute_values(cube, *names)`は本体と末端属性のロングネームを受け取り、最初の指定順で
+`get_values(cube, *names)`は本体と末端属性のロングネームを受け取り、最初の指定順で
 重複を除いた現在値の辞書を返します。属性名を省略すると`CubeSettings`と同じ順で全77項目を
 取得します。距離はcm、角度は度です。照会でシーン、選択、Undo履歴は変わりません。
 
@@ -1091,29 +1096,28 @@ controllers = ("L_arm_ctrl", "R_arm_ctrl")
 for item in ctrl_shp.attribute_editability(*controllers, names="geoScaleX"):
     print(item.controller_path, item.name, item.editable, item.reason)
 
-result = ctrl_shp.set_attributes(*controllers, values={"geoScaleX": 1.5})
+result = ctrl_shp.set_values(*controllers, values={"geoScaleX": 1.5})
 for item in result.skipped:
     print(item.controller_path, item.name, item.reason)
 
-ctrl_shp.set_attributes(*controllers, values={"size": 0.1}, relative=True)
-ctrl_shp.reset_attributes(*controllers, names="drawWidth", groups="Axis")
+ctrl_shp.add_values(*controllers, values={"size": 0.1})
+ctrl_shp.reset_values(*controllers, names="drawWidth", groups="Axis")
 ```
 
-- `relative=True`は数値に使い、減算には負数を指定します。boolとenumは絶対値で指定します。
+- `add_values()`は数値に使い、減算には負数を指定します。boolとenumは絶対値で指定します。
 - `names`と`groups`には名前を1つ、または名前の列を渡せます。`groups`は`Axis`などの
   属性グループです。初期化は重複を除き、両方を省略すると何も変更しません。
 - 編集と初期化は実行時に可否を調べ直し、結果を`changed`（変更）、`unchanged`（同値）、
   `skipped`（除外）に分けて返します。ロックや入力接続などの除外理由は`reason`で確認できます。
   utilは除外時に警告を表示しません。
-- 編集可能な項目の変更後の値をすべて検証し、1件でも範囲外なら全体を中止します。
+- 設定・加算・乗算では編集可能な項目の変更後の値をすべて検証し、1件でも範囲外なら全体を中止します。
   変更がある呼び出しごとに1回でUndo／Redoでき、同値と除外だけなら履歴を増やしません。
 
 ### 工程4-1-3 Editorからの照会と編集
 
 `Editor`は現在のネームスペースに登録したコントローラーの短名と`Group`を受け取り、
 [utilの共通処理](architecture.md#第4段階の属性編集の分担)で各本体を編集します。
-ここでは現行のAPIを使います。[工程4-7-1の移行表](#工程4-7-四則演算入力と倍率編集)に
-変更予定の名前と呼び出し方をまとめています。
+旧名からの変更点は[工程4-7-1の移行表](#工程4-7-四則演算入力と倍率編集)を参照してください。
 ルートに通常版Cubeを持つ`L_arm_ctrl`と`R_arm_ctrl`がある場合の例です。
 
 ```python
@@ -1125,32 +1129,30 @@ editor.add_controllers("L_arm_ctrl", "R_arm_ctrl", parent=arm)
 
 # 左右の現在値と、各属性を編集できるかどうかを確認
 names = ("size", "geoScaleX")
-print(editor.attribute_values(arm, names=names))
+print(editor.get_values(arm, names=names))
 for item in editor.attribute_editability(arm, names=names):
     print(item.controller_name, item.name, item.editable, item.reason)
 
 # 左腕を先に指定しても、加算は各本体に1回だけ
-result = editor.set_attributes(
-    "L_arm_ctrl", arm, values={"size": 0.1}, relative=True
-)
+result = editor.add_values("L_arm_ctrl", arm, values={"size": 0.1})
 for item in result.skipped:
     print(item.controller_path, item.name, item.reason)
 
-editor.set_attributes(arm, values={"geoScaleX": 1.5, "drawStyle": 1})
-editor.reset_attributes(arm, names="geoScaleX", groups="Draw")
+editor.set_values(arm, values={"geoScaleX": 1.5, "drawStyle": 1})
+editor.reset_values(arm, names="geoScaleX", groups="Draw")
 ```
 
 - 対象は`controller_names()`と同じ順序です。重複と欠損を除き、引数に対象がなければ
   Mayaの選択にかかわらず何も編集しません。別リグの名前や`Group`、未登録名を混ぜると、
   書き込み前に`ValueError`になります。
-- `attribute_values()`は`{"L_arm_ctrl": {"size": 1.0}, ...}`のように登録短名をキーにします。
+- `get_values()`は`{"L_arm_ctrl": {"size": 1.0}, ...}`のように登録短名をキーにします。
   `names`は文字列または名前の列で、省略時や空の列では全77項目を読みます。
   ロック中の値も取得できます。本体なし、複数本体、未対応の形状は短名を残して`{}`を返します。
   シーンに親がない欠損行は結果に含めません。
 - `attribute_editability()`の項目と、編集・初期化の結果の`changed`、`unchanged`、`skipped`は
   utilと同じ形式です。`controller_name`はネームスペースを含みます。本体なしなどの理由は
   `reason`で確認できます。Python APIは警告を表示せず、実行ごとに編集可否を確認します。
-- `reset_attributes(arm, groups="Draw")`では、`arm`がコントローラーをまとめた`Group`、
+- `reset_values(arm, groups="Draw")`では、`arm`がコントローラーをまとめた`Group`、
   `"Draw"`が初期化する属性グループです。変更した項目は呼び出しごとに1回のUndoで戻せます。
 
 **ツリーの選択だけを編集する場合**　`Group`を直接渡すと、検索や個別の選択解除に関係なく
@@ -1162,8 +1164,8 @@ from bd_tools import bd_ctrl_shp_editor
 
 window = bd_ctrl_shp_editor.show()
 selected = window.selected_controllers()
-print(window.editor.attribute_values(*selected, names="size"))
-window.editor.set_attributes(*selected, values={"size": 0.1}, relative=True)
+print(window.editor.get_values(*selected, names="size"))
+window.editor.add_values(*selected, values={"size": 0.1})
 ```
 
 ### 工程4-2-1 折りたたみ可能なグループ
@@ -1308,7 +1310,7 @@ cm表示で0.1を設定してからm表示に変えると、1段で0.1 mずつ�
 | 直接入力、Slider | 指定値に揃える | 3を直接入力すると3と3 |
 | 値欄の上下ボタン、ホイール | 各本体の現在値からStep分だけ増減 | ＋0.1で1.1と2.1 |
 | 右クリックの「表示されている値に揃える」（工程4-2-4） | 代表の実値を使用。表示桁数で丸めない | 代表が2なら2と2 |
-| [倍率編集（工程4-7で追加予定）](#工程4-7-四則演算入力と倍率編集) | 各本体の現在値に同じ倍率を掛ける | `*=1.5`で1.5と3 |
+| [倍率入力（工程4-7-3で追加予定）](#工程4-7-四則演算入力と倍率編集) | 各本体の現在値に同じ倍率を掛ける | `*=1.5`で1.5と3 |
 
 文字入力はEnterやフォーカス移動で確定し、上下操作やSliderの変更はその場で反映します。
 未編集のまま確定しても他の値を揃えません。「表示されている値に揃える」では、
@@ -1477,17 +1479,18 @@ Maya側での変更やUndo／Redoにも追従し、形状名や色見本の更�
 
 ### 工程4-7 四則演算入力と倍率編集
 
-**合意済み・未実装**　形状・描画・カラーの各タブで、既存の値欄に演算を入力したり、
-属性名や値欄を中ボタンでドラッグして倍率を調整したりできるようにします。
+**工程4-7-1のPython APIまで実装済み**　工程4-7-2以降は形状・描画・カラーの各タブで、
+既存の値欄に演算を入力したり、属性名や値欄を中ボタンでドラッグして倍率を調整したりできるようにします。
 専用の入力ウィンドウや編集モードは設けません。[7つの工程](roadmap.md#bdctrlshpeditorの開発計画)に分け、
 後半で[bdChannelBoxにも同じ操作を導入](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)します。
 
 #### 4-7-1 Python APIの移行
 
-`Editor`と`bd_util.maya.ctrl_shp`で値の操作名を揃えます。次の表は`Editor`の移行例です。
+`Editor`と`bd_util.maya.ctrl_shp`で値の操作名を揃え、旧名と`relative`引数を廃止しました。
+次の表は`Editor`の移行例です。
 `*items`には登録したコントローラーの短名や`Group`を可変長引数で渡します。
 
-| 現行の呼び出し | 移行後の予定 |
+| 旧API | 現行のAPI |
 | --- | --- |
 | `attribute_values(*items, names=...)` | `get_values(*items, names=...)` |
 | `set_attributes(*items, values=...)` | `set_values(*items, values=...)` |
@@ -1498,9 +1501,8 @@ Maya側での変更やUndo／Redoにも追従し、形状名や色見本の更�
 
 `attribute_editability()`は維持します。`Editor.get_values`は登録短名ごとの値を返し、
 `ctrl_shp.get_values(shape, *names)`は渡したシェイプ本体の値を返します。
-旧名の互換用メソッドは残さず、実装時に両パッケージの利用箇所と`CHANGELOG.md`を更新します。
 
-移行後は、例えば[登録済みのArmグループ](#工程4-1-3-editorからの照会と編集)を次のように編集できます。
+[登録済みのArmグループ](#工程4-1-3-editorからの照会と編集)を編集する例です。
 
 ```python
 # 各本体のsizeを1.5倍にし、geoScaleXを半分にする
@@ -1511,6 +1513,13 @@ result = editor.negate_values(arm, names=("geoOffsetX", "geoRotateY"))
 for item in result.skipped:
     print(item.controller_name, item.name, item.reason)
 ```
+
+倍率は単位を問わず、0倍と負の倍率も指定できます。整数属性には小数の倍率も使え、
+結果がちょうど中間なら0から遠い整数に丸めます。例えば色番号13の1.5倍は20です。
+`multiply_values()`は編集可能な項目の結果が1件でも範囲外なら`ValueError`で全体を中止します。
+`negate_values()`は反転結果が範囲外の数値を`skipped`に含め、残りをまとめて変更します。
+加算・乗算・正負反転にboolやenumを指定すると`TypeError`で全体を中止します。
+いずれも変更があれば1回のUndoで戻せます。
 
 #### 4-7-2・4-7-3 値欄への入力と右クリック操作
 

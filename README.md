@@ -283,14 +283,16 @@ from bd_tools import bd_ctrl_shp_editor
 window = bd_ctrl_shp_editor.show()
 print(window.selected_controllers())  # ツリーで選択中の有効なコントローラーの短名
 print(window.editor.search_controllers("Arm hand"))  # グループ名と短名を組み合わせて検索
-print(window.editor.attribute_values(*window.selected_controllers(), names="size"))
+print(window.editor.get_values(*window.selected_controllers(), names="size"))
 ```
 
 [検索用Python API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)は
 UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選択やツリーの表示は変わりません。
 通常版Cubeは登録名やグループから[属性の照会・一括編集・初期化](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)もできます。
+各本体の現在値を基準にした[乗算と正負反転](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)には
+`multiply_values()`と`negate_values()`を使います。
 
-`bakedanuki-util`は`bd_util.maya.ui.ColorIndexPalette`を含む工程4-5対応版が必要です。
+値操作APIの改名に伴い、`bakedanuki-util`も工程4-7-1対応版へ更新してください。
 旧版の`bdUtilCommands.py`をロード済みなら、シーンを保存してMayaを再起動してください。
 `bd_util.ui.MiddleDragReorderTreeWidget`には、
 自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。
