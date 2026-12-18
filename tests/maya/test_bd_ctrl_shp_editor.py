@@ -3346,6 +3346,297 @@ def test_color_rgb_drag_multiple_components(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def _assert_empty_swatch(row: qt.QTreeWidgetItem) -> None:
+    """色見本を描かない行でも名前の位置を揃える透明な余白を確認する。"""
+    pixmap = row.data(0, qt.Qt.ItemDataRole.DecorationRole)
+    assert isinstance(pixmap, qt.QPixmap)
+    assert (pixmap.width(), pixmap.height()) == (14, 14)
+    image = pixmap.toImage()
+    assert all(
+        not image.pixelColor(x, y).alpha()
+        for y in range(image.height())
+        for x in range(image.width())
+    )
+
+
+def _swatch_line(row: qt.QTreeWidgetItem) -> tuple[qt.QColor, ...]:
+    """色見本の中央を横切る画素で、塗りつぶしと枠線の両方を検証する。"""
+    icon = row.icon(0)
+    assert not icon.isNull()
+    image = icon.pixmap(16, 16).toImage()
+    return tuple(
+        image.pixelColor(x, image.height() // 2) for x in range(image.width())
+    )
+
+
+def test_tree_appearance_shape_lifecycle(window: CtrlShpEditorWindow) -> None:
+    """作成・削除と親の欠損を区別し、グループの名前とアイコンを保つ。"""
+    editor = window.editor
+    folder = editor.create_group("Body")
+    editor.add_controllers("arm", parent=folder)
+    _set_scalar("arm.overrideEnabled", True)
+    _set_scalar("arm.overrideColor", 13)
+    cmds.select("arm", replace=True)
+    window.refresh()
+    tree = window.controller_tree
+    root = tree.topLevelItem(0)
+    row = root.child(0)
+    assert tree.columnCount() == 2
+    assert (root.text(0), root.text(1)) == ("Body", "")
+    assert not root.icon(0).isNull()
+    assert (row.text(0), row.text(1)) == ("arm", "None")
+    assert row.icon(0).isNull()
+    _activate_shape(window, 1)
+    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+    _activate_shape(window, 0)
+    assert row.text(1) == "None" and row.icon(0).isNull()
+    cmds.undo()
+    _events()
+    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+
+    # 登録先そのものが消えた場合は本体なしを示すNoneも残さない
+    cmds.delete("arm")
+    _events()
+    assert row.isDisabled() and not row.text(1) and row.icon(0).isNull()
+    assert "シーンにコントローラーがありません" in row.toolTip(0)
+    cmds.undo()
+    _events()
+    assert not row.isDisabled() and row.text(1) == "Cube"
+    assert "13" in row.toolTip(0)
+    assert not root.icon(0).isNull()
+
+
+def test_tree_appearance_reparent_and_multiple(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """補助シェイプと本体を区別し、本体の親変更で新旧両方の行を更新する。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode(
+        "bdCtrlShp_FocusBoundingBox", parent="arm", skipSelect=True
+    )
+    cmds.createNode("bdCtrlShp_DeformableCube", parent="hand", skipSelect=True)
+    window.editor.add_controllers("arm", "hand")
+    window.refresh()
+    tree = window.controller_tree
+    arm = tree.topLevelItem(0)
+    hand = tree.topLevelItem(1)
+    assert arm.text(1) == "None" and arm.icon(0).isNull()
+    assert hand.text(1) == "DeformableCube"
+    shape = cmds.createNode("bdCtrlShp_Sphere", parent="arm", skipSelect=True)
+    _set_scalar(f"{shape}.overrideEnabled", True)
+    _set_scalar(f"{shape}.overrideRGBColors", True)
+    _events()
+    assert arm.text(1) == "Sphere" and not arm.icon(0).isNull()
+
+    # 選択変更やUndoイベントを伴わないDAGの付け替えを検証する
+    selection = om.MSelectionList()
+    selection.add(shape)
+    selection.add("hand")
+    modifier = om.MDagModifier()
+    modifier.reparentNode(
+        selection.getDependNode(0), selection.getDependNode(1)
+    )
+    modifier.doIt()
+    _events()
+    assert arm.text(1) == "None" and arm.icon(0).isNull()
+    assert hand.text(1) == "本体が複数" and hand.icon(0).isNull()
+    modifier.undoIt()
+    _events()
+    assert arm.text(1) == "Sphere" and hand.text(1) == "DeformableCube"
+    assert not arm.icon(0).isNull() and hand.icon(0).isNull()
+
+
+def test_tree_appearance_rgb_source(window: CtrlShpEditorWindow) -> None:
+    """未選択の行で親の赤枠、本体の青、色指定なしの非表示を切り替える。"""
+    _select_cubes(window)
+    cmds.select("hand", replace=True)
+    _events()
+    row = window.controller_tree.topLevelItem(0)
+    _assert_empty_swatch(row)
+    assert "色指定なし" in row.toolTip(0)
+
+    _set_scalar("arm.overrideEnabled", True)
+    _set_scalar("arm.overrideRGBColors", True)
+    _set_scalar("arm.overrideColorR", 1.0)
+    _events()
+    frame = _swatch_line(row)
+    assert not frame[len(frame) // 2].alpha()
+    assert qt.QColor("red") in frame
+    assert "親コントローラー" in row.toolTip(0) and "RGB" in row.toolTip(0)
+
+    _set_scalar("armBDMainShape.overrideEnabled", True)
+    _set_scalar("armBDMainShape.overrideColorB", 1.0)
+    _set_scalar("armBDMainShape.overrideRGBColors", True)
+    _events()
+    filled = _swatch_line(row)
+    assert filled[len(filled) // 2] == qt.QColor("blue")
+    assert "シェイプ" in row.toolTip(0) and "RGB" in row.toolTip(0)
+
+    # インデックス0は色指定なしでも親の色を引き継がない
+    _set_scalar("armBDMainShape.overrideRGBColors", False)
+    _events()
+    _assert_empty_swatch(row)
+    assert "インデックス 0" in row.toolTip(0)
+    assert "色指定なし" in row.toolTip(0)
+    _set_scalar("armBDMainShape.overrideEnabled", False)
+    _events()
+    assert _swatch_line(row) == frame
+    _assert_synced(window, "hand")
+
+
+def test_tree_appearance_palette_undo(window: CtrlShpEditorWindow) -> None:
+    """パレットの一括編集を全行へ反映し、Undo／Redoで元の設定元も復元する。"""
+    _select_cubes(window)
+    tree = window.controller_tree
+    arm = tree.topLevelItem(0)
+    hand = tree.topLevelItem(1)
+    _set_scalar("hand.overrideEnabled", True)
+    _set_scalar("hand.overrideColor", 13)
+    _show_color_tab(window)
+    colors = window.color_attributes.colors
+    assert colors is not None
+    before = arm.toolTip(0), hand.toolTip(0)
+    assert "親コントローラー" in before[1] and "13" in before[1]
+    cmds.flushUndo()
+    colors.index_palette.button(17).click()
+    _events()
+    after = arm.toolTip(0), hand.toolTip(0)
+    assert all("シェイプ" in text and "17" in text for text in after)
+    cmds.undo()
+    _events()
+    assert (arm.toolTip(0), hand.toolTip(0)) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert (arm.toolTip(0), hand.toolTip(0)) == after
+    _assert_synced(window, "arm", "hand")
+
+
+def test_tree_appearance_preserves_filtered_view(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """非表示の間に変えた色と形状を検索解除時に示し、表示位置を保つ。"""
+    for i in range(40):
+        window.editor.create_group(f"handGroup{i}")
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("hand", replace=True)
+    window.refresh()
+    tree = window.controller_tree
+    arm = tree.topLevelItem(40)
+    hand = tree.topLevelItem(41)
+    window.search_edit.setText("hand")
+    _events()
+    bar = tree.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    position = bar.value()
+    assert position > 0 and arm.isHidden()
+
+    window.editor.set_shape("arm", "hand", shape_type="Cube")
+    window.editor.set_attributes(
+        "arm", "hand", values={"overrideEnabled": True, "overrideColor": 6}
+    )
+    _events()
+    assert hand.text(1) == "Cube" and "6" in hand.toolTip(0)
+    assert bar.value() == position and arm.isHidden()
+    assert hand.isSelected() and window.search_edit.text() == "hand"
+    window.search_edit.clear()
+    _events()
+    assert not arm.isHidden() and arm.text(1) == "Cube"
+    assert "6" in arm.toolTip(0)
+    _assert_synced(window, "hand")
+
+
+def test_tree_appearance_external_undo_keeps_scroll(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """シェイプを削除したUndoが同じMaya選択を通知しても、選択行へ戻らない。"""
+    _select_cubes(window)
+    cmds.select("hand", replace=True)
+    for i in range(50):
+        window.editor.create_group(f"Group{i}")
+    window.refresh()
+    _events()
+    tree = window.controller_tree
+    row = tree.topLevelItem(0)
+    bar = tree.verticalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    position = bar.value()
+    assert position > 0
+
+    cmds.delete("armBDMainShape")
+    _events()
+    assert row.text(1) == "None" and bar.value() == position
+    cmds.undo()
+    _events()
+    assert row.text(1) == "Cube" and bar.value() == position
+    cmds.redo()
+    _events()
+    assert row.text(1) == "None" and bar.value() == position
+    _assert_synced(window, "hand")
+
+
+def test_tree_appearance_namespace_and_rename(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """同じ短名の別リグや改名前の通知が残らず、移動後も同じ本体を監視する。"""
+    _select_cubes(window)
+    editor = window.editor
+    tree = window.controller_tree
+    _set_scalar("armBDMainShape.overrideEnabled", True)
+    _set_scalar("armBDMainShape.overrideColor", 17)
+    editor.set_namespace("Rig:Sub")
+    editor.add_controllers("arm")
+    cmds.createNode("bdCtrlShp_Sphere", parent="Rig:Sub:arm", skipSelect=True)
+    _set_scalar("Rig:Sub:arm.overrideEnabled", True)
+    _set_scalar("Rig:Sub:arm.overrideColor", 6)
+    window.refresh()
+    _events()
+    row = tree.topLevelItem(0)
+    assert row.text(1) == "Sphere" and "6" in row.toolTip(0)
+    _set_scalar("armBDMainShape.overrideColor", 13)
+    _events()
+    assert "6" in row.toolTip(0)
+    editor.set_namespace(":")
+    window.refresh()
+    row = tree.topLevelItem(0)
+    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+
+    cmds.rename("arm", "upperArm")
+    _events()
+    assert "upperArm" in row.toolTip(0) and "13" in row.toolTip(0)
+    editor.group_items("upperArm")
+    window.refresh()
+    _events()
+    row = tree.topLevelItem(0).child(0)
+    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+    _set_scalar("upperArmBDMainShape.overrideColor", 19)
+    _events()
+    assert "19" in row.toolTip(0)
+
+
+def test_tree_appearance_connected_color(window: CtrlShpEditorWindow) -> None:
+    """接続元からの変更も反映し、関係のない行の色見本は再生成しない。"""
+    _select_cubes(window)
+    tree = window.controller_tree
+    arm, hand = tree.topLevelItem(0), tree.topLevelItem(1)
+    assert {index.column() for index in tree.selectedIndexes()} == {0, 1}
+    _set_scalar("handBDMainShape.overrideEnabled", True)
+    _set_scalar("handBDMainShape.overrideRGBColors", True)
+    _events()
+    assert not hand.icon(0).isNull()
+    previous = hand.icon(0).cacheKey()
+    _set_scalar("armBDMainShape.overrideEnabled", True)
+    _set_scalar("armBDMainShape.overrideRGBColors", True)
+    cmds.connectAttr("hand.translateX", "armBDMainShape.overrideColorR")
+    _events()
+    assert qt.QColor("black") in _swatch_line(arm)
+    _set_scalar("hand.translateX", 1.0)
+    _events()
+    assert qt.QColor("red") in _swatch_line(arm)
+    assert hand.icon(0).cacheKey() == previous
+    _assert_synced(window, "arm", "hand")
+
+
 def test_tree_selection_sync(window: CtrlShpEditorWindow) -> None:
     """Mayaからは共通部分だけを反映し、ツリー外の選択を上書きしない。"""
     tree = window.controller_tree

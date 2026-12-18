@@ -11,6 +11,7 @@ from bd_util.ui import MiddleDragReorderTreeWidget, TreeReorderRequest, qt
 
 from ._hierarchy import MoveConflict, MovePreview
 from ._search import SearchTarget, matching_items
+from ._tree_appearance import Appearance, TreeAppearance
 from .editor import ControllerEntry, Editor, Group
 
 __all__ = ["ControllerTree"]
@@ -58,6 +59,7 @@ class _Row(qt.QTreeWidgetItem):
     """表示名から逆引きせずに登録やグループを特定できる行。"""
 
     entry: _Entry
+    color_info = ""
 
     @classmethod
     def create(
@@ -73,9 +75,16 @@ class _Row(qt.QTreeWidgetItem):
                 | flags.ItemIsEditable
             )
             row.setIcon(0, icon)
+            row.setFirstColumnSpanned(True)
             font = row.font(0)
             font.setBold(True)
             row.setData(0, qt.Qt.ItemDataRole.FontRole, font)
+        else:
+            row.setTextAlignment(
+                1,
+                qt.Qt.AlignmentFlag.AlignRight
+                | qt.Qt.AlignmentFlag.AlignVCenter,
+            )
         row.update_entry(entry)
         return row
 
@@ -88,11 +97,29 @@ class _Row(qt.QTreeWidgetItem):
             flags = qt.Qt.ItemFlag
             if entry.exists:
                 self.setFlags(flags.ItemIsEnabled | flags.ItemIsSelectable)
-                self.setToolTip(0, "")
+                self.update_tooltip()
             else:
                 self.setSelected(False)
                 self.setFlags(flags.NoItemFlags)
-                self.setToolTip(0, "シーンにコントローラーがありません")
+                self.update_appearance(Appearance(""))
+
+    def update_appearance(self, view: Appearance) -> None:
+        """名前の列に色見本を置き、右の列に本体の形状名を示す。"""
+        if self.text(1) != view.label:
+            self.setText(1, view.label)
+            self.setToolTip(1, view.label)
+        self.color_info = view.tooltip
+        self.update_tooltip()
+        self.setData(0, qt.Qt.ItemDataRole.DecorationRole, view.decoration())
+
+    def update_tooltip(self) -> None:
+        """列幅で省略された登録名も色の設定元と一緒に確認できるようにする。"""
+        info = (
+            self.color_info
+            if not self.isDisabled()
+            else "シーンにコントローラーがありません"
+        )
+        self.setToolTip(0, f"{self.entry.name}\n{info}".rstrip())
 
 
 class ControllerTree(MiddleDragReorderTreeWidget):
@@ -105,6 +132,14 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     def __init__(self, parent: qt.QWidget) -> None:
         """グループのインライン編集と範囲選択を有効にする。"""
         super().__init__(parent)
+        self.setColumnCount(2)
+        self.setTextElideMode(qt.Qt.TextElideMode.ElideMiddle)
+        header = self.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, qt.QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(
+            1, qt.QHeaderView.ResizeMode.ResizeToContents
+        )
         self.setHeaderHidden(True)
         self.setUniformRowHeights(True)
         self.setAccessibleName("コントローラー")
@@ -120,6 +155,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             qt.QtWidgets.QStyle.StandardPixmap.SP_DirIcon
         )
         self._rows: dict[object, _Row] = {}
+        self.appearance = TreeAppearance(self, self._apply_appearance)
         self._layout: tuple[tuple[Group | None, object], ...] = ()
         self._editor: Editor | None = None
         # 確定した選択を順序と直接選択の区別ごと保持し、検索表示からは独立させる
@@ -150,8 +186,13 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.itemDelegate().closeEditor.connect(self._end_group_edit)
 
     def resizeEvent(self, event: qt.QtGui.QResizeEvent) -> None:
-        """登録や検索の案内を表示領域の中央に保つ。"""
+        """名前の表示幅を確保し、登録や検索の案内を表示領域の中央に保つ。"""
         super().resizeEvent(event)
+        # 長い形状名が一つ混ざっても、他の行の登録名を過度に省略しない
+        width = self.fontMetrics().horizontalAdvance("DeformableCube") + 10
+        self.header().setMaximumSectionSize(
+            max(width, self.viewport().width() // 3)
+        )
         self._empty.setGeometry(self.viewport().rect())
 
     @property
@@ -386,7 +427,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         try:
             flags = qt.QItemSelectionModel.SelectionFlag
             self.selectionModel().select(
-                selection, flags.ClearAndSelect | flags.Current
+                selection, flags.ClearAndSelect | flags.Current | flags.Rows
             )
         finally:
             self.blockSignals(blocked)
@@ -714,6 +755,17 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         else:
             self.verticalScrollBar().setValue(view.scroll)
 
+    def _apply_appearance(self, key: object, view: Appearance) -> None:
+        """行の選択と編集中のグループを維持したまま形状と色だけを反映する。"""
+        row = self._rows.get(key)
+        if row is None or row.isDisabled():
+            return
+        blocked = self.blockSignals(True)
+        try:
+            row.update_appearance(view)
+        finally:
+            self.blockSignals(blocked)
+
     def sync(
         self, editor: Editor, *, edited: bool = False, merged: bool = False
     ) -> None:
@@ -723,7 +775,10 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         layout = tuple((parent, _key(entry)) for parent, entry in rows)
         blocked = self.blockSignals(True)
         try:
-            if self._namespace != editor.namespace or layout != self._layout:
+            rebuilt = (
+                self._namespace != editor.namespace or layout != self._layout
+            )
+            if rebuilt:
                 # 登録や移動が成立したときだけ、変更前後の表示範囲で選択を確定する
                 if edited:
                     self._commit_search_selection()
@@ -751,6 +806,15 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 if changed and self.is_searching:
                     self._filter_rows(restart=False)
 
+            self.appearance.sync(
+                editor,
+                (
+                    entry
+                    for _, entry in rows
+                    if isinstance(entry, ControllerEntry)
+                ),
+                rebuilt=rebuilt,
+            )
             # グループ整理中は同じMaya選択の再通知でグループ行を選び直さない
             by_name = {
                 entry.name: entry.key
@@ -832,6 +896,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     def reset_scene(self) -> None:
         """前のシーンのグループ参照や選択状態を解放する。"""
         self.cancel_reorder()
+        self.appearance.clear()
         self._editor = None
         self._namespace = ":"
         self._views.clear()

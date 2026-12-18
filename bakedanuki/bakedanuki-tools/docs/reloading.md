@@ -147,10 +147,12 @@ dockだけをreload後に再表示します。
 bdCtrlShpEditorは保留中のリスト更新を取り消し、描画・カラータブで操作中のSliderの編集を終了します。
 RGBのカラーピッカーを開いている場合は、未確定の色を適用せずに閉じます。
 代表の本体の属性と、Mayaの選択・改名・ノード増減・Undo／Redo・シーン切替の監視を解除します。
+登録したコントローラーと本体の[形状名・色見本](bd_ctrl_shp_editor.md#工程4-6-ツリーの形状と色見本)を
+更新するための監視も終了します。
 登録情報と属性選択はウィンドウ内で保持するため、reload後のリストは空になります。
 [各グループの開閉状態と形状・描画タブのStep](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)は
-個人設定から復元します。選択中のタブは保存しません。カラータブの追加時は`bakedanuki-util`も
-更新するため、`bd_tools.reload_package(reload_util=True)`を実行します。
+個人設定から復元します。選択中のタブは保存しません。工程4-5対応版の`bakedanuki-util`を
+使用中なら`bd_tools.reload_package()`、utilも更新した場合は`bd_tools.reload_package(reload_util=True)`を実行します。
 個別moduleやclass instanceを変数へ保持した場合は、必要に応じて取り直してください。
 
 - UI module の import 時に Window を表示しない。

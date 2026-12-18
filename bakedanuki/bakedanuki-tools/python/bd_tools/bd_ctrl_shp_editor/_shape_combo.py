@@ -10,13 +10,13 @@ from bd_util.ui import qt
 
 from .editor import Editor
 
-__all__ = ["ShapeComboBox"]
+__all__ = ["ShapeComboBox", "shape_label"]
 
 _SHAPES = (None, "Cube")
 _HELP = "形状を選ぶとすぐに反映します。Noneを選ぶと本体を削除します。"
 
 
-def _shape_label(state: ShapeState) -> str:
+def shape_label(state: ShapeState) -> str:
     """未対応の本体も通常版と区別し、現在の種類を表示する。"""
     if len(state.main_shapes) > 1:
         return "本体が複数"
@@ -73,7 +73,7 @@ class ShapeComboBox(qt.QComboBox):
         states: tuple[ShapeState, ...],
     ) -> None:
         """属性欄と同じ照会結果から、混在表示と候補の操作可否を更新する。"""
-        labels = {_shape_label(state) for state in states}
+        labels = {shape_label(state) for state in states}
         if not labels:
             self.clear_selection()
             return
