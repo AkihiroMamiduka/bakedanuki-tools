@@ -187,8 +187,11 @@ Maya操作・Undoは`bd_util`のコマンドを使います。Mayaが両Window�
 値とstepの複合View、属性path・数値種別ごとのprofileと保存基盤はutilへ配置します。
 属性別の初期step、profileの識別子、操作対象の選別はbdChannelBoxが所有します。
 step設定はuser preferencesへ保存し、sceneの値・Undo履歴へ含めません。
-属性名の整列、接続状態の色帯、選択属性を操作する右クリックメニューもbdChannelBoxが所有します。
-値編集・表示ロックの属性行は説明tooltipを設定せず、共通Step部品のtooltipもtools側で解除します。
+bdChannelBoxの`AttributeRowWidget`は`bd_util.maya.ui.MayaAttributeRow`を継承します。
+共通部品が入力欄の配置、接続・ロックの色帯、ホイール設定の反映、Bindingの付け替えを担当します。
+属性名欄には値編集と表示・ロックの両モードで`bd_util.ui.AttributeNameLabel`を使います。
+属性選択、一括編集の対象、右クリックメニュー、個人設定はbdChannelBoxが管理します。
+両モードの属性行ではStep欄を含めて説明tooltipを表示しません。
 入力可否の判定と操作時の通知、メニュー・管理画面の補助tooltipは維持します。
 値編集モードでは値欄のQt標準編集メニューを表示せず、
 属性行のどこを右クリックしても同じツール用メニューを開きます。
@@ -203,15 +206,16 @@ Maya本体がviewportを交換する場合に備え、行の親は構築時に`v
 既存の数値・Step・Slider・bool・enum・string・状態Viewを維持し、値をmodelへ複製しません。
 数値の直接入力・貼付けは元の値欄と同じ位置・寸法の一時的な文字欄で受け付け、
 入力開始時の属性集合へ確定します。一時的な文字欄にも共通の入力スタイルを適用します。
-既存の数値・Slider・bool・enum・string Viewは任意入力handlerを使い、選択中の互換属性へ操作を委譲します。
+共通部品は数値・Slider・bool・enum・stringの入力を`MayaAttributeEdit`でtoolsに通知します。
+bdChannelBoxは数値の`display_value`を使い、選択した互換属性ごとに単位を換算します。
 ノードの識別子と属性path・型区分を用いて、同じノードの再表示では残存行の選択を維持し、
 対象ノードが変わる場合は選択を解除します。属性選択自体はsceneや設定ファイルへ保存しません。
 選択色は属性名の`QLabel`だけへ適用し、値・Step・Slider・bool・enum・stringのpaletteは変更しません。
 属性名は右側に4pxの内側余白を持ち、選択色の内側で文字が境界へ接しないようにします。
 属性名と入力Viewの外側spacingは0pxとし、入力View内部の部品間隔だけを6pxに保ちます。
 boolにはutilの`BoolCheckBox`、両側hard limit付きfloatには`FloatSliderSpinBox`、
-それ以外のfloatには`FloatValueStepSpinBox`を使います。値欄とSliderの並び順の機能はutil、
-Value先行の選択、単位の非表示、固定幅と右寄せはtoolsの表示方針です。
+それ以外のfloatには`FloatValueStepSpinBox`を使います。`MayaAttributeRow`では値欄を左、
+StepまたはSliderを右に配置し、単位表記を隠して各欄の幅を揃えます。
 stringにはutilの`StringLineEdit`を使い、bdChannelBoxでは確定したMaya値が編集中に
 変化した場合の追従を有効にします。入力保持を既定とする汎用Viewと、Maya値を優先する
 bdChannelBoxの表示方針を分けます。
@@ -574,8 +578,9 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 
 [通常版Cubeの属性編集](bd_ctrl_shp_editor.md#第4段階-属性編集)の設計方針です。
 [工程4-1-3](bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)までに、utilと
-`Editor`からの照会・一括編集に対応しました。[工程4-2-1](bd_ctrl_shp_editor.md#工程4-2-1-折りたたみ可能なグループ)で
-グループを開閉する部品をutilに追加し、工程4-2-3から形状タブに組み込む計画です。
+`Editor`からの照会・一括編集に対応しました。[工程4-2-1](bd_ctrl_shp_editor.md#工程4-2-1-折りたたみ可能なグループ)と
+[工程4-2-2](bd_ctrl_shp_editor.md#工程4-2-2-属性編集行の共通部品)で用意した共通部品を、
+工程4-2-3から形状タブに組み込む計画です。
 
 - **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
@@ -588,10 +593,9 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   tools側でタブごとに親を分け、その直下にグループを並べて各`content_widget`に属性行を配置します。
   工程4-2-4で各グループの`toggle_action`を固定キーで
   `UiStateManager.register_checkable_action()`に登録します。
-- **`bd_util.ui`と`bd_util.maya.ui`**　属性行の共通レイアウトと
-  入力操作、Mayaの属性との同期を担当します。既存の値・Step・Slider・bool・enumの入力部品と
-  監視機構を利用します。両ツールがutilの部品を使い、bdChannelBoxの専用行やメニューへの
-  依存を避けます。
+- **`bd_util.maya.ui.MayaAttributeRow`**　既存の入力部品とBindingを使い、行の表示と入力を
+  担当します。bdCtrlShpEditorはutilの共通部品を直接使い、`MayaAttributeEdit.value`を
+  公開単位のまま`Editor`へ渡します。bdChannelBoxの専用行やメニューには依存しません。
 - **`Editor`**　形状変更と同じ経路で現在のリグの登録名や`Group`を解決し、重複と欠損を除いた
   親の`MObject`を指定順に共通操作へ渡します。`attribute_values()`は登録短名ごとに値を返し、
   通常版Cubeを一意に特定できない親も空の辞書で残します。編集可否・編集・初期化は
@@ -677,7 +681,7 @@ reload しないようにします。
 
 bdChannelBoxを利用側から開く場合は`bd_tools.bd_channel_box.show()`を使います。
 別ツールの実装で必要になる属性列挙や一括編集は、bdChannelBoxのcontrollerを経由せず
-utilを直接利用します。画面寸法の定数はtools内部の調整箇所で、保存設定や公開APIではありません。
+utilを直接利用します。[画面寸法の定数](bd_channel_box.md#見た目の調整箇所)はtoolsとutilの内部で管理します。
 
 複数属性への値入力は、toolsのcontrollerが各行の対象と入力値を決め、utilの
 `MayaFloatValueEdit` / `MayaFloatOffsetEdit` / `MayaBoolValueEdit` /
@@ -714,7 +718,7 @@ Maya標準Undoへの登録はutilが所有します。値入力不可でもロ�
 操作できるよう、値用Bindingと状態用Bindingの可否判定を分離します。
 toolsは値編集／表示・ロックのモード、基準属性の表示状態による5種類の標準フィルターと
 ノード型別のカスタムフィルター、モードごとの選択保持、非表示属性を含む編集対象の選別、
-状態RadioButton・ロックCheckBox、名前の省略表示と共通列幅を所有します。
+状態RadioButton・ロックCheckBoxの配置を所有します。属性名の省略表示はutilの共通ラベルを使います。
 フィルターは両モードへ適用し、後続ノードとの対応付けは表示状態で除外しません。
 表示フラグの通知時はQtの次のイベントで再評価し、状態の一括操作中にBindingを破棄しません。
 状態編集ではenum値を変更しないため、enum定義の一致による対象除外を行いません。

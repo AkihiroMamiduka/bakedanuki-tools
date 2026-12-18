@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdChannelBox`の値編集行に共通部品`bd_util.maya.ui.MayaAttributeRow`を採用しました。
+  行の配置や操作方法は従来どおりです。`bakedanuki-util`もこの部品を含む版へ更新してください。
+  既存のStep設定、ウィンドウ配置、シーンの移行は不要です。
 - `bdCtrlShpEditor`の検索と表示設定を「フィルター」にまとめ、上部の3ボタンを撤去しました。
   登録・登録解除・グループ作成にはツリーの右クリックメニューやショートカットを使います。ツリーが空のときは
   中央に登録方法を表示します。`window.add_button`、`window.remove_button`、`window.group_button`を

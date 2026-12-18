@@ -499,8 +499,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     照会し、指定した属性を一括編集・初期化できる。
   - [x] **4-2-1. [折りたたみ可能なグループ](bd_ctrl_shp_editor.md#工程4-2-1-折りたたみ可能なグループ)（util）**
     `bd_util.ui.CollapsibleGroup`で個別の開閉と同じ親直下のグループの一括展開・折りたたみに対応。
-  - [ ] **4-2-2. 属性編集行の共通部品（util）**　既存の入力部品を活用し、
-    bdChannelBoxと共有できる行のレイアウトと操作を整理する。
+  - [x] **4-2-2. [属性編集行の共通部品](bd_ctrl_shp_editor.md#工程4-2-2-属性編集行の共通部品)（util・tools）**
+    `bd_util.maya.ui.MayaAttributeRow`に行の配置、入力操作、Bindingの付け替えをまとめ、
+    bdChannelBoxの値編集行に採用。
   - [ ] **4-2-3. [AxisとOffsetのUI](bd_ctrl_shp_editor.md#工程4-2から4-4-形状と描画のグループ)（tools）**
     形状タブの最初の2区画でenum・bool・距離の入力、代表の切り替え、外部変更との同期を確認する。
   - [ ] **4-2-4. [属性行の複数選択と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-属性行と複数選択)（tools・util）**

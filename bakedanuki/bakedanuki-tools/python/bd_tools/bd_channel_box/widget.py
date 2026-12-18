@@ -16,35 +16,32 @@ from maya.api import OpenMaya as om
 from bd_util import Nodes
 from bd_util.maya.ui import (
     ChannelDisplayState,
-    MayaBoolPlugsBinding,
+    MayaAttributeEdit,
+    MayaAttributeRow,
     MayaEnumPlugsBinding,
     MayaEditSession,
     MayaFloatPlugsBinding,
     MayaIntPlugsBinding,
     MayaNodeNameBinding,
-    MayaPlugInputState,
-    MayaStringPlugsBinding,
-    get_channel_box_precision,
     maya_standard_control_height,
 )
 from bd_util.ui import (
-    BoolCheckBox,
+    AttributeNameLabel,
     CheckBoxSweep,
     DialogAnchorTracker,
     EnumComboBox,
     FloatStepProfile,
     FloatStepSetting,
     FloatSliderSpinBox,
-    FloatStepMode,
     FloatUnitKind,
     FloatValueStepSpinBox,
-    IntSpinBox,
     IntStepProfile,
     IntStepSetting,
     IntValueStepSpinBox,
     IntSliderSpinBox,
     RadioButtonSweep,
     StringLineEdit,
+    use_row_context_menu,
     apply_standard_control_style,
     qt,
 )
@@ -74,16 +71,7 @@ __all__ = [
     "ChannelBoxWidget",
 ]
 
-# 小数点を含む20文字程度の値を、上下ボタンと併せて表示する
-_VALUE_FIELD_WIDTH = 156
-_AUXILIARY_FIELD_WIDTH = 60
 _FIELD_SPACING = 6
-_NAME_EDITOR_SPACING = 0
-_EDITOR_WIDTH = _VALUE_FIELD_WIDTH + _FIELD_SPACING + _AUXILIARY_FIELD_WIDTH
-_NAME_FIELD_PREFERRED_WIDTH = 92
-_NAME_FIELD_RIGHT_MARGIN = 4
-_INPUT_STATE_WIDTH = 6
-_INPUT_STATE_VERTICAL_INSET = 1
 _PLAYBACK_PAUSED_MESSAGE = "再生中は更新を休止しています"
 _NAME_CONFLICT_MESSAGE = (
     "ノード名が外部で変更されました。"
@@ -95,22 +83,6 @@ _NAME_IDLE_STYLE = (
     "border: none; "
     "padding-left: 3px; padding-right: 3px;"
 )
-_IndicatorState = MayaPlugInputState | Literal["locked"]
-_INPUT_STATE_COLORS: dict[_IndicatorState, str] = {
-    "nonkeyable": "#949494",
-    "keyed": "#CD2729",
-    "animated": "#DD727A",
-    "key_altered": "#FDCBC4",
-    "driven_key": "#5099DA",
-    "expression": "#CBA5F1",
-    "animation_layer": "#4DB6AC",
-    "animation_clip": "#FFCC80",
-    "muted": "#BFA182",
-    "pair_blend": "#ACF1AC",
-    "constraint": "#A3CBF0",
-    "connected": "#F1F1A5",
-    "locked": "#5C6874",
-}
 _PASTE_FILTER_OPTIONS: tuple[tuple[ChannelAttributeFilter, str, str], ...] = (
     ("all", "全て", "コピーした全項目を"),
     (
@@ -216,97 +188,6 @@ def _create_animation_layer_menu(
     actions.addAction(selected)
     actions.addAction(all_keyable)
     return menu, selected, all_keyable
-
-
-def _use_row_context_menu(editor: qt.QWidget) -> None:
-    """入力部品の右クリックを属性行へ渡し、値編集は維持する。"""
-    find_children = cast(
-        Callable[[type[qt.QWidget]], list[qt.QWidget]],
-        getattr(editor, "findChildren"),
-    )
-    for widget in (editor, *find_children(qt.QWidget)):
-        if not widget.isWindow():
-            widget.setContextMenuPolicy(qt.Qt.ContextMenuPolicy.NoContextMenu)
-
-
-class _AttributeNameLabel(qt.QLabel):
-    """設定モードの長い属性名でも入力列を押し広げない名前欄。"""
-
-    def __init__(self, text: str, parent: qt.QWidget) -> None:
-        """右端に選択色が見える余白を持つ名前欄を作成する。"""
-        super().__init__(text, parent)
-        self.setContentsMargins(0, 0, _NAME_FIELD_RIGHT_MARGIN, 0)
-
-    def sizeHint(self) -> qt.QSize:
-        """属性名の文字数に依存しない推奨幅を返す。"""
-        return qt.QSize(
-            _NAME_FIELD_PREFERRED_WIDTH, super().sizeHint().height()
-        )
-
-    def minimumSizeHint(self) -> qt.QSize:
-        """狭いドックでは名前欄を縮めて入力欄を維持する。"""
-        return qt.QSize(0, super().minimumSizeHint().height())
-
-    def paintEvent(self, arg__1: qt.QtGui.QPaintEvent) -> None:
-        """完全な名前を保持し、表示領域へ収まる文字列だけを描画する。"""
-        del arg__1
-        painter = qt.QPainter(self)
-        painter.setPen(self.palette().color(qt.QPalette.ColorRole.WindowText))
-        contents = self.contentsRect()
-        painter.drawText(
-            contents,
-            self.alignment(),
-            self.fontMetrics().elidedText(
-                self.text(),
-                qt.Qt.TextElideMode.ElideRight,
-                contents.width(),
-            ),
-        )
-        painter.end()
-
-
-class _InputStateIndicator(qt.QWidget):
-    """属性名と値欄の間に接続種類とロックを示す細い帯。"""
-
-    def __init__(self, parent: qt.QWidget) -> None:
-        """入力部品や選択paletteに依存しない描画領域を作る。"""
-        super().__init__(parent)
-        self._state: _IndicatorState = "unconnected"
-        self.setFixedWidth(_INPUT_STATE_WIDTH)
-        self.setSizePolicy(
-            qt.QSizePolicy.Policy.Fixed, qt.QSizePolicy.Policy.Expanding
-        )
-
-    @property
-    def input_state(self) -> _IndicatorState:
-        """最後に描画した接続・ロックの表示状態を返す。"""
-        return self._state
-
-    def set_input_state(self, state: _IndicatorState) -> None:
-        """表示状態が変わった場合だけ帯を再描画する。"""
-        if state == self._state:
-            return
-        self._state = state
-        self.update()
-
-    def paintEvent(self, event: qt.QtGui.QPaintEvent) -> None:
-        """通常背景を塗り、状態色だけを上下1px内側に描く。"""
-        del event
-        painter = qt.QPainter(self)
-        painter.fillRect(
-            self.rect(), self.palette().color(qt.QPalette.ColorRole.Window)
-        )
-        if self._state != "unconnected":
-            painter.fillRect(
-                self.rect().adjusted(
-                    0,
-                    _INPUT_STATE_VERTICAL_INSET,
-                    0,
-                    -_INPUT_STATE_VERTICAL_INSET,
-                ),
-                qt.QColor(_INPUT_STATE_COLORS[self._state]),
-            )
-        painter.end()
 
 
 class _LockCheckBox(qt.QCheckBox):
@@ -695,10 +576,8 @@ class AttributeRowMenu(qt.QMenu):
         self.addMenu(self.freeze_menu)
 
 
-class AttributeRowWidget(qt.QWidget):
-    """右揃えの属性名と入力Viewを並べ、詳細と操作を必要時に表示する。"""
-
-    step_changed = qt.Signal(object)
+class AttributeRowWidget(MayaAttributeRow):
+    """共通の属性行にbdChannelBoxの選択情報と操作メニューを加える。"""
 
     def __init__(
         self,
@@ -713,146 +592,58 @@ class AttributeRowWidget(qt.QWidget):
             Callable[[AttributeRowWidget], None] | None
         ) = None,
     ) -> None:
-        """初期値を書き込まず、Bindingと表示部品を接続する。"""
-        if type(wheel_editing_without_focus) is not bool:
-            raise TypeError(
-                "wheel_editing_without_focusにはboolを指定してください"
-            )
-        super().__init__(parent)
+        """属性固有のStepと右クリックの委譲先を指定する。"""
+        radius = row.attribute.name == "radius"
+        if (
+            radius
+            and single_step is None
+            and isinstance(row.binding, MayaFloatPlugsBinding)
+        ):
+            single_step = 0.1
+        super().__init__(
+            row.attribute.nice_name,
+            row.binding,
+            parent,
+            single_step=single_step,
+            step_mode="multiplicative" if radius else None,
+            wheel_editing_without_focus=wheel_editing_without_focus,
+        )
         self.row = row
-        self._editor_structure = self._read_editor_structure(row)
         self.selection_count = selection_count
         self._align_callback = align_callback
         self.setObjectName(f"channel_{row.attribute.path}")
-        self.name_label = _AttributeNameLabel(row.attribute.nice_name, self)
-        self.name_label.setAlignment(
-            qt.Qt.AlignmentFlag.AlignRight | qt.Qt.AlignmentFlag.AlignVCenter
-        )
-        self.input_indicator = _InputStateIndicator(self)
         self._context_menu: AttributeRowMenu | None = None
         self._context_menu_initializer = context_menu_initializer
-        self._align_enabled = False
-        self.editor = self._create_editor(
-            single_step,
-            wheel_editing_without_focus,
-        )
-        _use_row_context_menu(self.editor)
-        # 入力グループを固定幅にし、余剰幅は属性名側へ配分する
-        self.editor.setFixedWidth(_EDITOR_WIDTH)
-        self._fit_editor_height()
-        if isinstance(
-            self.editor,
-            (
-                FloatSliderSpinBox,
-                IntSliderSpinBox,
-                FloatValueStepSpinBox,
-                IntValueStepSpinBox,
-            ),
-        ):
-            editor_layout = self.editor.layout()
-            if isinstance(editor_layout, qt.QHBoxLayout):
-                editor_layout.setSpacing(_FIELD_SPACING)
-        if isinstance(
-            self.editor, (FloatValueStepSpinBox, IntValueStepSpinBox)
-        ):
-            # Stepの共通操作説明は、このツールの属性行では表示しない
-            self.editor.step_spin_box.setToolTip("")
-            self.editor.settingsChanged.connect(self._notify_step_changed)
-
-        # 値の混在と編集可能数はBindingの読み取り通知だけで更新する
-        row.binding.state_changed.connect(self._update_state)
-        layout = qt.QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(_NAME_EDITOR_SPACING)
-        layout.addWidget(self.name_label, 1)
-        layout.addWidget(self.input_indicator)
-        layout.addWidget(self.editor)
-        self._update_state()
-
-    def _fit_editor_height(self) -> None:
-        """数値・Step・文字列などを属性行の基準高へ揃える。"""
-        height = maya_standard_control_height(self)
-        editor = self.editor
-        if isinstance(
-            editor,
-            (
-                FloatValueStepSpinBox,
-                IntValueStepSpinBox,
-                FloatSliderSpinBox,
-                IntSliderSpinBox,
-            ),
-        ):
-            # 複合入力欄の各部品を同じ高さに揃える
-            apply_standard_control_style(editor.spin_box, height=height)
-            if isinstance(
-                editor, (FloatValueStepSpinBox, IntValueStepSpinBox)
-            ):
-                apply_standard_control_style(
-                    editor.step_spin_box, height=height
-                )
-            else:
-                apply_standard_control_style(editor.slider, height=height)
-            return
-        apply_standard_control_style(editor, height=height)
-
-    @staticmethod
-    def _read_editor_structure(row: ChannelRow) -> tuple[object, ...]:
-        """旧Bindingの破棄後も比較できる、入力形式と固定範囲を取得する。"""
-        binding = row.binding
-        if isinstance(binding, MayaFloatPlugsBinding):
-            presentation = binding.view_model.presentation
-            return (
-                row.attribute.kind,
-                presentation.minimum,
-                presentation.maximum,
-                get_channel_box_precision(),
-            )
-        if isinstance(binding, MayaIntPlugsBinding):
-            return (row.attribute.kind, *binding.hard_limits)
-        return (row.attribute.kind,)
+        use_row_context_menu(self.editor)
 
     def can_reuse(self, row: ChannelRow) -> bool:
-        """属性の入力形式・数値範囲が一致し、既存部品を再接続できるか返す。"""
+        """同じ属性と入力形式の行だけを新しい選択へ再接続する。"""
         return (
             self.row.attribute.path == row.attribute.path
-            and self._editor_structure == self._read_editor_structure(row)
+            and self.row.attribute.kind == row.attribute.kind
+            and self.can_reuse_binding(row.binding)
         )
 
     def set_row(self, row: ChannelRow, selection_count: int) -> None:
-        """旧Bindingを保持せず、入力部品を新しい選択のBindingへ接続する。"""
-        if not self.can_reuse(row):
+        """入力部品と生成済みメニューを新しい選択へ付け替える。"""
+        if (
+            self.row.attribute.path != row.attribute.path
+            or self.row.attribute.kind != row.attribute.kind
+        ):
             raise ValueError("入力形式が異なる属性行は再利用できません")
         old_binding = self.row.binding
-        if qt.isValid(old_binding):
-            old_binding.state_changed.disconnect(self._update_state)
+        self.set_binding(row.binding)
+        # Sliderの終了通知で別の行へ切り替わった場合は上書きしない
+        if not qt.isValid(self) or self.binding is not row.binding:
+            return
         self.row = row
         self.selection_count = selection_count
-        editor = self.editor
-        binding = row.binding
-        if isinstance(editor, BoolCheckBox) and isinstance(
-            binding, MayaBoolPlugsBinding
-        ):
-            editor.set_source(binding)
-        elif isinstance(editor, EnumComboBox) and isinstance(
-            binding, MayaEnumPlugsBinding
-        ):
-            editor.set_source(binding)
-        elif isinstance(editor, StringLineEdit) and isinstance(
-            binding, MayaStringPlugsBinding
-        ):
-            editor.set_source(binding)
-        elif isinstance(
-            editor, (FloatValueStepSpinBox, FloatSliderSpinBox)
-        ) and isinstance(binding, MayaFloatPlugsBinding):
-            editor.set_source(binding)
-        elif isinstance(
-            editor, (IntValueStepSpinBox, IntSliderSpinBox)
-        ) and isinstance(binding, MayaIntPlugsBinding):
-            editor.set_source(binding)
-        else:
-            raise ValueError("属性の型と入力部品が一致しません")
-        row.binding.state_changed.connect(self._update_state)
-        self._update_state()
+        self.name_label.setText(row.attribute.nice_name)
+        if self._context_menu is not None:
+            if qt.isValid(old_binding):
+                old_binding.state_changed.disconnect(self._sync_align_action)
+            row.binding.state_changed.connect(self._sync_align_action)
+            self._sync_align_action()
 
     @property
     def context_menu(self) -> AttributeRowMenu:
@@ -861,9 +652,10 @@ class AttributeRowWidget(qt.QWidget):
             menu = AttributeRowMenu(self, self._align_values)
             self._context_menu = menu
             try:
-                menu.align_action.setEnabled(self._align_enabled)
+                self._sync_align_action()
                 if self._context_menu_initializer is not None:
                     self._context_menu_initializer(self)
+                self.row.binding.state_changed.connect(self._sync_align_action)
             except Exception:
                 self._context_menu = None
                 menu.deleteLater()
@@ -903,181 +695,28 @@ class AttributeRowWidget(qt.QWidget):
         self.context_menu.popup(event.globalPos())
         event.accept()
 
-    def _create_editor(
-        self,
-        single_step: int | float | None,
-        wheel_editing_without_focus: bool,
-    ) -> (
-        BoolCheckBox
-        | EnumComboBox
-        | FloatSliderSpinBox
-        | FloatValueStepSpinBox
-        | IntValueStepSpinBox
-        | IntSliderSpinBox
-        | StringLineEdit
-    ):
-        """属性の種類と両側のhard limitから入力Viewを選ぶ。"""
-        binding = self.row.binding
-        if isinstance(binding, MayaBoolPlugsBinding):
-            # ラベルを重複させず、入力列の左端にチェックを表示する
-            return BoolCheckBox(binding, parent=self)
-        if isinstance(binding, MayaEnumPlugsBinding):
-            return EnumComboBox(
-                binding,
-                parent=self,
-                wheel_requires_focus=not wheel_editing_without_focus,
-            )
-        if isinstance(binding, MayaStringPlugsBinding):
-            return StringLineEdit(
-                binding, parent=self, follow_source_during_edit=True
-            )
-        if isinstance(binding, MayaIntPlugsBinding):
-            minimum, maximum = binding.hard_limits
-            if (
-                minimum is not None
-                and maximum is not None
-                and minimum < maximum
-            ):
-                integer_editor = IntSliderSpinBox(
-                    binding,
-                    self,
-                    minimum=minimum,
-                    maximum=maximum,
-                    layout_order="value_slider",
-                    value_select_all_on_mouse_focus=True,
-                )
-                integer_editor.spin_box.set_wheel_requires_focus(
-                    not wheel_editing_without_focus
-                )
-                integer_editor.spin_box.setFixedWidth(_VALUE_FIELD_WIDTH)
-                integer_editor.slider.setFixedWidth(_AUXILIARY_FIELD_WIDTH)
-                return integer_editor
-            return IntValueStepSpinBox(
-                binding,
-                self,
-                single_step=(
-                    1
-                    if single_step is None
-                    else _require_integer_step(single_step)
-                ),
-                step_mode="multiplicative",
-                value_wheel_requires_focus=not wheel_editing_without_focus,
-                step_wheel_requires_focus=not wheel_editing_without_focus,
-                value_select_all_on_mouse_focus=True,
-                step_select_all_on_mouse_focus=True,
-                value_width=_VALUE_FIELD_WIDTH,
-                step_width=_AUXILIARY_FIELD_WIDTH,
-            )
-        presentation = binding.view_model.presentation
-        minimum, maximum = presentation.minimum, presentation.maximum
-        decimals = get_channel_box_precision()
-        if minimum is not None and maximum is not None and minimum < maximum:
-            editor = FloatSliderSpinBox(
-                binding,
-                self,
-                minimum=minimum,
-                maximum=maximum,
-                decimals=decimals,
-                layout_order="value_slider",
-                value_select_all_on_mouse_focus=True,
-            )
-            editor.spin_box.setUnitVisible(False)
-            editor.spin_box.set_wheel_requires_focus(
-                not wheel_editing_without_focus
-            )
-            editor.spin_box.setFixedWidth(_VALUE_FIELD_WIDTH)
-            editor.slider.setFixedWidth(_AUXILIARY_FIELD_WIDTH)
-            return editor
-        # 属性名の特例を型の既定値より優先し、保存済みstepだけを上書きする
-        default, mode, increment = self._step_defaults()
-        value_editor = FloatValueStepSpinBox(
-            binding,
-            self,
-            decimals=decimals,
-            single_step=default if single_step is None else single_step,
-            step_mode=mode,
-            step_increment=increment,
-            step_show_unit=False,
-            value_wheel_requires_focus=not wheel_editing_without_focus,
-            step_wheel_requires_focus=not wheel_editing_without_focus,
-            value_select_all_on_mouse_focus=True,
-            step_select_all_on_mouse_focus=True,
-            value_width=_VALUE_FIELD_WIDTH,
-            step_width=_AUXILIARY_FIELD_WIDTH,
-        )
-        value_editor.spin_box.setUnitVisible(False)
-        return value_editor
-
-    def set_wheel_editing_without_focus(self, enabled: bool) -> None:
-        """値欄・Step欄・enumへ、未フォーカス時のホイール方針を反映する。"""
-        if type(enabled) is not bool:
-            raise TypeError("enabledにはboolを指定してください")
-        requires_focus = not enabled
-        editor = self.editor
-        if isinstance(editor, EnumComboBox):
-            editor.set_wheel_requires_focus(requires_focus)
-        elif isinstance(editor, IntValueStepSpinBox):
-            editor.spin_box.set_wheel_requires_focus(requires_focus)
-            editor.step_spin_box.set_wheel_requires_focus(requires_focus)
-        elif isinstance(editor, (FloatSliderSpinBox, IntSliderSpinBox)):
-            editor.spin_box.set_wheel_requires_focus(requires_focus)
-        elif isinstance(editor, FloatValueStepSpinBox):
-            editor.spin_box.set_wheel_requires_focus(requires_focus)
-            editor.step_spin_box.set_wheel_requires_focus(requires_focus)
-
-    def _step_defaults(self) -> tuple[float, FloatStepMode, float]:
-        """Slider以外の属性に、名前・型に応じた刻み幅を割り当てる。"""
-        if self.row.attribute.name == "radius":
-            return 0.1, "multiplicative", 1.0
-        if self.row.attribute.kind == "angle":
-            return 15.0, "additive", 15.0
-        return 1.0, "multiplicative", 1.0
-
     def default_single_step(self) -> int | float:
         """属性名と型から決まる、保存設定を適用する前のStepを返す。"""
-        return (
-            1
-            if isinstance(self.editor, IntValueStepSpinBox)
-            else self._step_defaults()[0]
-        )
+        if isinstance(self.editor, IntValueStepSpinBox):
+            return 1
+        if self.row.attribute.name == "radius":
+            return 0.1
+        return 15.0 if self.row.attribute.kind == "angle" else 1.0
 
-    def _notify_step_changed(self) -> None:
-        """現在のstepを通知し、Window側で属性ごとの設定を保持する。"""
-        if isinstance(
-            self.editor, (FloatValueStepSpinBox, IntValueStepSpinBox)
-        ):
-            self.step_changed.emit(self.editor.singleStep())
-
-    def _update_state(self) -> None:
-        """基準の接続・ロック色と、値を揃える操作の可否を更新する。"""
+    @qt.Slot()
+    def _sync_align_action(self) -> None:
+        """メニュー生成後だけ、値を揃える操作の可否を追跡する。"""
+        if self._context_menu is None:
+            return
         binding = self.row.binding
-        editable = binding.view_model.set_value_command.can_execute
-        visible_targets = tuple(
-            target
-            for target in binding.target_states
-            if target.is_available and target.input_state is not None
-        )
-        input_states: tuple[MayaPlugInputState, ...] = tuple(
-            cast(MayaPlugInputState, target.input_state)
-            for target in visible_targets
-        )
-        if input_states:
-            representative = input_states[0]
-            self.input_indicator.set_input_state(
-                "locked" if visible_targets[0].is_locked else representative
+        self._context_menu.align_action.setEnabled(
+            self.selection_count > 1
+            and binding.view_model.set_value_command.can_execute
+            and (
+                not isinstance(binding, MayaEnumPlugsBinding)
+                or binding.is_value_defined
             )
-        else:
-            self.input_indicator.set_input_state("unconnected")
-        self.name_label.setText(self.row.attribute.nice_name)
-        defined = (
-            binding.is_value_defined
-            if isinstance(binding, MayaEnumPlugsBinding)
-            else True
         )
-        can_align = self.selection_count > 1
-        self._align_enabled = editable and can_align and defined
-        if self._context_menu is not None:
-            self._context_menu.align_action.setEnabled(self._align_enabled)
 
     def _align_values(self) -> None:
         """選択属性を明示した場合だけ、表示ノードの値へ揃える。"""
@@ -1114,10 +753,7 @@ class AttributeStateRowWidget(qt.QWidget):
         self.row = row
         self.selection_count = selection_count
         self.setObjectName(f"channel_state_{row.attribute.path}")
-        self.name_label = _AttributeNameLabel(row.attribute.nice_name, self)
-        self.name_label.setAlignment(
-            qt.Qt.AlignmentFlag.AlignRight | qt.Qt.AlignmentFlag.AlignVCenter
-        )
+        self.name_label = AttributeNameLabel(row.attribute.nice_name, self)
         self.editor = qt.QWidget(self)
         self.display_buttons: dict[ChannelDisplayState, qt.QRadioButton] = {}
         self._display_group = qt.QtWidgets.QButtonGroup(self.editor)
@@ -1144,12 +780,12 @@ class AttributeStateRowWidget(qt.QWidget):
             f"{row.attribute.nice_name} ロック"
         )
         controls.addWidget(self.lock_check_box)
-        _use_row_context_menu(self.editor)
+        use_row_context_menu(self.editor)
         # 操作部品に必要な幅だけを確保し、属性名へ残りを配分する
         self.editor.setFixedWidth(controls.sizeHint().width())
         layout = qt.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(_NAME_EDITOR_SPACING)
+        layout.setSpacing(0)
         layout.addWidget(self.name_label, 1)
         layout.addWidget(self.editor)
 
@@ -2370,40 +2006,6 @@ class ChannelBoxWidget(qt.QWidget):
         finally:
             del blocker
 
-    def _request_int_value(self, key: tuple[str, str], value: int) -> bool:
-        """整数の明示入力を選択中の数値属性へ適用する。"""
-        try:
-            self.controller.apply_numeric_values(self._action_keys(key), value)
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
-            self._show_error(str(error))
-        return True
-
-    def _request_int_step(
-        self, key: tuple[str, str], editor: IntSpinBox, steps: int
-    ) -> bool:
-        """整数stepを選択中の各数値属性へ差分として適用する。"""
-        try:
-            self.controller.offset_numeric_values(
-                self._action_keys(key), editor.singleStep() * steps
-            )
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
-            self._show_error(str(error))
-        return True
-
-    def _request_int_slider_value(
-        self,
-        key: tuple[str, str],
-        editor: IntSliderSpinBox,
-        value: int,
-    ) -> bool:
-        """整数Sliderを選択数値へ適用し、拒否時は全入力方式の操作を終了する。"""
-        try:
-            self.controller.apply_numeric_values(self._action_keys(key), value)
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
-            self._show_error(str(error))
-            editor.slider.finish_edit()
-        return True
-
     def _apply_numeric_input(self, keys: object, value: float) -> None:
         """Qtの明示入力通知を受け、凍結した選択行へ一度だけ書き込む。"""
         selected = cast(tuple[tuple[str, str], ...], keys)
@@ -2412,80 +2014,32 @@ class ChannelBoxWidget(qt.QWidget):
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
             self._show_error(str(error))
 
-    def _request_numeric_value(
+    def _request_attribute_edit(
         self,
         key: tuple[str, str],
-        binding: MayaFloatPlugsBinding,
-        value: float,
-    ) -> bool:
-        """値欄の絶対値入力を、現在選択中の数値属性へ適用する。"""
-        display_value = binding.view_model.presentation.to_display(value)
-        try:
-            self.controller.apply_numeric_values(
-                self._action_keys(key), display_value
-            )
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
-            self._show_error(str(error))
-        return True
-
-    def _request_numeric_step(
-        self,
-        key: tuple[str, str],
-        editor: FloatValueStepSpinBox | FloatSliderSpinBox,
-        steps: int,
-    ) -> bool:
-        """操作元のStepによる共通増減量を、選択数値属性の現在値へ加える。"""
-        display_offset = editor.spin_box.singleStep() * steps
-        try:
-            self.controller.offset_numeric_values(
-                self._action_keys(key), display_offset
-            )
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
-            self._show_error(str(error))
-        return True
-
-    def _request_slider_value(
-        self,
-        key: tuple[str, str],
-        binding: MayaFloatPlugsBinding,
-        editor: FloatSliderSpinBox,
-        value: float,
-    ) -> bool:
-        """Slider入力を選択数値へ適用し、拒否時は連続操作を終了する。"""
-        display_value = binding.view_model.presentation.to_display(value)
-        try:
-            self.controller.apply_numeric_values(
-                self._action_keys(key), display_value
-            )
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
-            self._show_error(str(error))
-            editor.slider.setSliderDown(False)
-        return True
-
-    def _request_bool_value(self, key: tuple[str, str], value: bool) -> bool:
-        """選択中のbool属性を、操作したCheckBoxと同じ状態へ揃える。"""
-        try:
-            self.controller.apply_bool_values(self._action_keys(key), value)
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
-            self._show_error(str(error))
-        return True
-
-    def _request_enum_value(self, key: tuple[str, str], value: int) -> bool:
-        """選択中で定義が一致するenum属性を、操作した項目へ揃える。"""
+        editor: qt.QWidget,
+        edit: MayaAttributeEdit,
+    ) -> None:
+        """同じ表示値または増減量を、現在の選択に一括適用する。"""
+        value = edit.display_value
         try:
             keys = self._action_keys(key)
-            self.controller.apply_enum_values(keys, key, value)
+            if isinstance(value, bool):
+                self.controller.apply_bool_values(keys, value)
+            elif isinstance(value, str):
+                self.controller.apply_string_values(keys, value)
+            elif isinstance(editor, EnumComboBox) and isinstance(value, int):
+                self.controller.apply_enum_values(keys, key, value)
+            elif edit.relative:
+                self.controller.offset_numeric_values(keys, value)
+            else:
+                self.controller.apply_numeric_values(keys, value)
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
             self._show_error(str(error))
-        return True
-
-    def _request_string_value(self, key: tuple[str, str], value: str) -> bool:
-        """選択中のstring属性へ確定した文字列を適用する。"""
-        try:
-            self.controller.apply_string_values(self._action_keys(key), value)
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
-            self._show_error(str(error))
-        return True
+            if edit.kind == "slider" and isinstance(
+                editor, (FloatSliderSpinBox, IntSliderSpinBox)
+            ):
+                editor.slider.finish_edit()
 
     def _request_display_state(
         self, key: tuple[str, str], state: ChannelDisplayState
@@ -2534,64 +2088,19 @@ class ChannelBoxWidget(qt.QWidget):
         )
 
     def _configure_value_input(
-        self,
-        widget: AttributeRowWidget,
-        key: tuple[str, str],
-        *,
-        connect_slider_events: bool = True,
+        self, widget: AttributeRowWidget, key: tuple[str, str]
     ) -> None:
-        """既存Viewの入力を、属性選択を解釈する一括操作へ接続する。"""
+        """行の再利用時も変わらないキーと連続操作を初回だけ接続する。"""
         editor = widget.editor
-        binding = widget.row.binding
-        if isinstance(
-            editor, (FloatValueStepSpinBox, FloatSliderSpinBox)
-        ) and isinstance(binding, MayaFloatPlugsBinding):
-            editor.spin_box.setValueRequestHandler(
-                partial(self._request_numeric_value, key, binding)
+        widget.set_edit_handler(
+            partial(self._request_attribute_edit, key, editor)
+        )
+        if isinstance(editor, (FloatSliderSpinBox, IntSliderSpinBox)):
+            editor.slider.editStarted.connect(
+                partial(self._begin_slider_edit, editor)
             )
-            editor.spin_box.setStepRequestHandler(
-                partial(self._request_numeric_step, key, editor)
-            )
-            if isinstance(editor, FloatSliderSpinBox):
-                editor.slider.setValueRequestHandler(
-                    partial(self._request_slider_value, key, binding, editor)
-                )
-                if connect_slider_events:
-                    editor.slider.editStarted.connect(
-                        partial(self._begin_slider_edit, editor)
-                    )
-                    editor.slider.editFinished.connect(
-                        partial(self._finish_slider_edit, editor)
-                    )
-        elif isinstance(editor, (IntValueStepSpinBox, IntSliderSpinBox)):
-            editor.spin_box.setValueRequestHandler(
-                partial(self._request_int_value, key)
-            )
-            editor.spin_box.setStepRequestHandler(
-                partial(self._request_int_step, key, editor.spin_box)
-            )
-            if isinstance(editor, IntSliderSpinBox):
-                editor.slider.setValueRequestHandler(
-                    partial(self._request_int_slider_value, key, editor)
-                )
-                if connect_slider_events:
-                    editor.slider.editStarted.connect(
-                        partial(self._begin_slider_edit, editor)
-                    )
-                    editor.slider.editFinished.connect(
-                        partial(self._finish_slider_edit, editor)
-                    )
-        elif isinstance(editor, BoolCheckBox):
-            editor.setValueRequestHandler(
-                partial(self._request_bool_value, key)
-            )
-        elif isinstance(editor, EnumComboBox):
-            editor.setValueRequestHandler(
-                partial(self._request_enum_value, key)
-            )
-        elif isinstance(editor, StringLineEdit):
-            editor.setValueRequestHandler(
-                partial(self._request_string_value, key)
+            editor.slider.editFinished.connect(
+                partial(self._finish_slider_edit, editor)
             )
 
     def _action_keys(
@@ -3500,10 +3009,6 @@ class ChannelBoxWidget(qt.QWidget):
                     ) and previous.can_reuse(row):
                         previous.set_row(row, len(names))
                         widget = previous
-                        # 値要求は新Bindingへ差し替え、継続入力の接続は重複させない
-                        self._configure_value_input(
-                            widget, key, connect_slider_events=False
-                        )
                     else:
                         widget = AttributeRowWidget(
                             row,

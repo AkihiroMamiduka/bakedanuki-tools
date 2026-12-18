@@ -87,7 +87,8 @@ Mayaのビューポートにフォーカスを移しても、前面にあるbdCh
 読み直します。再生中に開いたときや再生中にタブを前面にしたときも、停止まで休止します。
 タイムスライダーの手動操作には通常どおり追従します。
 
-本変更に対応した `bakedanuki-util` と組み合わせて使用してください。
+値編集行は`bd_util.maya.ui.MayaAttributeRow`を使用します。toolsの更新時には
+`bakedanuki-util`もこの部品を含む版へ更新してください。保存済みのStep設定やシーンの移行は不要です。
 
 利用するutilには、複数属性用の`MayaBoolPlugsBinding` / `MayaFloatPlugsBinding`、
 `MayaIntPlugsBinding`、`MayaEnumPlugsBinding`、`MayaStringPlugsBinding`、
@@ -861,7 +862,7 @@ Pythonから`bd_channel_box.config.ATTRIBUTE_PRIORITY_PATHS`を一時的に差�
 モード切替ではWindow幅を保ち、各モードの操作欄とスクロールバーに応じて名前列の幅を調整します。
 初期サイズの指定は380×360、最小幅は340です。実際の寸法はMayaのドック領域に合わせて調整されます。
 属性名側の余白は`ui.py`の`_INITIAL_WIDTH`・`_MINIMUM_WIDTH`で調整できます。
-名前列の推奨幅は`widget.py`の`_NAME_FIELD_PREFERRED_WIDTH`（92 px）で指定します。
+名前列の推奨幅は[utilの共通ラベル](#見た目の調整箇所)で92 pxに設定しています。
 狭いパネルでは名前列を縮めて入力欄を確保します。
 長い名前は省略表示し、全文が必要な場合はWindow幅を広げて確認します。
 行数や名前の長さでWindow幅を広げず、縦スクロールバーは内容が収まらない場合だけ表示します。
@@ -1745,25 +1746,31 @@ Maya本体がviewportを交換する場合があるため、内容の親Widget�
 
 ### 見た目の調整箇所
 
-以下の定数は`bd_tools/bd_channel_box`配下で管理します。サイズは全Maya versionで共通です。
+値編集行の寸法は`bd_util/maya/ui/attribute_row.py`、属性名欄の寸法は
+`bd_util/ui/attribute_row.py`で管理します。共通部品を使う他のツールにも反映されます。
+表示・ロックの操作欄とWindowの寸法は`bd_tools/bd_channel_box`配下で調整します。
+サイズは全Maya versionで共通です。
 
 | ファイル | 定数 | 現在値 | 調整する内容 |
 | --- | --- | --- | --- |
-| `widget.py` | `_VALUE_FIELD_WIDTH` | 156 | 数値入力欄の固定幅。20文字程度を表示 |
-| `widget.py` | `_AUXILIARY_FIELD_WIDTH` | 60 | StepとSliderの共通固定幅 |
-| `widget.py` | `_FIELD_SPACING` | 6 | ValueとStep / Sliderの間隔 |
-| `widget.py` | `_EDITOR_WIDTH` | 222（上記から算出） | 値編集の入力列の幅 |
-| `widget.py` | `AttributeStateRowWidget`の操作欄 | Qtの必要幅 | 表示・ロックの各ボタンと6 px間隔の合計 |
-| `widget.py` | `_NAME_FIELD_PREFERRED_WIDTH` | 92 | 属性名列の推奨幅。長い名前は省略表示 |
+| `bd_util/maya/ui/attribute_row.py` | `_VALUE_FIELD_WIDTH` | 156 | 数値入力欄の固定幅。20文字程度を表示 |
+| `bd_util/maya/ui/attribute_row.py` | `_AUXILIARY_FIELD_WIDTH` | 60 | StepとSliderの共通固定幅 |
+| `bd_util/maya/ui/attribute_row.py` | `_FIELD_SPACING` | 6 | 値とStepまたはSliderの間隔 |
+| `bd_util/maya/ui/attribute_row.py` | `_EDITOR_WIDTH` | 222（上記から算出） | 値編集の入力列の幅 |
+| `bd_util/maya/ui/attribute_row.py` | `_INPUT_STATE_WIDTH` | 6 | 接続・ロックの色帯の幅 |
+| `bd_util/ui/attribute_row.py` | `_NAME_FIELD_PREFERRED_WIDTH` | 92 | 属性名列の推奨幅。長い名前は省略表示 |
+| `widget.py` | `_FIELD_SPACING` | 6 | 表示・ロックの各ボタンの間隔。操作欄はQtの必要幅 |
 | `ui.py` | `_INITIAL_WIDTH` | 380 | Window / workspaceControlの初期幅 |
 | `ui.py` | `_MINIMUM_WIDTH` | 340 | Window / workspaceControlの最小幅 |
 
-utilの`FloatValueStepSpinBox`のstep既定幅は68ですが、このツールでは60を明示指定しています。
+`FloatValueStepSpinBox`のStep欄の既定幅は68で、`MayaAttributeRow`では60を指定しています。
 値・補助欄の幅を変えたら、最小Window幅で入力が隠れないことも確認してください。
 属性名列は余剰幅を受け取るため、名前の推奨幅だけを下げても広いパネルの余白は減りません。
 パネル幅と初期・最小Window幅を合わせて調整します。boolは同じ入力列の左端に配置します。
 
-定数を変更した後はtoolsをreloadして`bd_channel_box`をimportし直し、`show()`で作り直します。
+定数を変更した後は`bd_tools.reload_package()`でtoolsを再読み込みします。
+util側も変更した場合は`bd_tools.reload_package(reload_util=True)`を使います。
+再読み込み後に`bd_channel_box`をimportし直し、`show()`で作り直します。
 保存済みworkspaceの幅が優先される場合は、パネルを手動で縮めるか`reset_layout()`を実行します。
 幅・配置を変更した際は`tests/maya/test_bd_channel_box.py`の配置検証も新しい仕様に合わせ、
 Sliderあり／なし、最小幅／拡大時、ドック／floatingで表示を確認してください。
