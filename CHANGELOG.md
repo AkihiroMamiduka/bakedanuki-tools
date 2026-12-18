@@ -256,6 +256,12 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の「形状」タブで複数の属性行を選び、選択中のCubeへ一括入力できます。
+  右クリックに「表示されている値に揃える」、属性行・グループの初期化、Step設定を追加しました。
+  開閉状態とStepは`bd_ctrl_shp_editor/preferences/main`に保存します。
+  `bd_util.ui.AttributeRowSelection`を含む工程4-2-4対応版の`bakedanuki-util`に更新し、
+  起動中のMayaには`bd_tools.reload_package(reload_util=True)`で反映してください。
+  既存コード・設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`の「形状」タブにAxisとOffsetの9項目を追加しました。通常版Cubeの軸と
   各面の位置を一括編集できます。Offsetは直接入力で値を揃え、値欄の上下操作で各本体の
   現在値から増減できます。ロックされた属性は除外し、Mayaの警告で理由を知らせます。

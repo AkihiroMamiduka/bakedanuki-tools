@@ -563,7 +563,7 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 - **ウィンドウ（工程3-4）**　`selected_controllers()`で確定した短名をそのまま渡します。
   ツリーの`targets_changed`は、Mayaの選択を変えない空グループや右クリックでも
   形状欄を更新します。検索条件を変えた場合も、絞り込み後の選択から表示を更新します。
-  `_shape_combo.py`は`shape_states()`で現在の本体を調べ、`preview_shape()`で各候補の
+  形状タイプと属性欄は`shape_states()`の照会結果を共有し、`_shape_combo.py`は`preview_shape()`で各候補の
   有効状態を決めます。`activated`だけを`Editor.set_shape()`へつなぎ、表示の同期では
   シーンを変更しません。左右の分割位置とホイール設定は`MayaUiStateTracker`で
   `bd_ctrl_shp_editor/preferences/main`に保存します。形状の選択値は保存しません。
@@ -591,8 +591,10 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   除外理由は`AttributeEditResult.skipped`の各項目で返し、警告の表示はtools側で扱います。
 - **`bd_util.ui.CollapsibleGroup`**　見出しの操作に応じて`content_widget`の表示を切り替えます。
   tools側でタブごとに親を分け、その直下にグループを並べて各`content_widget`に属性行を配置します。
-  工程4-2-4で各グループの`toggle_action`を固定キーで
-  `UiStateManager.register_checkable_action()`に登録します。
+  見出しのメニューにグループ単位の初期化を追加します。
+- **`bd_util.ui.AttributeRowSelection`**　属性名のラベルを表示順に受け取り、クリックや
+  ドラッグによる範囲選択と名前欄の強調表示を担当します。tools側で折りたたんだグループの
+  行を対象から外し、コントローラーやその選択順が変わったら属性選択を解除します。
 - **`bd_util.maya.ui.MayaAttributeRow`**　既存の入力部品とBindingを使い、行の表示と入力を
   担当します。bdCtrlShpEditorはutilの共通部品を直接使い、`MayaAttributeEdit.value`を
   公開単位のまま`Editor`へ渡します。bdChannelBoxの専用行やメニューには依存しません。
@@ -600,11 +602,22 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   親の`MObject`を指定順に共通操作へ渡します。`attribute_values()`は登録短名ごとに値を返し、
   通常版Cubeを一意に特定できない親も空の辞書で残します。編集可否・編集・初期化は
   utilの結果をそのまま返します。`Group`を直接指定すると検索に関係なく有効な配下全体が対象です。
-- **ウィンドウ（工程4-2-3）**　`window.selected_controllers()`の末尾を表示の代表にします。
+- **ウィンドウ**　`window.selected_controllers()`の末尾を表示の代表にします。
   形状タイプは選択全体を示し、代表の本体が通常版Cubeで一意に決まるときだけ属性欄を表示します。
   ツリーでグループの一部を選んだ場合も、選択中の短名だけを`Editor.set_attributes()`に渡します。
   各入力を1回の呼び出しにまとめ、Offsetの値欄の上下操作とホイールによる増減は`relative=True`で渡します。
-  展開状態とStepは選択を切り替えても維持し、工程4-2-4から個人設定に保存します。
+- **[複数行の編集と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)**
+  選択中の行から入力したときは、型・単位・enum定義が一致する選択行に同じ値や増減量を渡します。
+  「表示されている値に揃える」では代表の選択属性を行ごとに丸めずに取得します。
+  「初期値に戻す」では、右クリックした場所に応じて選択行またはグループ全体の属性名を
+  `Editor.reset_attributes()`へ渡します。
+
+**個人設定**　`bd_ctrl_shp_editor/preferences/main`でグループの`toggle_action`を
+`UiStateManager.register_checkable_action()`に、`FloatStepProfile`を
+`register_float_step_profile()`に登録します。開閉状態のキーは`shape_axis_expanded`と
+`shape_offset_expanded`、表示単位でのStepのキーは`attribute_steps`です。
+Stepは属性パスと単位種別の組で識別し、初期値に戻した項目は保存対象から外します。
+属性選択は保存しません。Step設定の変更・初期化ではシーンへの書き込みもUndo履歴の追加も行いません。
 
 **監視と編集対象**　属性欄で常時監視するのは代表の値・ロック・入力接続です。
 他の本体の編集可否は操作時に該当属性ごとに確認し、全コントローラーの77項目を常時監視する

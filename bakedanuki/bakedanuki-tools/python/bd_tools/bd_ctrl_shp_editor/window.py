@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from enum import Enum
-from typing import cast
+from typing import Literal, cast
 
 from maya.api import OpenMaya as om
 
@@ -211,7 +211,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.shape_attributes.set_wheel_editing_without_focus
         )
         self.shape_combo.activated.connect(self._apply_shape)
-        self.shape_attributes.edit_requested.connect(self._apply_attribute)
+        self.shape_attributes.edit_requested.connect(self._apply_attributes)
         self.namespace_combo.opening.connect(self.refresh)
         self.namespace_combo.currentIndexChanged.connect(
             self._switch_namespace
@@ -239,7 +239,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             self._watch_scene()
             self.refresh()
-            # ドックの配置完了後に左右の幅と入力設定だけを復元する
+            # コントローラーの登録とは独立して、配置と個人設定を復元する
             self.ui_state = create_ui_state_manager(
                 "bd_ctrl_shp_editor/preferences/main"
             )
@@ -247,6 +247,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.ui_state.register_checkable_action(
                 "wheel_editing_without_focus", self.wheel_editing_action
             )
+            self.shape_attributes.register_settings(self.ui_state)
             self.ui_state_tracker = MayaUiStateTracker.for_dockable(
                 self.ui_state, self
             )
@@ -581,23 +582,42 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.shape_attributes.clear_selection()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
-    def _apply_attribute(self, name: str, edit: MayaAttributeEdit) -> None:
-        """各対象の検証と一括UndoをEditorへ委ね、除外した理由を知らせる。"""
-        names = self.shape_attributes.controller_names
-        if self.is_disposed or not names:
+    def _apply_attributes(
+        self,
+        attributes: tuple[str, ...],
+        edit: MayaAttributeEdit | Literal["align", "reset"],
+    ) -> None:
+        """全行・全本体をEditorでまとめて検証し、一度のUndoで変更する。"""
+        panel = self.shape_attributes
+        names = panel.controller_names
+        if self.is_disposed or not names or not attributes:
             return
-        binding = self.shape_attributes.rows[name].binding
+        binding = panel.rows[attributes[0]].binding
         # 同じイベント内に選択や本体が変わったら、古い入力を持ち越さない
         if self._timer.isActive():
             self._flush_updates()
         if binding.is_disposed or names != self.selected_controllers():
             return
         try:
-            if isinstance(edit.value, str):
-                raise TypeError("文字列は形状属性に指定できません")
-            result = self.editor.set_attributes(
-                *names, values={name: edit.value}, relative=edit.relative
-            )
+            if edit == "reset":
+                result = self.editor.reset_attributes(*names, names=attributes)
+            elif edit == "align":
+                # 桁数で丸めた入力欄を経由せず、各行を代表の実値に揃える
+                current = self.editor.attribute_values(
+                    names[-1], names=attributes
+                )
+                values = current.get(names[-1])
+                if not values:
+                    return
+                result = self.editor.set_attributes(*names, values=values)
+            else:
+                if isinstance(edit.value, str):
+                    raise TypeError("文字列は形状属性に指定できません")
+                result = self.editor.set_attributes(
+                    *names,
+                    values={name: edit.value for name in attributes},
+                    relative=edit.relative,
+                )
             if result.skipped:
                 details = "\n".join(
                     f"{item.controller_name}.{item.name}  {item.reason}"
@@ -606,8 +626,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 om.MGlobal.displayWarning(
                     f"[bdCtrlShpEditor] 編集対象から除外しました。\n{details}"
                 )
-            if not binding.is_disposed:
-                binding.refresh()
+            for name in attributes:
+                target = panel.rows[name].binding
+                if not target.is_disposed:
+                    target.refresh()
         except (ValueError, RuntimeError, TypeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 

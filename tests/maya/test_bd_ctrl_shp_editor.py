@@ -1163,7 +1163,7 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
 def test_shape_tab_layout_and_preferences(
     window: CtrlShpEditorWindow, close_from_qt: bool
 ) -> None:
-    """形状欄を右側に置き、分割位置と設定メニューの選択だけを復元する。"""
+    """形状欄を右側に置き、分割位置と設定メニューの選択を復元する。"""
     splitter = window.splitter
     assert splitter.orientation() == qt.Qt.Orientation.Horizontal
     assert not splitter.childrenCollapsible()
@@ -1934,6 +1934,329 @@ def test_shape_attributes_edit_only_filtered_group_selection(
     _assert_synced(window, "L_shoulder", "L_hand")
     assert window.search_edit.text() == "L_"
     assert not window.show_controllers_check.isChecked()
+
+
+def _click_attribute(
+    window: CtrlShpEditorWindow,
+    name: str,
+    modifiers: qt.Qt.KeyboardModifier = qt.Qt.KeyboardModifier.NoModifier,
+) -> None:
+    """属性名の中央に左ボタンの押下・解放を送る。"""
+    label = window.shape_attributes.rows[name].name_label
+    assert label.isVisible()
+    point = label.rect().center()
+    left = qt.Qt.MouseButton.LeftButton
+    for kind, buttons in (
+        (qt.QEvent.Type.MouseButtonPress, left),
+        (qt.QEvent.Type.MouseButtonRelease, qt.Qt.MouseButton.NoButton),
+    ):
+        event = qt.QtGui.QMouseEvent(
+            kind,
+            qt.QPointF(point),
+            qt.QPointF(label.mapToGlobal(point)),
+            left,
+            buttons,
+            modifiers,
+        )
+        qt.QApplication.sendEvent(label, event)
+    _events()
+
+
+def _attribute_action(menu: qt.QMenu, label: str) -> qt.QAction:
+    """属性行または見出しのメニュー直下から指定項目を取得する。"""
+    return next(item for item in menu.actions() if item.text() == label)
+
+
+def test_shape_attribute_actions_bulk_offset_edits(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """複数行と複数本体の差を保つ増減、絶対値入力、選択外の単独編集を検証する。"""
+    _select_cubes(window)
+    editor = window.editor
+    panel = window.shape_attributes
+    names = ("offset1P", "offset1N")
+    editor.set_attributes("arm", values={"offset1P": 1, "offset1N": 2})
+    editor.set_attributes("hand", values={"offset1P": 3, "offset1N": 4})
+    _events()
+    offset = _offset_editor(window)
+    offset.setSingleStep(0.25)
+    cmds.flushUndo()
+    _click_attribute(window, "offset1P")
+    _click_attribute(window, "offset1N", _SHIFT)
+    assert panel.selection.selected_names() == names
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _assert_synced(window, "arm", "hand")
+
+    # 操作元のStepを使い、行ごと・本体ごとの元の値から増やす
+    offset.spin_box.stepBy(1)
+    _events()
+    assert editor.attribute_values("arm", "hand", names=names) == {
+        "arm": {"offset1P": 1.25, "offset1N": 2.25},
+        "hand": {"offset1P": 3.25, "offset1N": 4.25},
+    }
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert panel.selection.selected_names() == names
+    assert editor.attribute_values("arm", "hand", names=names) == {
+        "arm": {"offset1P": 1, "offset1N": 2},
+        "hand": {"offset1P": 3, "offset1N": 4},
+    }
+
+    # 選択行からの直接入力だけを一括適用し、未選択の行は単独で編集する
+    offset.spin_box.setValue(5)
+    other = panel.rows["offset2P"].editor
+    assert isinstance(other, FloatValueStepSpinBox)
+    other.spin_box.setValue(6)
+    _events()
+    expected = {"offset1P": 5, "offset1N": 5, "offset2P": 6}
+    assert editor.attribute_values("arm", "hand", names=expected) == {
+        "arm": expected,
+        "hand": expected,
+    }
+
+
+def test_shape_attribute_actions_only_explicit_retyping_aligns_rows(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """未編集のEnterと同じ表示値の再入力を区別し、1回だけ書き込む。"""
+    _select_cubes(window)
+    window.editor.set_attributes("hand", values={"offset1P": 2.0})
+    _events()
+    _click_attribute(window, "offset1P")
+    _click_attribute(window, "offset1N", _SHIFT)
+    spin = _offset_editor(window).spin_box
+    spin.setFocus()
+    spin.selectAll()
+    cmds.flushUndo()
+    _press(spin, qt.Qt.Key.Key_Return)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 同じ数値ではQtがvalueChangedを通知しないためキー入力から確認する
+    spin.selectAll()
+    qt.QApplication.sendEvent(
+        spin,
+        qt.QtGui.QKeyEvent(
+            qt.QEvent.Type.KeyPress,
+            qt.Qt.Key.Key_2,
+            qt.Qt.KeyboardModifier.NoModifier,
+            "2",
+        ),
+    )
+    _press(spin, qt.Qt.Key.Key_Return)
+    assert cmds.getAttr("handBDMainShape.offset1N") == 2
+    assert cmds.getAttr("armBDMainShape.offset1P") == 2
+    cmds.undo()
+    _events()
+    assert cmds.getAttr("handBDMainShape.offset1N") == 0.5
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_shape_attribute_actions_match_types_and_remove_hidden_rows(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """異なる型の選択を保ち、同じ定義のenumだけを連動させる。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    _click_attribute(window, "axis1")
+    _click_attribute(window, "offset1P", _SHIFT)
+    names = ("axis1", "axis2", "axisSwap", "offset1P")
+    assert panel.selection.selected_names() == names
+    axis = panel.rows["axis1"].editor
+    assert isinstance(axis, EnumComboBox)
+    axis.setCurrentIndex(4)
+    _events()
+    for node in ("arm", "hand"):
+        values = window.editor.attribute_values(node, names=names)[node]
+        assert values == {
+            "axis1": 4,
+            "axis2": 4,
+            "axisSwap": False,
+            "offset1P": 0.5,
+        }
+
+    # 折りたたんだ部分を選択から外し、親の変更時は全選択を解除する
+    panel.groups["Axis"].set_expanded(False)
+    _events()
+    assert panel.selection.selected_names() == ("offset1P",)
+    cmds.select("hand", replace=True)
+    _events()
+    assert panel.selection.selected_names() == ()
+
+
+def test_shape_attribute_actions_align_each_unrounded_value(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択した各行をそれぞれの代表の実値に揃え、一度のUndoで戻す。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    editor = window.editor
+    values = {"offset1P": 1.23456789, "offset3N": 2.34567891}
+    editor.set_attributes("hand", values=values)
+    _events()
+    _click_attribute(window, "offset1P")
+    _click_attribute(window, "offset3N", _CTRL)
+    menu = panel.create_row_menu("offset1P")
+    assert panel.selection.selected_names() == tuple(values)
+    align = _attribute_action(menu, "表示されている値に揃える")
+    assert align.isEnabled()
+    cmds.flushUndo()
+    align.trigger()
+    _events()
+    assert editor.attribute_values("arm", "hand", names=values) == {
+        "arm": values,
+        "hand": values,
+    }
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.attribute_values("arm", names=values)["arm"] == {
+        "offset1P": 0.5,
+        "offset3N": 0.5,
+    }
+
+
+def test_shape_attribute_actions_row_and_group_defaults(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """未選択行の右クリックは単独選択とし、見出しの初期化はその区画に限る。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    editor = window.editor
+    values = {"axis1": 4, "axis2": 0, "axisSwap": True, "offset1P": 3}
+    editor.set_attributes("arm", "hand", values=values)
+    cmds.setAttr("armBDMainShape.axis2", lock=True)
+    _events()
+    _click_attribute(window, "axis1")
+    menu = panel.create_row_menu("offset1P")
+    assert panel.selection.selected_names() == ("offset1P",)
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    for node in ("arm", "hand"):
+        assert editor.attribute_values(node, names=values)[node] == {
+            **values,
+            "offset1P": 0.5,
+        }
+    cmds.undo()
+    _events()
+
+    # 見出しからの一括初期化でも、ロックされた属性だけを除外する
+    group_menu = panel.groups["Axis"].create_context_menu()
+    _attribute_action(group_menu, "初期値に戻す").trigger()
+    _events()
+    expected = {"axis1": 0, "axis2": 2, "axisSwap": False, "offset1P": 3}
+    assert editor.attribute_values("arm", "hand", names=values) == {
+        "arm": {**expected, "axis2": 0},
+        "hand": expected,
+    }
+    assert cmds.getAttr("armBDMainShape.axis2", lock=True)
+    cmds.undo()
+    _events()
+    assert editor.attribute_values("arm", "hand", names=values) == {
+        "arm": values,
+        "hand": values,
+    }
+
+
+@pytest.mark.parametrize("change_controller", (True, False))
+def test_shape_attribute_actions_ignore_stale_menu(
+    window: CtrlShpEditorWindow, change_controller: bool
+) -> None:
+    """メニューを開いた後に代表や属性選択が変われば、古い操作を適用しない。"""
+    _select_cubes(window)
+    values = {"offset1P": 3, "offset1N": 4}
+    window.editor.set_attributes("arm", "hand", values=values)
+    _events()
+    menu = window.shape_attributes.create_row_menu("offset1P")
+    reset = _attribute_action(menu, "初期値に戻す")
+    assert reset.isEnabled()
+    if change_controller:
+        cmds.select("arm", replace=True)
+    else:
+        _click_attribute(window, "offset1N")
+    _events()
+    if qt.isValid(reset):
+        reset.trigger()
+        _events()
+    assert window.editor.attribute_values("arm", "hand", names=values) == {
+        "arm": values,
+        "hand": values,
+    }
+
+
+def test_shape_attribute_actions_share_and_reset_steps(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択中の距離欄だけでStepを共有し、値やUndoに触れずに初期化する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    first = _offset_editor(window)
+    second = panel.rows["offset1N"].editor
+    other = panel.rows["offset2P"].editor
+    assert isinstance(second, FloatValueStepSpinBox)
+    assert isinstance(other, FloatValueStepSpinBox)
+    cmds.flushUndo()
+    _click_attribute(window, "axisSwap")
+    _click_attribute(window, "offset1N", _SHIFT)
+    first.step_spin_box.setValue(0.25)
+    other.setSingleStep(0.1)
+    assert first.singleStep() == second.singleStep() == 0.25
+    assert len(panel.step_profile.entries) == 3
+
+    def step_menu(name: str) -> qt.QMenu:
+        """選択済みの属性行からStep設定だけを取り出す。"""
+        menu = panel.create_row_menu(name)
+        steps = _attribute_action(menu, "Step設定").menu()
+        assert isinstance(steps, qt.QMenu)
+        return steps
+
+    # boolを含む選択でも数値行のStepをまとめて戻せる
+    selected = "初期値に戻す: 選択属性"
+    all_steps = "初期値に戻す: 全ての属性"
+    _attribute_action(step_menu("axisSwap"), selected).trigger()
+    assert first.singleStep() == second.singleStep() == 1
+    assert other.singleStep() == 0.1
+    assert not _attribute_action(step_menu("offset1P"), selected).isEnabled()
+    panel.groups["Offset"].set_expanded(False)
+    _attribute_action(step_menu("axisSwap"), all_steps).trigger()
+    assert other.singleStep() == 1
+    assert not panel.step_profile.entries
+    assert not _attribute_action(step_menu("axisSwap"), all_steps).isEnabled()
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_shape_attribute_actions_restore_steps_and_groups(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """行のない時点で設定を復元し、次に作る行へ展開状態とStepだけを渡す。"""
+    _select_cubes(window)
+    _click_attribute(window, "offset1P")
+    _offset_editor(window).setSingleStep(0.125)
+    window.shape_attributes.groups["Axis"].set_expanded(False)
+    window.dock_closed.emit()
+
+    reopened = CtrlShpEditorWindow()
+    try:
+        qt.QWidget.setVisible(reopened, True)
+        reopened.dock_attached.emit()
+        _events()
+        panel = reopened.shape_attributes
+        assert panel.isHidden() and not panel.rows
+        assert not panel.groups["Axis"].is_expanded()
+        assert panel.groups["Offset"].is_expanded()
+        reopened.editor.add_controllers("arm")
+        cmds.select("arm", replace=True)
+        reopened.refresh()
+        _events()
+        assert not panel.selection.selected_names()
+        assert _offset_editor(reopened).singleStep() == 0.125
+        _offset_editor(reopened).setSingleStep(1)
+        assert not panel.step_profile.entries
+    finally:
+        reopened.dock_closed.emit()
+        reopened.deleteLater()
+        _events()
 
 
 def test_tree_selection_sync(window: CtrlShpEditorWindow) -> None:
