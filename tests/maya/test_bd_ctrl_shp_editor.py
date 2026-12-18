@@ -1684,22 +1684,38 @@ def test_shape_attributes_layout_and_axis_edits(
     window.wheel_editing_action.setChecked(True)
     _select_cubes(window)
     panel = window.shape_attributes
-    assert tuple(panel.groups) == ("Axis", "Offset")
-    assert tuple(panel.rows) == (
-        "axis1",
-        "axis2",
-        "axisSwap",
-        "offset1P",
-        "offset1N",
-        "offset2P",
-        "offset2N",
-        "offset3P",
-        "offset3N",
+    groups = tuple(
+        group
+        for group in ctrl_shp.attribute_groups("Cube")
+        if group.category == "shape"
     )
-    for name, row in panel.rows.items():
-        group = panel.groups["Axis" if name.startswith("axis") else "Offset"]
-        assert group.content_widget.isAncestorOf(row)
-        assert row.editor.height() == maya_standard_control_height(row)
+    assert tuple(panel.groups) == tuple(group.name for group in groups)
+    assert tuple(
+        box.toggle_action.text() for box in panel.groups.values()
+    ) == (
+        "Axis",
+        "Offset",
+        "Scale",
+        "Fin",
+        "Part",
+        "Wide",
+        "Guide Line",
+        "Offset Line",
+        "Transform",
+    )
+    assert len(panel.rows) == 59
+    assert tuple(panel.rows) == tuple(
+        attr.name for group in groups for attr in group.attributes
+    )
+    for group in groups:
+        layout = panel.groups[group.name].content_widget.layout()
+        assert isinstance(layout, qt.QVBoxLayout)
+        for index, attr in enumerate(group.attributes):
+            row = panel.rows[attr.name]
+            assert layout.indexOf(row) == index
+            if row.isVisible():
+                assert row.editor.height() == maya_standard_control_height(row)
+
     axis = panel.rows["axis1"].editor
     other = panel.rows["axis2"].editor
     swap = panel.rows["axisSwap"].editor
@@ -1965,6 +1981,237 @@ def _click_attribute(
 def _attribute_action(menu: qt.QMenu, label: str) -> qt.QAction:
     """属性行または見出しのメニュー直下から指定項目を取得する。"""
     return next(item for item in menu.actions() if item.text() == label)
+
+
+@pytest.mark.parametrize(
+    ("switch", "detail"),
+    (("fin", "finScaleW"), ("part", "partOffset"), ("wide", "wideWidth")),
+)
+def test_shape_groups_toggle_details(
+    window: CtrlShpEditorWindow, switch: str, detail: str
+) -> None:
+    """チェックで詳細の編集可否を即時に変え、無効化した行だけ選択から外す。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    control = panel.rows[switch].editor
+    assert isinstance(control, BoolCheckBox) and control.isEnabled()
+    row = panel.rows[detail]
+    assert row.isVisible() and not row.isEnabled()
+    control.click()
+    assert row.isEnabled()
+    assert cmds.getAttr(f"armBDMainShape.{switch}")
+    assert cmds.getAttr(f"handBDMainShape.{switch}")
+
+    # OFFに戻しても詳細値と他グループの選択を維持する
+    field = row.editor
+    assert isinstance(field, FloatValueStepSpinBox)
+    field.spin_box.setValue(2.5)
+    _click_attribute(window, "offset1P")
+    _click_attribute(window, detail, _CTRL)
+    assert panel.selection.selected_names() == ("offset1P", detail)
+    control.click()
+    assert control.isEnabled() and not row.isEnabled()
+    assert panel.selection.selected_names() == ("offset1P",)
+    cmds.undo()
+    _events()
+    assert row.isEnabled() and field.spin_box.value() == 2.5
+    cmds.redo()
+    _events()
+    assert not row.isEnabled()
+    assert cmds.getAttr(f"handBDMainShape.{detail}") == 2.5
+
+
+def test_shape_groups_follow_representative_part_type(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表の種類で両端用の行を切り替え、非代表のOFFの本体にも値を渡す。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    rows = panel.rows
+    main = rows["partMainSize"]
+    sub = rows["partSubSize"]
+    assert {name for name, row in rows.items() if row.isHidden()} == {
+        "partMainSize",
+        "partSubSize",
+    }
+    _set_scalar("handBDMainShape.part", True)
+    _events()
+    kind = rows["partType"].editor
+    assert isinstance(kind, EnumComboBox) and kind.isEnabled()
+    assert kind.currentText() == "AtEnd" and main.isHidden()
+    kind.setCurrentIndex(kind.findText("AtEnds"))
+    assert main.isVisible() and sub.isVisible()
+    size = main.editor
+    assert isinstance(size, FloatValueStepSpinBox)
+    size.spin_box.setValue(3.5)
+    assert not cmds.getAttr("armBDMainShape.part")
+    assert cmds.getAttr("armBDMainShape.partMainSize") == 3.5
+
+    # Maya側の変更でも非表示になった行だけを選択から外す
+    _click_attribute(window, "partSize")
+    _click_attribute(window, "partSubSize", _SHIFT)
+    assert panel.selection.selected_names() == (
+        "partSize",
+        "partMainSize",
+        "partSubSize",
+    )
+    _set_scalar("handBDMainShape.partType", 0)
+    _events()
+    assert main.isHidden() and sub.isHidden()
+    assert panel.selection.selected_names() == ("partSize",)
+    cmds.undo()
+    _events()
+    assert main.isVisible() and sub.isVisible()
+    assert size.spin_box.value() == 3.5
+
+    # 同じ2本の選択順だけを変えると、OFFかつAtEndsの代表へ切り替わる
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert main.isVisible() and not main.isEnabled()
+    assert not kind.isEnabled()
+    assert rows["part"].isEnabled()
+
+
+def test_shape_groups_reset_includes_inactive_part_details(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """見出しからの初期化は、OFFで非表示の属性も含めて一度で取り消せる。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    values = {"partShape": 2, "partMainSize": 3, "partSubSize": 4, "size": 5}
+    window.editor.set_attributes("arm", "hand", values=values)
+    _events()
+    assert panel.rows["partMainSize"].isHidden()
+    assert not panel.rows["partShape"].isEnabled()
+    menu = panel.groups["Part"].create_context_menu()
+    cmds.flushUndo()
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    result = window.editor.attribute_values("arm", "hand", names=values)
+    defaults = {
+        "partShape": 0,
+        "partMainSize": 1,
+        "partSubSize": 0.5,
+        "size": 5,
+    }
+    assert result == {"arm": defaults, "hand": defaults}
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert window.editor.attribute_values("arm", "hand", names=values) == {
+        "arm": values,
+        "hand": values,
+    }
+
+
+def test_shape_groups_transform_and_scale_units(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """複合属性と単体の数値を単位別に編集し、角度はMayaの表示単位で扱う。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    names = ("scale1P2", "geoOffsetY", "geoRotateX", "axisRotate2", "size")
+    for index, name in enumerate(names):
+        if index:
+            _click_attribute(window, name, _CTRL)
+        else:
+            _click_attribute(window, name)
+    assert panel.selection.selected_names() == names
+    scale = panel.rows["scale1P2"].editor
+    rotation = panel.rows["geoRotateX"].editor
+    assert isinstance(scale, FloatValueStepSpinBox)
+    assert isinstance(rotation, FloatValueStepSpinBox)
+    scale.spin_box.setValue(2.25)
+    rotation.spin_box.stepBy(1)
+    _events()
+    for ctrl in ("arm", "hand"):
+        shape = ctrl + "BDMainShape"
+        assert cmds.getAttr(shape + ".scale1P2") == 2.25
+        assert cmds.getAttr(shape + ".size") == 2.25
+        assert cmds.getAttr(shape + ".geoOffsetY") == 0
+        assert abs(cmds.getAttr(shape + ".geoRotateX") - 15) < 1e-8
+        assert abs(cmds.getAttr(shape + ".axisRotate2") - 15) < 1e-8
+
+    # 同じ2行をラジアンで編集し、1回のUndoで全本体の両方の角度を戻す
+    original = str(cmds.currentUnit(query=True, angle=True))
+    try:
+        cmds.currentUnit(angle="rad")
+        _events()
+        assert rotation.singleStep() == 15
+        rotation.spin_box.setValue(1.0)
+        _events()
+        assert cmds.getAttr("handBDMainShape.axisRotate2") == 1.0
+        assert cmds.getAttr("armBDMainShape.geoRotateX") == 1.0
+        cmds.undo()
+        _events()
+    finally:
+        cmds.currentUnit(angle=original)
+        _events()
+    assert rotation.spin_box.value() == 15
+    assert abs(cmds.getAttr("armBDMainShape.axisRotate2") - 15) < 1e-8
+
+
+def test_shape_groups_reset_steps_by_unit(window: CtrlShpEditorWindow) -> None:
+    """Stepは単位をまたいで共有し、初期化では角度と他の数値を区別する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    _click_attribute(window, "geoOffsetX")
+    _click_attribute(window, "geoRotateZ", _CTRL)
+    _click_attribute(window, "geoScaleY", _CTRL)
+    offset = panel.rows["geoOffsetX"].editor
+    angle = panel.rows["geoRotateZ"].editor
+    scale = panel.rows["geoScaleY"].editor
+    assert isinstance(offset, FloatValueStepSpinBox)
+    assert isinstance(angle, FloatValueStepSpinBox)
+    assert isinstance(scale, FloatValueStepSpinBox)
+    cmds.flushUndo()
+    angle.setSingleStep(2.0)
+    assert offset.singleStep() == angle.singleStep() == scale.singleStep() == 2
+    assert len(panel.step_profile.entries) == 3
+    offset.setSingleStep(1.0)
+    assert len(panel.step_profile.entries) == 1
+    entry = panel.step_profile.entries[0]
+    assert (entry.key, entry.unit_kind) == ("geoRotate.geoRotateZ", "angle")
+
+    menu = panel.create_row_menu("geoScaleY")
+    steps = _attribute_action(menu, "Step設定").menu()
+    assert isinstance(steps, qt.QMenu)
+    _attribute_action(steps, "初期値に戻す: 選択属性").trigger()
+    assert not panel.step_profile.entries
+    assert angle.singleStep() == 15
+    assert offset.singleStep() == scale.singleStep() == 1
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_shape_groups_lines_and_layout(window: CtrlShpEditorWindow) -> None:
+    """補助線の2行を一括編集し、末尾の軸名とStepが標準幅で見えることを確認する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    _click_attribute(window, "guideLine")
+    _click_attribute(window, "offsetLine", _SHIFT)
+    guide = panel.rows["guideLine"].editor
+    assert isinstance(guide, BoolCheckBox)
+    guide.click()
+    _events()
+    assert cmds.getAttr("armBDMainShape.guideLine")
+    assert cmds.getAttr("handBDMainShape.offsetLine")
+    assert not cmds.getAttr("armBDMainShape.wide")
+    cmds.undo()
+    _events()
+    assert not guide.isChecked()
+    assert not cmds.getAttr("handBDMainShape.offsetLine")
+
+    # 既定の分割位置でも長い名前と入力列を同時に読める
+    assert panel.verticalScrollBar().maximum() > 0
+    assert panel.horizontalScrollBar().maximum() == 0
+    for name in ("geoRotateX", "axisScale3", "scale3N1"):
+        row = panel.rows[name]
+        label = row.name_label
+        assert (
+            label.contentsRect().width()
+            >= label.fontMetrics().horizontalAdvance(label.text())
+        )
+        assert row.editor.x() == panel.rows["axis1"].editor.x()
 
 
 def test_shape_attribute_actions_bulk_offset_edits(

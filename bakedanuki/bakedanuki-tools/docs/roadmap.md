@@ -508,8 +508,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **4-2-4. [属性行の複数選択と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)（tools・util）**
     `bd_util.ui.AttributeRowSelection`による複数選択、複数行への一括入力、
     「表示されている値に揃える」、属性行・グループの初期化、Stepと開閉状態の保存・復元に対応。
-  - [ ] **4-3. 形状タブの残り7区画（tools）**　ScaleからTransformまでをChannel Box順に追加し、
-    設定に応じた無効化と非表示を確認する。
+  - [x] **4-3. [形状タブの残り7区画](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)（tools）**
+    ScaleからTransformまでをChannel Box順に追加。通常版Cubeの形状9グループ59項目を編集でき、
+    代表の設定によってFin・Part・Wideの詳細行の有効状態と表示を切り替える。
   - [ ] **4-4. 描画タブ（tools）**　TemplateとDrawを追加し、Line／Fill切り替え時の表示と値の維持を確認する。
   - [ ] **4-5. [カラータブ](bd_ctrl_shp_editor.md#工程4-5-カラータブ)（tools・util）**
     カラーモードの選択、インデックスのパレット、RGBの色見本・カラーピッカーと数値編集を用意する。

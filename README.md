@@ -223,8 +223,11 @@ Ctrlクリックで個別の行や子グループを外せます。右クリッ�
 `None`で本体を削除します。親や登録は維持され、各操作はまとめてUndoできます。
 Mayaでシェイプを追加・削除したり、親を変更したりすると、選び直さずに形状表示が更新されます。
 
-形状タイプの下にある[AxisとOffset](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-2-3-axisとoffsetのui)で、
-通常版Cubeの軸と各面の位置を調整できます。複数選択時は最後に選んだコントローラーの値を表示します。
+通常版Cubeでは、形状タイプの下に[9グループ、59項目の形状設定](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)があります。
+例えばTransformの`geoScaleX`で、親のtransformやjointを変えずにシェイプをX方向へ拡縮できます。
+複数選択時は最後に選んだコントローラーの値を表示します。
+Fin・Part・Wideの詳細を調整するときは、各グループ先頭のチェックをONにしてください。
+
 属性名をCtrlクリックやドラッグで[複数選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)できます。
 例えばOffsetを2行選んで数値を入力すると、各Cubeの両方の面が同じ値になります。値欄の上下ボタンを
 押すと、各面の現在値から操作した行のStep分だけ増減します。選択した行を右クリックすると、

@@ -580,7 +580,7 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 [工程4-1-3](bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)までに、utilと
 `Editor`からの照会・一括編集に対応しました。[工程4-2-1](bd_ctrl_shp_editor.md#工程4-2-1-折りたたみ可能なグループ)と
 [工程4-2-2](bd_ctrl_shp_editor.md#工程4-2-2-属性編集行の共通部品)で用意した共通部品を、
-形状タブの[AxisとOffset](bd_ctrl_shp_editor.md#工程4-2-3-axisとoffsetのui)に組み込みました。
+形状タブの[9グループ59項目](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)で使います。
 
 - **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
@@ -593,8 +593,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   tools側でタブごとに親を分け、その直下にグループを並べて各`content_widget`に属性行を配置します。
   見出しのメニューにグループ単位の初期化を追加します。
 - **`bd_util.ui.AttributeRowSelection`**　属性名のラベルを表示順に受け取り、クリックや
-  ドラッグによる範囲選択と名前欄の強調表示を担当します。tools側で折りたたんだグループの
-  行を対象から外し、コントローラーやその選択順が変わったら属性選択を解除します。
+  ドラッグによる範囲選択と名前欄の強調表示を担当します。tools側で折りたたんだグループの配下と
+  設定によって無効・非表示になった行を対象から外し、コントローラーやその選択順が変わったら属性選択を解除します。
 - **`bd_util.maya.ui.MayaAttributeRow`**　既存の入力部品とBindingを使い、行の表示と入力を
   担当します。bdCtrlShpEditorはutilの共通部品を直接使い、`MayaAttributeEdit.value`を
   公開単位のまま`Editor`へ渡します。bdChannelBoxの専用行やメニューには依存しません。
@@ -605,18 +605,23 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 - **ウィンドウ**　`window.selected_controllers()`の末尾を表示の代表にします。
   形状タイプは選択全体を示し、代表の本体が通常版Cubeで一意に決まるときだけ属性欄を表示します。
   ツリーでグループの一部を選んだ場合も、選択中の短名だけを`Editor.set_attributes()`に渡します。
-  各入力を1回の呼び出しにまとめ、Offsetの値欄の上下操作とホイールによる増減は`relative=True`で渡します。
+  各入力を1回の呼び出しにまとめ、数値欄の上下操作とホイールによる増減は`relative=True`で渡します。
+- **形状タブ**　`ctrl_shp.attribute_groups("Cube")`のうち`category`が`"shape"`の定義だけを順に使います。
+  表示名が「Guide Line」と「Offset Line」のグループも、内部では`GuideLine`と`OffsetLine`で識別します。
+  代表の`fin`・`part`・`wide`で詳細行の有効状態を、`partType`で`partMainSize`と`partSubSize`の表示を
+  切り替えます。他の本体で同じ行が無効・非表示になる設定でも、互換性があり編集可能なら値を適用します。
 - **[複数行の編集と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)**
   選択中の行から入力したときは、型・単位・enum定義が一致する選択行に同じ値や増減量を渡します。
   「表示されている値に揃える」では代表の選択属性を行ごとに丸めずに取得します。
   「初期値に戻す」では、右クリックした場所に応じて選択行またはグループ全体の属性名を
-  `Editor.reset_attributes()`へ渡します。
+  `Editor.reset_attributes()`へ渡します。グループ全体の初期化には無効・非表示の行も含めます。
 
 **個人設定**　`bd_ctrl_shp_editor/preferences/main`でグループの`toggle_action`を
 `UiStateManager.register_checkable_action()`に、`FloatStepProfile`を
-`register_float_step_profile()`に登録します。開閉状態のキーは`shape_axis_expanded`と
-`shape_offset_expanded`、表示単位でのStepのキーは`attribute_steps`です。
-Stepは属性パスと単位種別の組で識別し、初期値に戻した項目は保存対象から外します。
+`register_float_step_profile()`に登録します。開閉状態は`shape_<グループ内部名の小文字>_expanded`
+（例 `shape_guideline_expanded`）、表示単位でのStepは`attribute_steps`に保存します。
+Stepは属性パスと単位種別の組で識別し、初期値（角度15、その他1）に戻した項目は保存対象から外します。
+Stepの一括変更では、選択中のStep欄に単位種別をまたいで同じ表示数値を設定します。
 属性選択は保存しません。Step設定の変更・初期化ではシーンへの書き込みもUndo履歴の追加も行いません。
 
 **監視と編集対象**　属性欄で常時監視するのは代表の値・ロック・入力接続です。

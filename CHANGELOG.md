@@ -256,6 +256,11 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の「形状」タブにScale、Fin、Part、Wide、Guide Line、Offset Line、
+  Transformを追加し、通常版Cubeの9グループ59項目を編集できるようにしました。
+  最後に選んだコントローラーの設定に応じて詳細行を無効化・非表示にし、各行の値は保持します。
+  追加グループの開閉状態とStepも個人設定に保存します。既存の設定やシーンの移行は不要です。
+  工程4-2-4対応版の`bakedanuki-util`を使用中なら、toolsだけを更新し、`bd_tools.reload_package()`で反映できます。
 - `bdCtrlShpEditor`の「形状」タブで複数の属性行を選び、選択中のCubeへ一括入力できます。
   右クリックに「表示されている値に揃える」、属性行・グループの初期化、Step設定を追加しました。
   開閉状態とStepは`bd_ctrl_shp_editor/preferences/main`に保存します。
