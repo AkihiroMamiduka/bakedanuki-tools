@@ -1,5 +1,5 @@
 # coding: utf-8
-"""形状・描画タブで代表の本体を監視し、明示的な入力をウィンドウへ渡す。"""
+"""形状・描画・カラータブで代表の本体を監視し、明示的な入力を渡す。"""
 
 from __future__ import annotations
 
@@ -20,15 +20,18 @@ from bd_util.maya.ui import (
     MayaEditSession,
     MayaEnumPlugsBinding,
     MayaFloatPlugsBinding,
+    MayaIntPlugsBinding,
     maya_standard_control_height,
     resolve_bool_plug,
     resolve_enum_plug,
     resolve_float_plug,
+    resolve_int_plug,
     shared_plugs_events,
     shared_scalar_plug_nodes,
 )
 from bd_util.ui import (
     AttributeRowSelection,
+    BoolComboBox,
     CollapsibleGroup,
     EnumComboBox,
     FloatSliderSpinBox,
@@ -36,15 +39,29 @@ from bd_util.ui import (
     FloatStepSetting,
     FloatUnitKind,
     FloatValueStepSpinBox,
+    IntSliderSpinBox,
     UiStateManager,
     add_menu_section,
     qt,
     use_row_context_menu,
 )
 
+from ._color_controls import RGB_NAMES, ColorControls
+
 __all__ = ["ShapeAttributes"]
 
-_GROUP_TITLES = {"GuideLine": "Guide Line", "OffsetLine": "Offset Line"}
+_GROUP_TITLES = {
+    "GuideLine": "Guide Line",
+    "OffsetLine": "Offset Line",
+    "DrawOverride": "Draw Override",
+}
+_COLOR_MODES = ("インデックスカラー", "RGBカラー")
+_RGBA = (*RGB_NAMES, "overrideColorA")
+_NUMERIC_EDITORS = (
+    FloatValueStepSpinBox,
+    FloatSliderSpinBox,
+    IntSliderSpinBox,
+)
 _GROUP_SWITCHES = {"Fin": "fin", "Part": "part", "Wide": "wide"}
 _PART_END_SIZES = ("partMainSize", "partSubSize")
 _LINE_ONLY = ("rateTmp", "invertTmp", "drawWidth")
@@ -63,7 +80,7 @@ def _fit_shape_row(row: MayaAttributeRow) -> None:
     )
     # 入力列の最大幅は共通部品に従い、最小幅を下回る場合だけ横スクロールする
     row.editor.setMinimumWidth(_MIN_EDITOR_WIDTH)
-    if isinstance(row.editor, (FloatValueStepSpinBox, FloatSliderSpinBox)):
+    if isinstance(row.editor, _NUMERIC_EDITORS):
         row.editor.spin_box.setMinimumWidth(_MIN_VALUE_WIDTH)
     if isinstance(row.editor, FloatValueStepSpinBox):
         # 固定幅用の末尾余白を値欄に割り当て、StepとSliderの左端を揃える
@@ -90,6 +107,12 @@ def _binding(
     if attr.attr_type == "bool":
         return MayaBoolPlugsBinding(
             [resolve_bool_plug(path, attr.attr_path)],
+            track_input_state=True,
+            parent=parent,
+        )
+    if attr.attr_type == "byte":
+        return MayaIntPlugsBinding(
+            [resolve_int_plug(path, attr.attr_path)],
             track_input_state=True,
             parent=parent,
         )
@@ -132,7 +155,7 @@ class ShapeAttributes(qt.QScrollArea):
     def __init__(
         self,
         parent: qt.QWidget,
-        category: Literal["shape", "draw"],
+        category: Literal["shape", "draw", "color"],
         step_profile: FloatStepProfile,
     ) -> None:
         """表示対象がなくてもグループの開閉状態と行ごとのStepを保持する。"""
@@ -148,12 +171,13 @@ class ShapeAttributes(qt.QScrollArea):
         self._wheel_editing = False
         self.groups: dict[str, CollapsibleGroup] = {}
         self.rows: dict[str, MayaAttributeRow] = {}
+        self.colors: ColorControls | None = None
         self._layouts: dict[str, qt.QVBoxLayout] = {}
         self._attributes: dict[str, ctrl_shp.AttributeDefinition] = {}
         self._active_names: set[str] = set()
         self._default_steps: dict[tuple[str, FloatUnitKind], float] = {}
         self._menu: qt.QMenu | None = None
-        self._retyped: tuple[str, float] | None = None
+        self._retyped: tuple[str, float | int] | None = None
         self.selection = AttributeRowSelection(self)
         self.selection.selection_changed.connect(self._close_menu)
         self.step_profile = step_profile
@@ -275,6 +299,13 @@ class ShapeAttributes(qt.QScrollArea):
         with shared_scalar_plug_nodes(), shared_plugs_events():
             for attr in self._attributes.values():
                 self._bind_row(path, attr)
+        if self.colors is not None:
+            # モード変更時も最長の属性名に合わせ、数値欄の開始位置を保つ
+            width = max(
+                row.name_label.minimumWidth() for row in self.rows.values()
+            )
+            for row in self.rows.values():
+                row.name_label.setMinimumWidth(width)
         self._main = om.MObjectHandle(cube.m_obj)
         self._names = names
         self._sync_visible_rows()
@@ -297,10 +328,13 @@ class ShapeAttributes(qt.QScrollArea):
             if attr.name in _GROUP_SWITCHES.values() or attr.name in (
                 "partType",
                 "drawStyle",
+                "overrideRGBColors",
             ):
                 binding.view_model.value.changed.connect(
                     self._sync_visible_rows
                 )
+            elif attr.name == "overrideColor" or attr.name in RGB_NAMES:
+                binding.view_model.value.changed.connect(self._sync_color)
         except Exception:
             binding.dispose()
             raise
@@ -316,11 +350,18 @@ class ShapeAttributes(qt.QScrollArea):
     ) -> None:
         """表示名はMayaから取得し、編集対象にはロングネームを渡す。"""
         layout = self._layouts[attr.group_name]
-        label = cmds.attributeName(f"{path}.{attr.attr_path}", nice=True)
+        mode = attr.name == "overrideRGBColors"
+        label = (
+            "カラーモード"
+            if mode
+            else cmds.attributeName(f"{path}.{attr.attr_path}", nice=True)
+        )
         row = MayaAttributeRow(
             label,
             binding,
             self.groups[attr.group_name].content_widget,
+            bool_labels=_COLOR_MODES if mode else None,
+            slider_range=(0.0, 1.0) if attr.name in RGB_NAMES else None,
             wheel_editing_without_focus=self._wheel_editing,
             edit_handler=partial(self._request_edit, attr.name),
         )
@@ -336,13 +377,13 @@ class ShapeAttributes(qt.QScrollArea):
             # 共通部品が単位別に設定した初期値を、個人設定の復元前に控える
             unit = spin.view_model.presentation.unit_kind
             self._default_steps[attr.attr_path, unit] = row.editor.singleStep()
-        if isinstance(row.editor, FloatSliderSpinBox):
+        if isinstance(row.editor, (FloatSliderSpinBox, IntSliderSpinBox)):
             # ドラッグやキーリピートの終了・中断を同じUndo区間へ結び付ける
             slider = row.editor.slider
             slider.editStarted.connect(self.slider_edit.begin)
             slider.editFinished.connect(self.slider_edit.finish)
             self.slider_edit.finished.connect(slider.finish_edit)
-        if isinstance(row.editor, (FloatValueStepSpinBox, FloatSliderSpinBox)):
+        if isinstance(row.editor, _NUMERIC_EDITORS):
             spin = row.editor.spin_box
             line = spin.findChild(qt.QLineEdit)
             if isinstance(line, qt.QLineEdit):
@@ -350,13 +391,19 @@ class ShapeAttributes(qt.QScrollArea):
                 spin.editingFinished.connect(
                     partial(self._finish_input, attr.name)
                 )
-        if isinstance(row.editor, EnumComboBox):
-            # enumは項目の再選択時にも代表の可否で入力欄を描き直す
+        if isinstance(row.editor, (EnumComboBox, BoolComboBox)):
+            # プルダウンは項目の再選択時にも代表の可否で入力欄を描き直す
             sync_input = partial(self._sync_input, attr.name)
             row.editor.currentIndexChanged.connect(sync_input)
             row.editor.activated.connect(sync_input)
         if old is None:
             layout.addWidget(row)
+            if attr.name == "overrideColor":
+                self.colors = ColorControls(
+                    self.groups[attr.group_name].content_widget
+                )
+                self.colors.color_chosen.connect(self._request_color)
+                layout.addWidget(self.colors)
         else:
             layout.insertWidget(layout.indexOf(old), row)
             layout.removeWidget(old)
@@ -365,20 +412,50 @@ class ShapeAttributes(qt.QScrollArea):
         self.rows[attr.name] = row
 
     @qt.Slot()
+    def _sync_color(self) -> None:
+        """外部編集やUndoも含む確定値で選択枠と色見本を同期する。"""
+        if not self._names or self.colors is None:
+            return
+        index = self.rows["overrideColor"].binding.view_model.value.value
+        self.colors.index_palette.set_current_index(int(index))
+        self.colors.set_rgb(
+            *(
+                float(self.rows[name].binding.view_model.value.value)
+                for name in RGB_NAMES
+            )
+        )
+
+    def _request_color(
+        self, values: dict[str, ctrl_shp.AttributeValue]
+    ) -> None:
+        """パレットとピッカーでは属性行の選択に関係なく一括適用する。"""
+        if not self._names or "overrideRGBColors" not in self._active_names:
+            return
+        rgb = "overrideColorR" in self._active_names
+        if values["overrideRGBColors"] == rgb:
+            self.edit_requested.emit(tuple(values), values)
+
+    @qt.Slot()
     def _sync_visible_rows(self) -> None:
         """代表の設定と開閉状態を反映し、操作できる行だけを選択対象にする。"""
         if not self._names:
             return
         self._close_menu()
-        if self._category == "draw":
-            conditional = _LINE_ONLY
+        disabled: set[str] = set()
+        hidden: set[str] = set()
+        if self.colors is not None:
+            rgb = self.rows["overrideRGBColors"].binding.view_model.value.value
+            hidden = {"overrideColor"} if rgb else set(_RGBA)
+            self.colors.set_rgb_mode(bool(rgb))
+            self._sync_color()
+        elif self._category == "draw":
             style = self.rows["drawStyle"].binding.view_model.value.value
-            visible = style != node_types.BdCtrlShpCube.drawStyle.FILL
-            disabled: set[str] = set()
+            if style == node_types.BdCtrlShpCube.drawStyle.FILL:
+                hidden.update(_LINE_ONLY)
         else:
-            conditional = _PART_END_SIZES
             part_type = self.rows["partType"].binding.view_model.value.value
-            visible = part_type == node_types.BdCtrlShpCube.partType.ATENDS
+            if part_type != node_types.BdCtrlShpCube.partType.ATENDS:
+                hidden.update(_PART_END_SIZES)
             disabled = {
                 group
                 for group, name in _GROUP_SWITCHES.items()
@@ -396,7 +473,7 @@ class ShapeAttributes(qt.QScrollArea):
             name: row.name_label
             for name, row in self.rows.items()
             if name not in inactive
-            and (visible or name not in conditional)
+            and name not in hidden
             and self.groups[self._attributes[name].group_name].is_expanded()
         }
         self._active_names = set(active)
@@ -408,8 +485,8 @@ class ShapeAttributes(qt.QScrollArea):
         for name, attr in self._attributes.items():
             if attr.group_name in _GROUP_SWITCHES:
                 self.rows[name].setEnabled(name not in inactive)
-        for name in conditional:
-            self.rows[name].setVisible(visible)
+            if self.rows[name].isHidden() != (name in hidden):
+                self.rows[name].setVisible(name not in hidden)
 
     def _input_names(self, source: str) -> tuple[str, ...]:
         """未選択の行から始めた入力は、その行だけに適用する。"""
@@ -427,6 +504,9 @@ class ShapeAttributes(qt.QScrollArea):
             for name in self._input_names(source)
             if self._attributes[name].attr_type == definition.attr_type
             and self._attributes[name].enum_items == definition.enum_items
+            # カラーモードは同じbool型の有効スイッチから独立して扱う
+            and (name == "overrideRGBColors")
+            == (source == "overrideRGBColors")
         )
         self.edit_requested.emit(names, edit)
 
@@ -434,7 +514,7 @@ class ShapeAttributes(qt.QScrollArea):
         """表示中と同じ値を明示的に入力した場合だけ、確定まで記録する。"""
         self._retyped = None
         editor = self.rows[name].editor
-        if isinstance(editor, (FloatValueStepSpinBox, FloatSliderSpinBox)):
+        if isinstance(editor, _NUMERIC_EDITORS):
             spin = editor.spin_box
             if (
                 spin.hasAcceptableInput()
@@ -450,16 +530,16 @@ class ShapeAttributes(qt.QScrollArea):
         self._retyped = None
         row = self.rows[name]
         if row.binding.is_disposed or not isinstance(
-            row.binding, MayaFloatPlugsBinding
-        ):
-            return
-        if not isinstance(
-            row.editor, (FloatValueStepSpinBox, FloatSliderSpinBox)
+            row.editor, _NUMERIC_EDITORS
         ):
             return
         display = row.editor.spin_box.value()
         if pending[1] == display:
-            value = row.binding.view_model.presentation.from_display(display)
+            value = (
+                row.binding.view_model.presentation.from_display(display)
+                if isinstance(row.binding, MayaFloatPlugsBinding)
+                else display
+            )
             self._request_edit(
                 name, MayaAttributeEdit("value", value, display)
             )
@@ -512,6 +592,8 @@ class ShapeAttributes(qt.QScrollArea):
 
     def _close_menu(self) -> None:
         """選択変更前のメニューが新しい対象に作用しないようにする。"""
+        if self.colors is not None:
+            self.colors.close_picker()
         menu, self._menu = self._menu, None
         if menu is not None and qt.isValid(menu):
             menu.close()
@@ -619,11 +701,11 @@ class ShapeAttributes(qt.QScrollArea):
         multiple = (
             len(self._names) > 1 and binding.target_states[0].is_available
         )
-        if isinstance(editor, FloatSliderSpinBox):
+        if isinstance(editor, (FloatSliderSpinBox, IntSliderSpinBox)):
             editor.slider.set_delegate_input_enabled(multiple)
         if not multiple or binding.writable_count:
             return
-        if isinstance(editor, (FloatValueStepSpinBox, FloatSliderSpinBox)):
+        if isinstance(editor, _NUMERIC_EDITORS):
             editor.spin_box.setEnabled(True)
         else:
             editor.setEnabled(True)

@@ -256,6 +256,12 @@
 
 ### Added
 
+- `bdCtrlShpEditor`に「カラー」タブを追加しました。通常版CubeのDraw Overrideの7項目を編集でき、
+  インデックスカラーとRGBカラーの値をそれぞれ保持します。パレットやカラーピッカーで色を選ぶと、
+  有効化、モードの設定、色の適用をまとめて1回でUndoできます。親の設定は変わりません。
+  Draw Overrideの開閉状態を個人設定に保存します。既存の設定やシーンの移行は不要です。
+  `bakedanuki-util`も工程4-5対応版へ更新し、起動中のMayaには
+  `bd_tools.reload_package(reload_util=True)`で反映してください。
 - `bdCtrlShpEditor`に「描画」タブを追加しました。通常版CubeのTemplateとDrawの計11項目を
   複数のコントローラーで一括編集できます。`Fill`の間は線幅など3行を非表示にして値を保持します。
   `rateTmp`と`transparency`のSliderは1回のドラッグをまとめてUndoできます。

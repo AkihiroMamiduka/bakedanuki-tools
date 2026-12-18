@@ -580,8 +580,9 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 [工程4-1-3](bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)までに、utilと
 `Editor`からの照会・一括編集に対応しました。[工程4-2-1](bd_ctrl_shp_editor.md#工程4-2-1-折りたたみ可能なグループ)と
 [工程4-2-2](bd_ctrl_shp_editor.md#工程4-2-2-属性編集行の共通部品)で用意した共通部品を、
-形状タブの[9グループ59項目](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)と
-描画タブの[2グループ11項目](bd_ctrl_shp_editor.md#工程4-4-描画タブ)で使います。
+形状タブの[9グループ59項目](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)、
+描画タブの[2グループ11項目](bd_ctrl_shp_editor.md#工程4-4-描画タブ)、
+カラータブの[1グループ7項目](bd_ctrl_shp_editor.md#工程4-5-カラータブ)で使います。
 
 - **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
@@ -616,6 +617,16 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   表示の切り替えで属性値は変更しません。代表が`Line`なら、`Fill`の本体にも編集可能な線幅を適用します。
   `rateTmp`と`transparency`には値欄とSlider、`drawWidth`には値欄とStepを組み合わせます。
   Sliderのドラッグ中は指定値をその都度反映し、`MayaEditSession`で一連の変更を1回のUndoにまとめます。
+- **カラータブ**　`category`が`"color"`の`DrawOverride`を使います。`MayaAttributeRow`の
+  `bool_labels`で`overrideRGBColors`を`BoolComboBox`に表示します。`overrideEnabled`と
+  `overrideRGBColors`はどちらもboolですが、片方の入力で他方を変更しません。
+  RGBの各行に`slider_range=(0.0, 1.0)`を指定し、数値欄は属性本来の範囲を保ちます。
+  `overrideColor`は0～31の整数、`overrideColorA`は0～1の実数を扱います。
+- **パレットとRGBの色見本**　`bd_util.maya.ui.ColorIndexPalette`はMayaの色番号を表示し、
+  操作時に選択した番号を通知します。tools側でパレットの選択枠と`#RRGGBB`の色見本を代表の実値に
+  同期します。パレットの選択時とQtのカラーピッカーの確定時には、有効化・モード・色を
+  `Editor.set_attributes()`の1回の呼び出しにまとめます。RGBの確定時はAを渡さず、
+  各本体のAを維持します。キャンセルや対象変更で閉じたピッカーからは入力を受け付けません。
 - **[複数行の編集と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)**
   選択中の行から入力したときは、同じタブで型・単位・enum定義が一致する選択行に同じ値や増減量を渡します。
   「表示されている値に揃える」では代表の選択属性を行ごとに丸めずに取得します。
@@ -625,8 +636,9 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 **個人設定**　`bd_ctrl_shp_editor/preferences/main`でグループの`toggle_action`を
 `UiStateManager.register_checkable_action()`に、`FloatStepProfile`を
 `register_float_step_profile()`に登録します。開閉状態は`<category>_<グループ内部名の小文字>_expanded`
-（例 `shape_guideline_expanded`、`draw_template_expanded`、`draw_draw_expanded`）で識別します。
-表示単位でのStepは両タブ共通の`attribute_steps`に保存し、「全ての属性」で両タブのStepを初期化します。
+（例 `shape_guideline_expanded`、`draw_template_expanded`、`color_drawoverride_expanded`）で識別します。
+表示単位でのStepは形状・描画タブ共通の`attribute_steps`に保存し、「全ての属性」で両タブのStepを初期化します。
+カラータブにStep欄はありません。
 Stepは属性パスと単位種別の組で識別し、初期値（角度15、その他1）に戻した項目は保存対象から外します。
 Stepの一括変更では、選択中のStep欄に単位種別をまたいで同じ表示数値を設定します。
 属性選択と選択中のタブは保存しません。Step設定の変更・初期化ではシーンへの書き込みもUndo履歴の追加も行いません。
@@ -635,11 +647,11 @@ Stepの一括変更では、選択中のStep欄に単位種別をまたいで同
 他の本体の編集可否は操作時に該当属性ごとに確認し、全コントローラーの77項目を常時監視する
 処理を避けます。代表の属性がロックされていても、他の本体の編集可能な属性に入力を適用します。
 このときも代表を切り替えず、除外理由をMayaの警告で知らせます。
-Sliderでは`FloatSlider.set_delegate_input_enabled()`で複数選択時の入力をtools側へ渡し、
+Sliderでは`FloatSlider`と`IntSlider`の`set_delegate_input_enabled()`で複数選択時の入力をtools側へ渡し、
 代表のロックや入力接続を維持したまま、他の本体を編集できるようにします。
 
 属性行の選択、タブ構成、条件付き表示、右クリックメニュー、ツリーの色見本はウィンドウの責務です。
-形状・描画の各タブは、表示対象がある状態でそのタブを初めて開いたときに行を構築します。
+形状・描画・カラーの各タブは、表示対象がある状態でそのタブを初めて開いたときに行を構築します。
 同じ選択でタブを往復するときは行とBindingを再利用します。非表示のタブで対象が変わった場合は
 元のBindingを破棄し、次にタブを開いたときに新しい対象を接続します。
 ツリー用には、今後追加する形状名と色見本に必要な情報だけを取得します。

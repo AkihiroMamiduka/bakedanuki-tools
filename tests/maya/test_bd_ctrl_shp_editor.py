@@ -25,10 +25,12 @@ from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import get_ui_settings_file, maya_standard_control_height
 from bd_util.ui import (
     BoolCheckBox,
+    BoolComboBox,
     EnumComboBox,
     FloatSliderSpinBox,
     FloatValueStepSpinBox,
     GroupBox,
+    IntSliderSpinBox,
     qt,
 )
 
@@ -1164,7 +1166,7 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
 def test_shape_tab_layout_and_preferences(
     window: CtrlShpEditorWindow, close_from_qt: bool
 ) -> None:
-    """形状と描画のタブを右側に置き、分割位置と設定メニューの選択を復元する。"""
+    """形状・描画・カラーを右側に置き、分割位置と設定メニューの選択を復元する。"""
     splitter = window.splitter
     assert splitter.orientation() == qt.Qt.Orientation.Horizontal
     assert not splitter.childrenCollapsible()
@@ -1173,9 +1175,10 @@ def test_shape_tab_layout_and_preferences(
     assert left.isAncestorOf(window.controller_tree)
     assert left.isAncestorOf(window.filter_group)
     assert not splitter.isAncestorOf(window.namespace_combo)
-    assert window.tabs.count() == 2
+    assert window.tabs.count() == 3
     assert window.tabs.tabText(0) == "形状"
     assert window.tabs.tabText(1) == "描画"
+    assert window.tabs.tabText(2) == "カラー"
     assert window.tabs.widget(0).isAncestorOf(window.shape_combo)
     assert window.shape_combo.height() == window.namespace_combo.height()
     assert window.settings_menu.title() == "設定"
@@ -1962,10 +1965,10 @@ def _click_attribute(
 ) -> None:
     """表示中のタブで属性名の中央に左ボタンの押下・解放を送る。"""
     panel = (
-        window.shape_attributes
-        if window.tabs.currentIndex() == 0
-        else window.draw_attributes
-    )
+        window.shape_attributes,
+        window.draw_attributes,
+        window.color_attributes,
+    )[window.tabs.currentIndex()]
     label = panel.rows[name].name_label
     assert label.isVisible()
     point = label.rect().center()
@@ -2910,6 +2913,437 @@ def test_draw_restore_groups_and_reset_shared_steps(
         reopened.dock_closed.emit()
         reopened.deleteLater()
         _events()
+
+
+def _show_color_tab(window: CtrlShpEditorWindow) -> None:
+    """カラータブを開き、代表の色と入力欄の同期を待つ。"""
+    window.tabs.setCurrentIndex(2)
+    _events()
+
+
+def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
+    """色指定の7項目で、モードに合う入力欄と色見本だけを表示する。"""
+    _select_cubes(window)
+    cmds.flushUndo()
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    assert tuple(panel.groups) == ("DrawOverride",)
+    assert tuple(panel.rows) == tuple(
+        attr.name
+        for group in ctrl_shp.attribute_groups("Cube")
+        if group.category == "color"
+        for attr in group.attributes
+    )
+    assert len(panel.rows) == 7
+    assert panel.horizontalScrollBar().maximum() == 0
+    enabled = panel.rows["overrideEnabled"].editor
+    mode = panel.rows["overrideRGBColors"].editor
+    index = panel.rows["overrideColor"].editor
+    assert isinstance(enabled, BoolCheckBox) and not enabled.isChecked()
+    assert isinstance(mode, BoolComboBox)
+    assert mode.currentText() == "インデックスカラー"
+    assert isinstance(index, IntSliderSpinBox) and index.isVisible()
+    assert (index.spin_box.minimum(), index.spin_box.maximum()) == (0, 31)
+    assert panel.colors.index_palette.isVisible()
+    assert panel.colors.index_palette.current_index() == 0
+    assert not panel.colors.swatch.isVisible()
+    assert (
+        mode.wheel_requires_focus() and index.spin_box.wheel_requires_focus()
+    )
+    window.wheel_editing_action.setChecked(True)
+    assert not mode.wheel_requires_focus()
+    assert not index.spin_box.wheel_requires_focus()
+    for channel in "RGBA":
+        row = panel.rows[f"overrideColor{channel}"]
+        assert row.isHidden() and isinstance(row.editor, FloatSliderSpinBox)
+        assert row.editor.slider.floatRange() == (0.0, 1.0)
+        assert not row.editor.spin_box.wheel_requires_focus()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_color_modes_retain_values(window: CtrlShpEditorWindow) -> None:
+    """インデックスとRGBAを往復し、隠れた行は選択から外して値を保つ。"""
+    _select_cubes(window)
+    window.editor.set_attributes(
+        "arm", "hand", values={"overrideEnabled": True}
+    )
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    mode = panel.rows["overrideRGBColors"].editor
+    index = panel.rows["overrideColor"].editor
+    assert isinstance(mode, BoolComboBox)
+    assert isinstance(index, IntSliderSpinBox)
+    index.spin_box.setValue(31)
+    _click_attribute(window, "overrideColor")
+    mode.setCurrentIndex(1)
+    _events()
+    assert mode.currentText() == "RGBカラー"
+    assert panel.colors.swatch.isVisible()
+    assert not index.isVisible() and not panel.colors.index_palette.isVisible()
+    assert not panel.selection.selected_names()
+    rgba = {
+        "overrideColor" + name: value
+        for name, value in zip("RGBA", (1.0, 0.5, 0.25, 0.75))
+    }
+    for name, value in rgba.items():
+        field = panel.rows[name].editor
+        assert isinstance(field, FloatSliderSpinBox) and field.isVisible()
+        field.spin_box.setValue(value)
+    _click_attribute(window, "overrideColorR")
+
+    # インデックス表示中も、各本体のRGBAと描画の透明度を維持する
+    mode.setCurrentIndex(0)
+    _events()
+    assert not panel.selection.selected_names()
+    assert (
+        index.spin_box.value()
+        == panel.colors.index_palette.current_index()
+        == 31
+    )
+    expected = {**rgba, "overrideColor": 31, "transparency": 0.0}
+    assert window.editor.attribute_values("arm", "hand", names=expected) == {
+        "arm": expected,
+        "hand": expected,
+    }
+    mode.setCurrentIndex(1)
+    _events()
+    for name, value in rgba.items():
+        field = panel.rows[name].editor
+        assert isinstance(field, FloatSliderSpinBox)
+        assert field.spin_box.value() == value
+
+
+def test_color_bool_controls_are_independent(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """同時に選んだ有効化とモードはどちらを操作しても個別に切り替える。"""
+    _select_cubes(window)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    enabled = panel.rows["overrideEnabled"].editor
+    mode = panel.rows["overrideRGBColors"].editor
+    assert isinstance(enabled, BoolCheckBox)
+    assert isinstance(mode, BoolComboBox)
+    _click_attribute(window, "overrideEnabled")
+    _click_attribute(window, "overrideRGBColors", _CTRL)
+    assert set(panel.selection.selected_names()) == {
+        "overrideEnabled",
+        "overrideRGBColors",
+    }
+    enabled.click()
+    _events()
+    assert enabled.isChecked() and mode.currentIndex() == 0
+    mode.setCurrentIndex(1)
+    mode.setCurrentIndex(0)
+    _events()
+    for node in ("arm", "hand"):
+        assert cmds.getAttr(node + "BDMainShape.overrideEnabled")
+        assert not cmds.getAttr(node + "BDMainShape.overrideRGBColors")
+
+
+def test_color_palette_reselection_is_one_undo(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表と同じ色でも本体だけ有効化し、別モードの対象も含めて1回で戻す。"""
+    _select_cubes(window)
+    _set_scalar("arm.overrideEnabled", True)
+    _set_scalar("arm.overrideColor", 6)
+    window.editor.set_attributes(
+        "arm", values={"overrideRGBColors": True, "overrideColor": 17}
+    )
+    window.editor.set_attributes("hand", values={"overrideColor": 13})
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    palette = panel.colors.index_palette
+    assert palette.current_index() == 13
+    expected = {
+        "overrideEnabled": True,
+        "overrideRGBColors": False,
+        "overrideColor": 13,
+    }
+    before = window.editor.attribute_values("arm", "hand", names=expected)
+    cmds.flushUndo()
+    palette.button(13).click()
+    _events()
+    assert window.editor.attribute_values("arm", "hand", names=expected) == {
+        "arm": expected,
+        "hand": expected,
+    }
+    assert (
+        cmds.getAttr("arm.overrideEnabled")
+        and cmds.getAttr("arm.overrideColor") == 6
+    )
+    assert not cmds.getAttr("hand.overrideEnabled")
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert (
+        window.editor.attribute_values("arm", "hand", names=expected) == before
+    )
+    cmds.redo()
+    _events()
+    assert window.editor.attribute_values("arm", "hand", names=expected) == {
+        "arm": expected,
+        "hand": expected,
+    }
+    _assert_synced(window, "arm", "hand")
+
+
+def test_color_group_reset_includes_hidden_rgba(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """見出しの初期化は非表示のRGBAも含め、描画の透明度を維持する。"""
+    _select_cubes(window)
+    values = {
+        "overrideEnabled": True,
+        "overrideRGBColors": False,
+        "overrideColor": 17,
+        "overrideColorR": 0.5,
+        "overrideColorG": 0.25,
+        "overrideColorB": 1.0,
+        "overrideColorA": 0.75,
+        "transparency": 0.5,
+    }
+    window.editor.set_attributes("arm", "hand", values=values)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    assert panel.rows["overrideColorR"].isHidden()
+    menu = panel.groups["DrawOverride"].create_context_menu()
+    cmds.flushUndo()
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    reset = {
+        name: ctrl_shp.attribute_definition("Cube", name).default_value
+        for name in values
+    }
+    reset["transparency"] = 0.5
+    assert window.editor.attribute_values("arm", "hand", names=values) == {
+        "arm": reset,
+        "hand": reset,
+    }
+    assert panel.colors.index_palette.current_index() == 0
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert window.editor.attribute_values("arm", "hand", names=values) == {
+        "arm": values,
+        "hand": values,
+    }
+    assert panel.colors.index_palette.current_index() == 17
+
+
+def test_color_follows_last_cube_and_maya_changes(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択順とMayaの外部変更に合わせて代表の色見本とパレットを更新する。"""
+    _select_cubes(window)
+    window.editor.set_attributes(
+        "arm",
+        values={
+            "overrideEnabled": True,
+            "overrideRGBColors": True,
+            "overrideColorR": 1.0,
+        },
+    )
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    palette = panel.colors.index_palette
+    swatch = panel.colors.swatch
+    _set_scalar("handBDMainShape.overrideColor", 6)
+    _events()
+    assert palette.current_index() == 6 and palette.button(6).isChecked()
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert swatch.isVisible() and swatch.text() == "#FF0000"
+    _set_scalar("armBDMainShape.overrideColorB", 1.0)
+    _events()
+    assert swatch.text() == "#FF00FF"
+    _set_scalar("armBDMainShape.overrideRGBColors", False)
+    _events()
+    assert not swatch.isVisible() and palette.isVisible()
+    assert palette.current_index() == 0
+    _assert_synced(window, "hand", "arm")
+
+
+def _open_rgb_picker(window: CtrlShpEditorWindow) -> qt.QtWidgets.QColorDialog:
+    """代表の色見本から確認用のピッカーを開く。"""
+    colors = window.color_attributes.colors
+    assert colors is not None and colors.swatch.isVisible()
+    colors.swatch.click()
+    _events()
+    picker = colors.findChild(qt.QtWidgets.QColorDialog)
+    assert isinstance(picker, qt.QtWidgets.QColorDialog) and picker.isVisible()
+    return picker
+
+
+def test_color_picker_applies_rgb_on_accept_only(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """確定時だけ色と有効化とモードを一括変更し、Aと親の色は維持する。"""
+    _select_cubes(window)
+    window.editor.set_attributes(
+        "arm", values={"overrideColor": 6, "overrideColorA": 0.25}
+    )
+    window.editor.set_attributes(
+        "hand",
+        values={"overrideRGBColors": True, "overrideColorR": 0.5},
+    )
+    _show_color_tab(window)
+    names = tuple(window.color_attributes.rows)
+    before = window.editor.attribute_values("arm", "hand", names=names)
+    cmds.flushUndo()
+    color = qt.QColor("#336699")
+    picker = _open_rgb_picker(window)
+    picker.setCurrentColor(color)
+    _events()
+    assert window.editor.attribute_values("arm", "hand", names=names) == before
+    picker.reject()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    picker = _open_rgb_picker(window)
+    picker.setCurrentColor(color)
+    picker.accept()
+    _events()
+    after = window.editor.attribute_values("arm", "hand", names=names)
+    for node in ("arm", "hand"):
+        assert after[node]["overrideEnabled"]
+        assert after[node]["overrideRGBColors"]
+        for channel, value in zip("RGB", (0.2, 0.4, 0.6)):
+            assert abs(after[node]["overrideColor" + channel] - value) < 1e-6
+        for attr in ("overrideColor", "overrideColorA"):
+            assert after[node][attr] == before[node][attr]
+        assert not cmds.getAttr(node + ".overrideEnabled")
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert window.editor.attribute_values("arm", "hand", names=names) == before
+    cmds.redo()
+    _events()
+    assert window.editor.attribute_values("arm", "hand", names=names) == after
+
+
+def test_color_picker_does_not_round_existing_rgb(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """表示域に収まらないRGB値も、スライダーや色見本の再表示で丸めない。"""
+    _select_cubes(window)
+    values = {
+        "overrideRGBColors": True,
+        "overrideColorR": 1.5,
+        "overrideColorG": -0.25,
+        "overrideColorB": 0.1875,
+    }
+    window.editor.set_attributes("hand", values=values)
+    cmds.flushUndo()
+    _show_color_tab(window)
+    panel = window.color_attributes
+    red = panel.rows["overrideColorR"].editor
+    green = panel.rows["overrideColorG"].editor
+    assert isinstance(red, FloatSliderSpinBox) and isinstance(
+        green, FloatSliderSpinBox
+    )
+    assert (
+        red.spin_box.value() == 1.5
+        and red.slider.value() == red.slider.maximum()
+    )
+    assert green.spin_box.value() == -0.25 and green.slider.value() == 0
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _open_rgb_picker(window).accept()
+    _events()
+    assert window.editor.attribute_values("arm", "hand", names=values) == {
+        "arm": values,
+        "hand": values,
+    }
+
+
+def test_color_picker_closes_on_selection_change(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """ピッカー表示中に対象が変わったら旧入力を破棄する。"""
+    _select_cubes(window)
+    window.editor.set_attributes("hand", values={"overrideRGBColors": True})
+    _show_color_tab(window)
+    picker = _open_rgb_picker(window)
+    picker.setCurrentColor(qt.QColor("#cc44aa"))
+    cmds.select("arm", replace=True)
+    _events()
+    assert not qt.isValid(picker) or not picker.isVisible()
+    assert window.color_attributes.controller_names == ("arm",)
+    for node in ("arm", "hand"):
+        assert not cmds.getAttr(node + "BDMainShape.overrideEnabled")
+        assert cmds.getAttr(node + "BDMainShape.overrideColorR") == 0
+
+
+def test_color_index_drag_skips_locked_representative(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表の色番号をロックしたまま他の本体へ入力し、1回のUndoで戻す。"""
+    _select_cubes(window)
+    cmds.setAttr("handBDMainShape.overrideColor", lock=True)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    field = panel.rows["overrideColor"].editor
+    assert isinstance(field, IntSliderSpinBox)
+    cmds.flushUndo()
+    field.slider.sliderPressed.emit()
+    for index in (6, 13, 31):
+        field.slider.setValue(index)
+        _events()
+        assert field.slider.isEnabled() and field.spin_box.value() == 0
+        assert panel.colors.index_palette.current_index() == 0
+        assert cmds.getAttr("armBDMainShape.overrideColor") == index
+        assert cmds.getAttr("handBDMainShape.overrideColor") == 0
+    field.slider.sliderReleased.emit()
+    cmds.undo()
+    _events()
+    assert cmds.getAttr("armBDMainShape.overrideColor") == 0
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.select("hand", replace=True)
+    _events()
+    assert not field.spin_box.isEnabled() and not field.slider.isEnabled()
+
+
+def test_color_rgb_drag_multiple_components(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """RGBの複数行へドラッグ入力してもモードや有効化、他の成分は維持する。"""
+    _select_cubes(window)
+    window.editor.set_attributes("hand", values={"overrideRGBColors": True})
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    _click_attribute(window, "overrideColorR")
+    _click_attribute(window, "overrideColorG", _CTRL)
+    red = panel.rows["overrideColorR"].editor
+    assert isinstance(red, FloatSliderSpinBox)
+    cmds.flushUndo()
+    red.slider.sliderPressed.emit()
+    for value in (0.25, 0.5):
+        red.slider.setValue(round(red.slider.maximum() * value))
+        _events()
+        for node in ("arm", "hand"):
+            prefix = node + "BDMainShape."
+            assert cmds.getAttr(prefix + "overrideColorR") == value
+            assert cmds.getAttr(prefix + "overrideColorG") == value
+            assert cmds.getAttr(prefix + "overrideColorB") == 0
+            assert cmds.getAttr(prefix + "overrideColorA") == 1
+            assert not cmds.getAttr(prefix + "overrideEnabled")
+            assert cmds.getAttr(prefix + "overrideRGBColors") == (
+                node == "hand"
+            )
+    red.slider.sliderReleased.emit()
+    assert panel.colors.swatch.text() == "#808000"
+    cmds.undo()
+    _events()
+    assert panel.colors.swatch.text() == "#000000"
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_tree_selection_sync(window: CtrlShpEditorWindow) -> None:

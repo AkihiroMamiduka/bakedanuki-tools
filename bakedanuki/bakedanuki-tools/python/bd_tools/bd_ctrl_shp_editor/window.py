@@ -144,14 +144,21 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.tabs = qt.QTabWidget()
         shape_tab = qt.QWidget()
         draw_tab = qt.QWidget()
+        color_tab = qt.QWidget()
         self.tabs.addTab(shape_tab, "形状")
         self.tabs.addTab(draw_tab, "描画")
+        self.tabs.addTab(color_tab, "カラー")
         self.shape_combo = ShapeComboBox(shape_tab)
         # Stepの全初期化と保存先はタブ間で共有し、属性行の選択は分ける
         steps = FloatStepProfile(self)
         self.shape_attributes = ShapeAttributes(shape_tab, "shape", steps)
         self.draw_attributes = ShapeAttributes(draw_tab, "draw", steps)
-        self._panels = (self.shape_attributes, self.draw_attributes)
+        self.color_attributes = ShapeAttributes(color_tab, "color", steps)
+        self._panels = (
+            self.shape_attributes,
+            self.draw_attributes,
+            self.color_attributes,
+        )
         self._slider_warning = ""
         controls = (
             self.namespace_combo,
@@ -202,9 +209,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         shape_layout.addLayout(shape_row)
         shape_layout.addWidget(self.shape_attributes, 1)
         shape_layout.setAlignment(qt.Qt.AlignmentFlag.AlignTop)
-        draw_layout = qt.QVBoxLayout(draw_tab)
-        draw_layout.setContentsMargins(6, 6, 6, 6)
-        draw_layout.addWidget(self.draw_attributes)
+        for tab, panel in (
+            (draw_tab, self.draw_attributes),
+            (color_tab, self.color_attributes),
+        ):
+            tab_layout = qt.QVBoxLayout(tab)
+            tab_layout.setContentsMargins(6, 6, 6, 6)
+            tab_layout.addWidget(panel)
         self.splitter.addWidget(left)
         self.splitter.addWidget(self.tabs)
         cast(Callable[[list[int]], None], getattr(self.splitter, "setSizes"))(
@@ -615,7 +626,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self,
         panel: ShapeAttributes,
         attributes: tuple[str, ...],
-        edit: MayaAttributeEdit | Literal["align", "reset"],
+        edit: (
+            MayaAttributeEdit
+            | Literal["align", "reset"]
+            | dict[str, ctrl_shp.AttributeValue]
+        ),
     ) -> None:
         """全行・全本体をEditorでまとめて検証し、一度のUndoで変更する。"""
         names = panel.controller_names
@@ -636,7 +651,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if not isinstance(edit, MayaAttributeEdit) or edit.kind != "slider":
             session.finish()
         try:
-            if edit == "reset":
+            if isinstance(edit, dict):
+                # 色の確定では有効化・方式・色を同じ検証とUndoで処理する
+                result = self.editor.set_attributes(*names, values=edit)
+            elif edit == "reset":
                 result = self.editor.reset_attributes(*names, names=attributes)
             elif edit == "align":
                 # 桁数で丸めた入力欄を経由せず、各行を代表の実値に揃える

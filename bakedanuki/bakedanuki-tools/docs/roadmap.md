@@ -514,8 +514,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **4-4. [描画タブ](bd_ctrl_shp_editor.md#工程4-4-描画タブ)（tools・util）**
     TemplateとDrawの計11項目を追加。Line／Fillに応じた表示の切り替えと値の保持、
     `rateTmp`と`transparency`のSliderによる一括編集とドラッグ単位のUndoに対応。
-  - [ ] **4-5. [カラータブ](bd_ctrl_shp_editor.md#工程4-5-カラータブ)（tools・util）**
-    カラーモードの選択、インデックスのパレット、RGBの色見本・カラーピッカーと数値編集を用意する。
+  - [x] **4-5. [カラータブ](bd_ctrl_shp_editor.md#工程4-5-カラータブ)（tools・util）**
+    Draw Overrideの7項目を追加。インデックスとRGBの切り替え、数値欄とSliderでの一括編集、
+    パレットとRGBのカラーピッカーからの有効化・モード設定・色の一括適用に対応。
   - [ ] **4-6. [ツリーの形状と色見本](bd_ctrl_shp_editor.md#工程4-6-ツリーの形状と色見本)（tools）**
     本体色は塗りつぶし、親の色は枠線で表し、設定元と値をツールチップに表示する。
   - [ ] **4-7. 倍率編集（tools・util）**　対象属性とUIを相談し、対象間の比率を保つ操作を実装する。

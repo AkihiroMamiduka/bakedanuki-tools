@@ -12,6 +12,7 @@ from bd_util.maya.ui import (
 )
 from bd_util.ui import (
     BoolCheckBox,
+    BoolComboBox,
     CheckBoxSweep,
     EnumComboBox,
     FloatSliderSpinBox,
@@ -278,6 +279,7 @@ if isinstance(row, AttributeRowWidget):
     assert_type(
         row.editor,
         BoolCheckBox
+        | BoolComboBox
         | EnumComboBox
         | FloatSliderSpinBox
         | FloatValueStepSpinBox
