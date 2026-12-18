@@ -256,6 +256,11 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の「形状」タブにAxisとOffsetの9項目を追加しました。通常版Cubeの軸と
+  各面の位置を一括編集できます。Offsetは直接入力で値を揃え、値欄の上下操作で各本体の
+  現在値から増減できます。ロックされた属性は除外し、Mayaの警告で理由を知らせます。
+  `bakedanuki-util`は`CollapsibleGroup`と`MayaAttributeRow`を含む工程4-2-2対応版を
+  使用してください。既存コード・設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`の`Editor`に`attribute_values()`、`attribute_editability()`、
   `set_attributes()`、`reset_attributes()`を追加しました。登録名と`Group`を組み合わせて
   通常版Cubeの現在値と編集可否を調べ、指定属性を一括編集・初期化できます。

@@ -23,7 +23,13 @@ from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import get_ui_settings_file, maya_standard_control_height
-from bd_util.ui import GroupBox, qt
+from bd_util.ui import (
+    BoolCheckBox,
+    EnumComboBox,
+    FloatValueStepSpinBox,
+    GroupBox,
+    qt,
+)
 
 _REMOVE_EMPTY = "空グループ/全ての空グループを削除"
 _SELECT_ALL = "選択/全て選択する"
@@ -1498,10 +1504,14 @@ def test_shape_combo_coalesces_notifications_and_stops_on_close(
     seen: list[tuple[str, ...]] = []
     sync = window.shape_combo.sync
 
-    def record(editor: Editor, names: tuple[str, ...]) -> None:
+    def record(
+        editor: Editor,
+        names: tuple[str, ...],
+        states: tuple[ctrl_shp.ShapeState, ...],
+    ) -> None:
         """通知ごとにシーンを再照会していないことを確認する。"""
         seen.append(names)
-        sync(editor, names)
+        sync(editor, names, states)
 
     monkeypatch.setattr(window.shape_combo, "sync", record)
     cmds.createNode("locator", parent="arm", skipSelect=True)
@@ -1614,6 +1624,316 @@ def test_shape_combo_restricts_only_unavailable_change(
     window.refresh()
     assert combo.isEnabled() and combo.model().index(0, 0).flags() & enabled
     assert "FocusBoundingBox" not in combo.toolTip()
+
+
+def _select_cubes(window: CtrlShpEditorWindow) -> None:
+    """transformとjointに通常版Cubeを作り、後者を代表にする。"""
+    window.editor.add_controllers("arm", "hand")
+    window.editor.set_shape("arm", "hand", shape_type="Cube")
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    _events()
+    _assert_synced(window, "arm", "hand")
+
+
+def _offset_editor(window: CtrlShpEditorWindow) -> FloatValueStepSpinBox:
+    """第1軸の正側にある距離とStepの入力欄を返す。"""
+    editor = window.shape_attributes.rows["offset1P"].editor
+    assert isinstance(editor, FloatValueStepSpinBox)
+    return editor
+
+
+def test_shape_attributes_follow_only_the_last_controller(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """末尾に通常版Cubeが一つある場合だけ、補助シェイプに関係なく表示する。"""
+    panel = window.shape_attributes
+    assert panel.isHidden()
+    window.editor.add_controllers("arm", "hand")
+    window.editor.set_shape("arm", shape_type="Cube")
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    assert window.shape_combo.placeholderText() == "Mixed"
+    assert panel.isHidden()
+
+    # 形状の削除が制限される状態でも本体の属性は編集できる
+    focus = cmds.createNode(
+        "bdCtrlShp_FocusBoundingBox", parent="arm", skipSelect=True
+    )
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert window.shape_combo.placeholderText() == "Mixed"
+    assert panel.isVisible()
+    _offset_editor(window).spin_box.setValue(2.5)
+    assert cmds.getAttr("armBDMainShape.offset1P") == 2.5
+    assert cmds.objExists(focus) and ctrl_shp.main_shape("hand") is None
+
+    # 重複する本体や単独の変形版では旧Cubeの入力欄を残さない
+    cmds.createNode("bdCtrlShp_DeformableCube", parent="arm", skipSelect=True)
+    _events()
+    assert panel.isHidden()
+    cmds.delete("armBDMainShape")
+    _events()
+    assert panel.isHidden()
+
+
+def test_shape_attributes_layout_and_axis_edits(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """グループと行を登録順に表示し、ホイール設定と軸の一括入力を反映する。"""
+    window.wheel_editing_action.setChecked(True)
+    _select_cubes(window)
+    panel = window.shape_attributes
+    assert tuple(panel.groups) == ("Axis", "Offset")
+    assert tuple(panel.rows) == (
+        "axis1",
+        "axis2",
+        "axisSwap",
+        "offset1P",
+        "offset1N",
+        "offset2P",
+        "offset2N",
+        "offset3P",
+        "offset3N",
+    )
+    for name, row in panel.rows.items():
+        group = panel.groups["Axis" if name.startswith("axis") else "Offset"]
+        assert group.content_widget.isAncestorOf(row)
+        assert row.editor.height() == maya_standard_control_height(row)
+    axis = panel.rows["axis1"].editor
+    other = panel.rows["axis2"].editor
+    swap = panel.rows["axisSwap"].editor
+    assert isinstance(axis, EnumComboBox) and axis.currentIndex() == 0
+    assert isinstance(other, EnumComboBox) and other.currentIndex() == 2
+    assert isinstance(swap, BoolCheckBox) and not swap.isChecked()
+    offset = _offset_editor(window)
+    fields = (axis, other, offset.spin_box, offset.step_spin_box)
+    assert not any(field.wheel_requires_focus() for field in fields)
+    window.wheel_editing_action.setChecked(False)
+    assert all(field.wheel_requires_focus() for field in fields)
+
+    # 軸と入れ替えを独立に確定し、Undoで最後の操作だけを戻す
+    axis.setCurrentIndex(4)
+    swap.click()
+    _events()
+    for name in ("arm", "hand"):
+        assert cmds.getAttr(name + "BDMainShape.axis1") == 4
+        assert cmds.getAttr(name + "BDMainShape.axisSwap")
+    cmds.undo()
+    _events()
+    assert not swap.isChecked() and axis.currentIndex() == 4
+    assert not cmds.getAttr("armBDMainShape.axisSwap")
+    _assert_synced(window, "arm", "hand")
+
+
+def test_shape_attributes_offset_step_and_absolute_edit(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """m表示のまま各本体への差分と絶対値を区別し、各入力を一度で戻す。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_attributes("arm", values={"offset1P": 100.0})
+    editor.set_attributes("hand", values={"offset1P": 200.0})
+    original = str(cmds.currentUnit(query=True, linear=True))
+    try:
+        cmds.currentUnit(linear="m")
+        _events()
+        offset = _offset_editor(window)
+        spin = offset.spin_box
+        assert spin.value() == 2
+        cmds.flushUndo()
+        _press(spin, qt.Qt.Key.Key_Return)
+        offset.step_spin_box.setValue(0.25)
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        spin.stepBy(1)
+        _events()
+        values = editor.attribute_values("arm", "hand", names="offset1P")
+        assert values == {
+            "arm": {"offset1P": 125.0},
+            "hand": {"offset1P": 225.0},
+        }
+        cmds.undo()
+        _events()
+        assert spin.value() == 2
+        assert cmds.getAttr("armBDMainShape.offset1P") == 1
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        cmds.redo()
+        _events()
+        assert spin.value() == 2.25
+
+        # 文字を直接入力した場合だけ全対象を同じ値に揃える
+        line = spin.findChild(qt.QLineEdit)
+        assert isinstance(line, qt.QLineEdit)
+        line.setText("3")
+        line.setModified(True)
+        _press(spin, qt.Qt.Key.Key_Return)
+        assert cmds.getAttr("armBDMainShape.offset1P") == 3
+        assert cmds.getAttr("handBDMainShape.offset1P") == 3
+        cmds.undo()
+        _events()
+        assert (
+            editor.attribute_values("arm", "hand", names="offset1P") == values
+        )
+        _assert_synced(window, "arm", "hand")
+    finally:
+        cmds.currentUnit(linear=original)
+        _events()
+
+
+def test_shape_attributes_exclude_locked_plugs(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表の保護状態と実値を示したまま、別の本体の編集可能な属性へ適用する。"""
+    _select_cubes(window)
+    rows = window.shape_attributes.rows
+    axis = rows["axis1"].editor
+    assert isinstance(axis, EnumComboBox)
+    cmds.setAttr("handBDMainShape.axis1", lock=True)
+    cmds.setAttr("handBDMainShape.offset1P", lock=True)
+    _events()
+    assert rows["axis1"].input_indicator.input_state == "locked"
+    assert rows["offset1P"].input_indicator.input_state == "locked"
+    spin = _offset_editor(window).spin_box
+    assert spin.isEnabled() and spin.value() == 0.5
+    warnings: list[str] = []
+
+    def record(message: str, kind: int, _data: object) -> None:
+        """対象から除外した理由がMayaへ通知されたことを確認する。"""
+        if kind == om.MCommandMessage.kWarning and message.startswith(
+            "[bdCtrlShpEditor] "
+        ):
+            warnings.append(message)
+
+    callback = om.MCommandMessage.addCommandOutputCallback(record)
+    try:
+        spin.setValue(4)
+        _events()
+        assert any("hand.offset1P" in warning for warning in warnings)
+        assert cmds.getAttr("armBDMainShape.offset1P") == 4
+        assert spin.value() == 0.5
+        cmds.setAttr("handBDMainShape.offset1P", lock=False)
+        _set_scalar("handBDMainShape.offset1P", 3.0)
+        _events()
+        assert spin.value() == 3
+        assert rows["offset1P"].input_indicator.input_state != "locked"
+        for value in (4, 1):
+            assert axis.isEnabled()
+            axis.setCurrentIndex(value)
+            _events()
+            assert axis.currentIndex() == 0
+            assert cmds.getAttr("armBDMainShape.axis1") == value
+        assert cmds.getAttr("handBDMainShape.axis1", lock=True)
+        cmds.select("hand", replace=True)
+        _events()
+        assert not axis.isEnabled()
+    finally:
+        om.MMessage.removeCallback(callback)
+
+
+def test_shape_attributes_reuse_and_dispose(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択の変更時に下書きと旧監視だけを捨て、開閉状態とStepを維持する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    panel.groups["Axis"].set_expanded(False)
+    row = panel.rows["offset1P"]
+    first = row.binding
+    offset = _offset_editor(window)
+    offset.setSingleStep(0.25)
+
+    # 代表が同じでも、編集対象が変われば未確定の文字を捨てる
+    spin = offset.spin_box
+    spin.setFocus()
+    _events()
+    line = spin.findChild(qt.QLineEdit)
+    assert isinstance(line, qt.QLineEdit)
+    line.setText("9")
+    line.setModified(True)
+    cmds.select("hand", replace=True)
+    _events()
+    window.shape_combo.setFocus()
+    _events()
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+
+    # 代表を変更してから旧代表を編集しても、表示値には反映されない
+    cmds.select("arm", replace=True)
+    _events()
+    assert panel.rows["offset1P"] is row
+    assert first.is_disposed
+    _set_scalar("armBDMainShape.offset1P", 2.0)
+    _set_scalar("handBDMainShape.offset1P", 4.0)
+    _events()
+    assert spin.value() == 2
+    second = row.binding
+    _activate_shape(window, 0)
+    assert panel.isHidden() and second.is_disposed
+    _activate_shape(window, 1)
+    assert not panel.groups["Axis"].is_expanded()
+    assert _offset_editor(window).singleStep() == 0.25
+    assert _offset_editor(window).spin_box.value() == 2
+    bindings = [item.binding for item in panel.rows.values()]
+    window.dock_closed.emit()
+    assert all(binding.is_disposed for binding in bindings)
+
+
+def test_shape_attributes_ignore_pending_input_after_target_changes(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択変更や同名での本体再作成と同時に確定された古い値を破棄する。"""
+    _select_cubes(window)
+    spin = _offset_editor(window).spin_box
+    cmds.select("hand", replace=True)
+    spin.setValue(8)
+    _events()
+    _assert_synced(window, "hand")
+    assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+
+    # 親の選択も本体の名前も同じだが、以前の入力先は既に存在しない
+    cmds.delete("handBDMainShape")
+    cmds.createNode(
+        "bdCtrlShp_Cube",
+        name="handBDMainShape",
+        parent="hand",
+        skipSelect=True,
+    )
+    _set_scalar("handBDMainShape.offset1P", 2.5)
+    spin.setValue(9)
+    _events()
+    assert cmds.getAttr("handBDMainShape.offset1P") == 2.5
+    assert _offset_editor(window).spin_box.value() == 2.5
+
+
+def test_shape_attributes_edit_only_filtered_group_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """検索と個別解除で絞り込んだ対象を、行を非表示にしたまま一括編集する。"""
+    arm = _register_search_arms(window)
+    window.editor.set_shape(arm, shape_type="Cube")
+    _events()
+    tree = window.controller_tree
+    window.search_edit.setText("L_")
+    root = tree.topLevelItem(0)
+    _click_row(tree, root)
+    _click_row(tree, root.child(2), modifiers=_CTRL)
+    window.show_controllers_check.setChecked(False)
+    _assert_synced(window, "L_shoulder", "L_hand")
+
+    # 編集とUndoのどちらも選択や検索条件を変更しない
+    _offset_editor(window).spin_box.setValue(2)
+    _events()
+    values = window.editor.attribute_values(arm, names="offset1P")
+    assert {n for n, v in values.items() if v["offset1P"] == 2} == {
+        "L_shoulder",
+        "L_hand",
+    }
+    cmds.undo()
+    _events()
+    assert _offset_editor(window).spin_box.value() == 0.5
+    _assert_synced(window, "L_shoulder", "L_hand")
+    assert window.search_edit.text() == "L_"
+    assert not window.show_controllers_check.isChecked()
 
 
 def test_tree_selection_sync(window: CtrlShpEditorWindow) -> None:

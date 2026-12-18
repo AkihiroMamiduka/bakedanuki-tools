@@ -66,12 +66,14 @@ class ShapeComboBox(qt.QComboBox):
         self.setToolTip(reason)
         self.setEnabled(False)
 
-    def sync(self, editor: Editor, names: tuple[str, ...]) -> None:
-        """シーンを読み取り、混在表示と候補ごとの操作可否を更新する。"""
-        if not names:
-            self.clear_selection()
-            return
-        labels = {_shape_label(state) for state in editor.shape_states(*names)}
+    def sync(
+        self,
+        editor: Editor,
+        names: tuple[str, ...],
+        states: tuple[ShapeState, ...],
+    ) -> None:
+        """属性欄と同じ照会結果から、混在表示と候補の操作可否を更新する。"""
+        labels = {_shape_label(state) for state in states}
         if not labels:
             self.clear_selection()
             return

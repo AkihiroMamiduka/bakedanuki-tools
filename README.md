@@ -223,6 +223,11 @@ Ctrlクリックで個別の行や子グループを外せます。右クリッ�
 `None`で本体を削除します。親や登録は維持され、各操作はまとめてUndoできます。
 Mayaでシェイプを追加・削除したり、親を変更したりすると、選び直さずに形状表示が更新されます。
 
+形状タイプの下にある[AxisとOffset](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-2-3-axisとoffsetのui)で、
+通常版Cubeの軸と各面の位置を調整できます。複数選択時は最後に選んだコントローラーの値を表示します。
+Offsetに数値を入力すると選択中のCubeを同じ値に揃え、値欄の上下ボタンを押すと各Cubeの現在値から
+Step分だけ増減します。
+
 ツリーにフォーカスがあるときは、**Ctrl＋R**で登録、**Ctrl＋G**でグループ作成、
 **Ctrl＋A**で全選択ができます。[ショートカットの一覧](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#右クリックメニュー)は
 右クリックメニューでも確認できます。ツリーが空のときは、中央の案内をクリックしてからCtrl＋Rを押します。
@@ -264,8 +269,9 @@ print(window.editor.attribute_values(*window.selected_controllers(), names="size
 UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選択やツリーの表示は変わりません。
 通常版Cubeは登録名やグループから[属性の照会・一括編集・初期化](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)もできます。
 
-`bakedanuki-util`も工程4-1-2対応版へ更新してください。旧版の`bdUtilCommands.py`をロード済みなら、
-シーンを保存してMayaを再起動してください。`bd_util.ui.MiddleDragReorderTreeWidget`には、
+`bakedanuki-util`は`MayaAttributeRow`を含む工程4-2-2対応版が必要です。
+旧版の`bdUtilCommands.py`をロード済みなら、シーンを保存してMayaを再起動してください。
+`bd_util.ui.MiddleDragReorderTreeWidget`には、
 自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。
 再起動が不要な場合、toolsだけを更新したときは`bd_tools.reload_package()`、utilも更新したときは
 `bd_tools.reload_package(reload_util=True)`で反映します。登録はウィンドウを閉じるか、

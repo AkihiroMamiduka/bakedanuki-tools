@@ -12,6 +12,7 @@ from maya.api import OpenMaya as om
 from bd_util import node_types
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import (
+    MayaAttributeEdit,
     MayaCallbackRegistry,
     MayaDockableWindow,
     MayaUiStateTracker,
@@ -33,6 +34,7 @@ from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from ._hierarchy import MoveConflict, MovePreview
 from ._preferences import read_preference, save_preference
 from ._search import SearchTarget
+from ._shape_attributes import ShapeAttributes
 from ._shape_combo import ShapeComboBox
 from .controller_tree import ControllerTree
 from .editor import Editor, Group
@@ -118,7 +120,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         )
         self.wheel_editing_action.setCheckable(True)
         self.wheel_editing_action.setToolTip(
-            "フォーカスのない形状欄でもホイール編集を有効にします。"
+            "フォーカスのない形状タイプ、数値、Step、列挙欄でも"
+            "ホイール編集を有効にします。"
             "ホイールでは本体を削除できません。"
         )
         add_action = cast(
@@ -139,6 +142,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         shape_tab = qt.QWidget()
         self.tabs.addTab(shape_tab, "形状")
         self.shape_combo = ShapeComboBox(shape_tab)
+        self.shape_attributes = ShapeAttributes(shape_tab)
         controls = (
             self.namespace_combo,
             self.search_target_combo,
@@ -186,7 +190,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         shape_layout = qt.QVBoxLayout(shape_tab)
         shape_layout.setContentsMargins(6, 6, 6, 6)
         shape_layout.addLayout(shape_row)
-        shape_layout.addStretch(1)
+        shape_layout.addWidget(self.shape_attributes, 1)
+        shape_layout.setAlignment(qt.Qt.AlignmentFlag.AlignTop)
         self.splitter.addWidget(left)
         self.splitter.addWidget(self.tabs)
         cast(Callable[[list[int]], None], getattr(self.splitter, "setSizes"))(
@@ -202,7 +207,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.wheel_editing_action.toggled.connect(
             self.shape_combo.set_wheel_editing_without_focus
         )
+        self.wheel_editing_action.toggled.connect(
+            self.shape_attributes.set_wheel_editing_without_focus
+        )
         self.shape_combo.activated.connect(self._apply_shape)
+        self.shape_attributes.edit_requested.connect(self._apply_attribute)
         self.namespace_combo.opening.connect(self.refresh)
         self.namespace_combo.currentIndexChanged.connect(
             self._switch_namespace
@@ -454,6 +463,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """新しいシーンには以前の登録を持ち込まない。"""
         self._selection_pending = False
         self._sent_selection = None
+        self.shape_attributes.clear_selection()
         self.editor = Editor()
         self.controller_tree.reset_scene()
         self.search_edit.clear()
@@ -557,9 +567,48 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if not self._tree_pending:
             self._timer.stop()
         try:
-            self.shape_combo.sync(self.editor, self.selected_controllers())
+            names = self.selected_controllers()
+            states = self.editor.shape_states(*names)
+            self.shape_combo.sync(self.editor, names, states)
         except (ValueError, RuntimeError, TypeError) as error:
             self.shape_combo.clear_selection(str(error))
+            self.shape_attributes.clear_selection()
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+            return
+        try:
+            self.shape_attributes.sync(names, states)
+        except (ValueError, RuntimeError, TypeError) as error:
+            self.shape_attributes.clear_selection()
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+
+    def _apply_attribute(self, name: str, edit: MayaAttributeEdit) -> None:
+        """各対象の検証と一括UndoをEditorへ委ね、除外した理由を知らせる。"""
+        names = self.shape_attributes.controller_names
+        if self.is_disposed or not names:
+            return
+        binding = self.shape_attributes.rows[name].binding
+        # 同じイベント内に選択や本体が変わったら、古い入力を持ち越さない
+        if self._timer.isActive():
+            self._flush_updates()
+        if binding.is_disposed or names != self.selected_controllers():
+            return
+        try:
+            if isinstance(edit.value, str):
+                raise TypeError("文字列は形状属性に指定できません")
+            result = self.editor.set_attributes(
+                *names, values={name: edit.value}, relative=edit.relative
+            )
+            if result.skipped:
+                details = "\n".join(
+                    f"{item.controller_name}.{item.name}  {item.reason}"
+                    for item in result.skipped
+                )
+                om.MGlobal.displayWarning(
+                    f"[bdCtrlShpEditor] 編集対象から除外しました。\n{details}"
+                )
+            if not binding.is_disposed:
+                binding.refresh()
+        except (ValueError, RuntimeError, TypeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
     def _apply_shape(self, index: int) -> None:
@@ -784,6 +833,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             return
         self.controller_tree.cancel_reorder()
         self._timer.stop()
+        self.shape_attributes.clear_selection()
         self._callbacks.dispose()
         owner, tool_id, _, _ = CTRL_SHP_EDITOR_REOPEN
         unregister_open_tool(owner, tool_id, token=self._reopen_token)

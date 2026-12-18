@@ -502,8 +502,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **4-2-2. [属性編集行の共通部品](bd_ctrl_shp_editor.md#工程4-2-2-属性編集行の共通部品)（util・tools）**
     `bd_util.maya.ui.MayaAttributeRow`に行の配置、入力操作、Bindingの付け替えをまとめ、
     bdChannelBoxの値編集行に採用。
-  - [ ] **4-2-3. [AxisとOffsetのUI](bd_ctrl_shp_editor.md#工程4-2から4-4-形状と描画のグループ)（tools）**
-    形状タブの最初の2区画でenum・bool・距離の入力、代表の切り替え、外部変更との同期を確認する。
+  - [x] **4-2-3. [AxisとOffsetのUI](bd_ctrl_shp_editor.md#工程4-2-3-axisとoffsetのui)（tools）**
+    形状タブに通常版Cubeの9項目を追加。選択末尾の値を表示し、軸と各面の位置の一括編集、
+    Maya側の変更やUndo／Redoとの同期に対応。
   - [ ] **4-2-4. [属性行の複数選択と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-属性行と複数選択)（tools・util）**
     「表示されている値に揃える」、属性行・グループの初期化、Step設定、展開状態の保存・復元に対応する。
   - [ ] **4-3. 形状タブの残り7区画（tools）**　ScaleからTransformまでをChannel Box順に追加し、
