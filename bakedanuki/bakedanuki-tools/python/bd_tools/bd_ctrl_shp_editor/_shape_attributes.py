@@ -1,11 +1,11 @@
 # coding: utf-8
-"""形状タブで代表の本体を監視し、明示的な入力をウィンドウへ渡す。"""
+"""形状・描画タブで代表の本体を監視し、明示的な入力をウィンドウへ渡す。"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
-from typing import cast
+from typing import Literal, cast
 
 from maya import cmds
 from maya.api import OpenMaya as om
@@ -17,6 +17,7 @@ from bd_util.maya.ui import (
     MayaAttributeEdit,
     MayaAttributeRow,
     MayaBoolPlugsBinding,
+    MayaEditSession,
     MayaEnumPlugsBinding,
     MayaFloatPlugsBinding,
     maya_standard_control_height,
@@ -30,6 +31,7 @@ from bd_util.ui import (
     AttributeRowSelection,
     CollapsibleGroup,
     EnumComboBox,
+    FloatSliderSpinBox,
     FloatStepProfile,
     FloatStepSetting,
     FloatUnitKind,
@@ -45,12 +47,13 @@ __all__ = ["ShapeAttributes"]
 _GROUP_TITLES = {"GuideLine": "Guide Line", "OffsetLine": "Offset Line"}
 _GROUP_SWITCHES = {"Fin": "fin", "Part": "part", "Wide": "wide"}
 _PART_END_SIZES = ("partMainSize", "partSubSize")
+_LINE_ONLY = ("rateTmp", "invertTmp", "drawWidth")
 _MIN_EDITOR_WIDTH = 160
 _MIN_VALUE_WIDTH = 90
 
 
 def _fit_shape_row(row: MayaAttributeRow) -> None:
-    """軸名や面番号を末尾まで表示し、狭いドックではStep幅を保って値欄を縮める。"""
+    """属性名を末尾まで表示し、狭いドックではStepやSliderの幅を保つ。"""
     label = row.name_label
     margins = label.contentsMargins()
     label.setMinimumWidth(
@@ -60,8 +63,14 @@ def _fit_shape_row(row: MayaAttributeRow) -> None:
     )
     # 入力列の最大幅は共通部品に従い、最小幅を下回る場合だけ横スクロールする
     row.editor.setMinimumWidth(_MIN_EDITOR_WIDTH)
-    if isinstance(row.editor, FloatValueStepSpinBox):
+    if isinstance(row.editor, (FloatValueStepSpinBox, FloatSliderSpinBox)):
         row.editor.spin_box.setMinimumWidth(_MIN_VALUE_WIDTH)
+    if isinstance(row.editor, FloatValueStepSpinBox):
+        # 固定幅用の末尾余白を値欄に割り当て、StepとSliderの左端を揃える
+        fields = row.editor.layout()
+        if isinstance(fields, qt.QHBoxLayout):
+            fields.setStretch(fields.count() - 1, 0)
+            fields.setStretchFactor(row.editor.spin_box, 1)
     layout = row.layout()
     if isinstance(layout, qt.QHBoxLayout):
         layout.setStretchFactor(label, 0)
@@ -84,7 +93,7 @@ def _binding(
             track_input_state=True,
             parent=parent,
         )
-    if attr.attr_type in ("double", "doubleLinear", "doubleAngle"):
+    if attr.attr_type in ("float", "double", "doubleLinear", "doubleAngle"):
         return MayaFloatPlugsBinding(
             [resolve_float_plug(path, attr.attr_path)],
             track_input_state=True,
@@ -116,13 +125,19 @@ class _ShapeGroup(CollapsibleGroup):
 
 
 class ShapeAttributes(qt.QScrollArea):
-    """形状タイプの下に、チャンネルボックスの定義順で属性を並べる。"""
+    """指定タブの属性をチャンネルボックスの定義順で並べる。"""
 
     edit_requested = qt.Signal(object, object)
 
-    def __init__(self, parent: qt.QWidget) -> None:
+    def __init__(
+        self,
+        parent: qt.QWidget,
+        category: Literal["shape", "draw"],
+        step_profile: FloatStepProfile,
+    ) -> None:
         """表示対象がなくてもグループの開閉状態と行ごとのStepを保持する。"""
         super().__init__(parent)
+        self._category = category
         self.setFrameShape(qt.QFrame.Shape.NoFrame)
         self.setWidgetResizable(True)
         self.setSizePolicy(
@@ -141,8 +156,9 @@ class ShapeAttributes(qt.QScrollArea):
         self._retyped: tuple[str, float] | None = None
         self.selection = AttributeRowSelection(self)
         self.selection.selection_changed.connect(self._close_menu)
-        self.step_profile = FloatStepProfile(self)
+        self.step_profile = step_profile
         self.step_profile.changed.connect(self._sync_steps)
+        self.slider_edit = MayaEditSession(self, chunk_name="bdCtrlShpEditor")
 
         # 一括開閉の範囲をこのタブに限定し、属性が少ないときは上に詰める
         page = qt.QWidget()
@@ -153,7 +169,7 @@ class ShapeAttributes(qt.QScrollArea):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         for group in ctrl_shp.attribute_groups("Cube"):
-            if group.category != "shape":
+            if group.category != category:
                 continue
             box = _ShapeGroup(
                 _GROUP_TITLES.get(group.name, group.name),
@@ -172,14 +188,12 @@ class ShapeAttributes(qt.QScrollArea):
         self.hide()
 
     def register_settings(self, manager: UiStateManager) -> None:
-        """本体の有無にかかわらず、展開状態とStepをツール専用設定に登録する。"""
+        """本体の有無にかかわらず、タブごとに見出しの展開状態を登録する。"""
         for name, group in self.groups.items():
             manager.register_checkable_action(
-                f"shape_{name.lower()}_expanded", group.toggle_action
+                f"{self._category}_{name.lower()}_expanded",
+                group.toggle_action,
             )
-        manager.register_float_step_profile(
-            "attribute_steps", self.step_profile
-        )
 
     @property
     def controller_names(self) -> tuple[str, ...]:
@@ -195,6 +209,7 @@ class ShapeAttributes(qt.QScrollArea):
     def clear_selection(self) -> None:
         """入力先を先に無効にし、再利用する行から古い本体の監視を外す。"""
         self._names = ()
+        self.slider_edit.finish()
         self._main = None
         self._retyped = None
         self._close_menu()
@@ -209,8 +224,12 @@ class ShapeAttributes(qt.QScrollArea):
         self,
         names: tuple[str, ...],
         states: tuple[ctrl_shp.ShapeState, ...],
+        *,
+        active: bool,
     ) -> None:
-        """末尾のコントローラーに一意な通常版Cubeがあるときだけ表示する。"""
+        """表示するタブだけ新規に接続し、同じ選択でのタブ往復は行を再利用する。"""
+        if not active and not self._names:
+            return
         if not states or len(states) != len(names):
             self.clear_selection()
             return
@@ -223,11 +242,18 @@ class ShapeAttributes(qt.QScrollArea):
 
         # 同じ本体のまま対象が変わったときも、未確定入力は引き継がない
         cube = shapes[0]
-        if (
+        same_cube = (
             self._main is not None
             and self._main.isValid()
             and self._main.object() == cube.m_obj
-        ):
+        )
+        if not active:
+            self._close_menu()
+            self.slider_edit.finish()
+            if not same_cube or names != self._names:
+                self.clear_selection()
+            return
+        if same_cube:
             if names != self._names:
                 self._names = ()
                 self._retyped = None
@@ -268,9 +294,9 @@ class ShapeAttributes(qt.QScrollArea):
                 self._create_row(path, attr, binding, old)
             binding.state_changed.connect(partial(self._sync_input, attr.name))
             # Qtの入力途中の値ではなく、外部変更も含む代表の確定値で判定する
-            if (
-                attr.name in _GROUP_SWITCHES.values()
-                or attr.name == "partType"
+            if attr.name in _GROUP_SWITCHES.values() or attr.name in (
+                "partType",
+                "drawStyle",
             ):
                 binding.view_model.value.changed.connect(
                     self._sync_visible_rows
@@ -310,6 +336,14 @@ class ShapeAttributes(qt.QScrollArea):
             # 共通部品が単位別に設定した初期値を、個人設定の復元前に控える
             unit = spin.view_model.presentation.unit_kind
             self._default_steps[attr.attr_path, unit] = row.editor.singleStep()
+        if isinstance(row.editor, FloatSliderSpinBox):
+            # ドラッグやキーリピートの終了・中断を同じUndo区間へ結び付ける
+            slider = row.editor.slider
+            slider.editStarted.connect(self.slider_edit.begin)
+            slider.editFinished.connect(self.slider_edit.finish)
+            self.slider_edit.finished.connect(slider.finish_edit)
+        if isinstance(row.editor, (FloatValueStepSpinBox, FloatSliderSpinBox)):
+            spin = row.editor.spin_box
             line = spin.findChild(qt.QLineEdit)
             if isinstance(line, qt.QLineEdit):
                 line.textEdited.connect(partial(self._track_input, attr.name))
@@ -336,13 +370,20 @@ class ShapeAttributes(qt.QScrollArea):
         if not self._names:
             return
         self._close_menu()
-        disabled = {
-            group
-            for group, name in _GROUP_SWITCHES.items()
-            if not self.rows[name].binding.view_model.value.value
-        }
-        part_type = self.rows["partType"].binding.view_model.value.value
-        both_ends = part_type == node_types.BdCtrlShpCube.partType.ATENDS
+        if self._category == "draw":
+            conditional = _LINE_ONLY
+            style = self.rows["drawStyle"].binding.view_model.value.value
+            visible = style != node_types.BdCtrlShpCube.drawStyle.FILL
+            disabled: set[str] = set()
+        else:
+            conditional = _PART_END_SIZES
+            part_type = self.rows["partType"].binding.view_model.value.value
+            visible = part_type == node_types.BdCtrlShpCube.partType.ATENDS
+            disabled = {
+                group
+                for group, name in _GROUP_SWITCHES.items()
+                if not self.rows[name].binding.view_model.value.value
+            }
 
         # フォーカスを失った数値欄から古い入力が確定される前に対象を更新する
         inactive = {
@@ -355,7 +396,7 @@ class ShapeAttributes(qt.QScrollArea):
             name: row.name_label
             for name, row in self.rows.items()
             if name not in inactive
-            and (both_ends or name not in _PART_END_SIZES)
+            and (visible or name not in conditional)
             and self.groups[self._attributes[name].group_name].is_expanded()
         }
         self._active_names = set(active)
@@ -363,12 +404,12 @@ class ShapeAttributes(qt.QScrollArea):
         if self._retyped is not None and self._retyped[0] not in active:
             self._retyped = None
 
-        # チェックボックスで復帰できる詳細は残し、両端専用の行だけ隠す
+        # チェックボックスで復帰できる詳細は残し、方式に依存する行だけ隠す
         for name, attr in self._attributes.items():
             if attr.group_name in _GROUP_SWITCHES:
                 self.rows[name].setEnabled(name not in inactive)
-        for name in _PART_END_SIZES:
-            self.rows[name].setVisible(both_ends)
+        for name in conditional:
+            self.rows[name].setVisible(visible)
 
     def _input_names(self, source: str) -> tuple[str, ...]:
         """未選択の行から始めた入力は、その行だけに適用する。"""
@@ -393,7 +434,7 @@ class ShapeAttributes(qt.QScrollArea):
         """表示中と同じ値を明示的に入力した場合だけ、確定まで記録する。"""
         self._retyped = None
         editor = self.rows[name].editor
-        if isinstance(editor, FloatValueStepSpinBox):
+        if isinstance(editor, (FloatValueStepSpinBox, FloatSliderSpinBox)):
             spin = editor.spin_box
             if (
                 spin.hasAcceptableInput()
@@ -412,7 +453,9 @@ class ShapeAttributes(qt.QScrollArea):
             row.binding, MayaFloatPlugsBinding
         ):
             return
-        if not isinstance(row.editor, FloatValueStepSpinBox):
+        if not isinstance(
+            row.editor, (FloatValueStepSpinBox, FloatSliderSpinBox)
+        ):
             return
         display = row.editor.spin_box.value()
         if pending[1] == display:
@@ -567,17 +610,20 @@ class ShapeAttributes(qt.QScrollArea):
 
     def _sync_input(self, name: str, *_args: object) -> None:
         """代表がロック・接続中でも、他の選択先への入力を受け付ける。"""
-        if len(self._names) < 2:
-            return
         # 編集可否は操作時にEditorが全対象で検証する。状態帯は代表のまま保つ
         row = self.rows[name]
         binding = row.binding
-        if binding.is_disposed or binding.writable_count:
-            return
-        if not binding.target_states[0].is_available:
+        if binding.is_disposed:
             return
         editor = row.editor
-        if isinstance(editor, FloatValueStepSpinBox):
+        multiple = (
+            len(self._names) > 1 and binding.target_states[0].is_available
+        )
+        if isinstance(editor, FloatSliderSpinBox):
+            editor.slider.set_delegate_input_enabled(multiple)
+        if not multiple or binding.writable_count:
+            return
+        if isinstance(editor, (FloatValueStepSpinBox, FloatSliderSpinBox)):
             editor.spin_box.setEnabled(True)
         else:
             editor.setEnabled(True)

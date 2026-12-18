@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from enum import Enum
+from functools import partial
 from typing import Literal, cast
 
 from maya.api import OpenMaya as om
@@ -22,6 +24,7 @@ from bd_util.maya.ui import (
     unregister_open_tool,
 )
 from bd_util.ui import (
+    FloatStepProfile,
     GroupBox,
     TreeReorderRequest,
     add_menu_section,
@@ -140,9 +143,16 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.search_edit = qt.QLineEdit(self.filter_group)
         self.tabs = qt.QTabWidget()
         shape_tab = qt.QWidget()
+        draw_tab = qt.QWidget()
         self.tabs.addTab(shape_tab, "形状")
+        self.tabs.addTab(draw_tab, "描画")
         self.shape_combo = ShapeComboBox(shape_tab)
-        self.shape_attributes = ShapeAttributes(shape_tab)
+        # Stepの全初期化と保存先はタブ間で共有し、属性行の選択は分ける
+        steps = FloatStepProfile(self)
+        self.shape_attributes = ShapeAttributes(shape_tab, "shape", steps)
+        self.draw_attributes = ShapeAttributes(draw_tab, "draw", steps)
+        self._panels = (self.shape_attributes, self.draw_attributes)
+        self._slider_warning = ""
         controls = (
             self.namespace_combo,
             self.search_target_combo,
@@ -192,6 +202,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         shape_layout.addLayout(shape_row)
         shape_layout.addWidget(self.shape_attributes, 1)
         shape_layout.setAlignment(qt.Qt.AlignmentFlag.AlignTop)
+        draw_layout = qt.QVBoxLayout(draw_tab)
+        draw_layout.setContentsMargins(6, 6, 6, 6)
+        draw_layout.addWidget(self.draw_attributes)
         self.splitter.addWidget(left)
         self.splitter.addWidget(self.tabs)
         cast(Callable[[list[int]], None], getattr(self.splitter, "setSizes"))(
@@ -207,11 +220,16 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.wheel_editing_action.toggled.connect(
             self.shape_combo.set_wheel_editing_without_focus
         )
-        self.wheel_editing_action.toggled.connect(
-            self.shape_attributes.set_wheel_editing_without_focus
-        )
+        for panel in self._panels:
+            self.wheel_editing_action.toggled.connect(
+                panel.set_wheel_editing_without_focus
+            )
+            panel.edit_requested.connect(
+                partial(self._apply_attributes, panel)
+            )
+            panel.slider_edit.finished.connect(self._clear_slider_warning)
+        self.tabs.currentChanged.connect(self._sync_shape)
         self.shape_combo.activated.connect(self._apply_shape)
-        self.shape_attributes.edit_requested.connect(self._apply_attributes)
         self.namespace_combo.opening.connect(self.refresh)
         self.namespace_combo.currentIndexChanged.connect(
             self._switch_namespace
@@ -247,7 +265,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.ui_state.register_checkable_action(
                 "wheel_editing_without_focus", self.wheel_editing_action
             )
-            self.shape_attributes.register_settings(self.ui_state)
+            for panel in self._panels:
+                panel.register_settings(self.ui_state)
+            self.ui_state.register_float_step_profile("attribute_steps", steps)
             self.ui_state_tracker = MayaUiStateTracker.for_dockable(
                 self.ui_state, self
             )
@@ -464,7 +484,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """新しいシーンには以前の登録を持ち込まない。"""
         self._selection_pending = False
         self._sent_selection = None
-        self.shape_attributes.clear_selection()
+        for panel in self._panels:
+            panel.clear_selection()
         self.editor = Editor()
         self.controller_tree.reset_scene()
         self.search_edit.clear()
@@ -573,24 +594,37 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.shape_combo.sync(self.editor, names, states)
         except (ValueError, RuntimeError, TypeError) as error:
             self.shape_combo.clear_selection(str(error))
-            self.shape_attributes.clear_selection()
+            for panel in self._panels:
+                panel.clear_selection()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             return
-        try:
-            self.shape_attributes.sync(names, states)
-        except (ValueError, RuntimeError, TypeError) as error:
-            self.shape_attributes.clear_selection()
-            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+        for index, panel in enumerate(self._panels):
+            try:
+                panel.sync(
+                    names, states, active=index == self.tabs.currentIndex()
+                )
+            except (ValueError, RuntimeError, TypeError) as error:
+                panel.clear_selection()
+                om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+
+    def _clear_slider_warning(self) -> None:
+        """同じ除外理由も次のドラッグでは改めて通知する。"""
+        self._slider_warning = ""
 
     def _apply_attributes(
         self,
+        panel: ShapeAttributes,
         attributes: tuple[str, ...],
         edit: MayaAttributeEdit | Literal["align", "reset"],
     ) -> None:
         """全行・全本体をEditorでまとめて検証し、一度のUndoで変更する。"""
-        panel = self.shape_attributes
         names = panel.controller_names
-        if self.is_disposed or not names or not attributes:
+        if (
+            self.is_disposed
+            or not names
+            or not attributes
+            or panel is not self._panels[self.tabs.currentIndex()]
+        ):
             return
         binding = panel.rows[attributes[0]].binding
         # 同じイベント内に選択や本体が変わったら、古い入力を持ち越さない
@@ -598,6 +632,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._flush_updates()
         if binding.is_disposed or names != self.selected_controllers():
             return
+        session = panel.slider_edit
+        if not isinstance(edit, MayaAttributeEdit) or edit.kind != "slider":
+            session.finish()
         try:
             if edit == "reset":
                 result = self.editor.reset_attributes(*names, names=attributes)
@@ -613,24 +650,30 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             else:
                 if isinstance(edit.value, str):
                     raise TypeError("文字列は形状属性に指定できません")
-                result = self.editor.set_attributes(
-                    *names,
-                    values={name: edit.value for name in attributes},
-                    relative=edit.relative,
-                )
+                # 押下だけで履歴を作らず、連続する書き込みを1回のUndoにまとめる
+                with session.write() if session.is_editing else nullcontext():
+                    result = self.editor.set_attributes(
+                        *names,
+                        values={name: edit.value for name in attributes},
+                        relative=edit.relative,
+                    )
             if result.skipped:
                 details = "\n".join(
                     f"{item.controller_name}.{item.name}  {item.reason}"
                     for item in result.skipped
                 )
-                om.MGlobal.displayWarning(
-                    f"[bdCtrlShpEditor] 編集対象から除外しました。\n{details}"
-                )
+                if details != self._slider_warning:
+                    om.MGlobal.displayWarning(
+                        f"[bdCtrlShpEditor] 編集対象から除外しました。\n{details}"
+                    )
+                    if session.is_editing:
+                        self._slider_warning = details
             for name in attributes:
                 target = panel.rows[name].binding
                 if not target.is_disposed:
                     target.refresh()
         except (ValueError, RuntimeError, TypeError) as error:
+            session.finish()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
     def _apply_shape(self, index: int) -> None:
@@ -855,7 +898,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             return
         self.controller_tree.cancel_reorder()
         self._timer.stop()
-        self.shape_attributes.clear_selection()
+        for panel in self._panels:
+            panel.clear_selection()
         self._callbacks.dispose()
         owner, tool_id, _, _ = CTRL_SHP_EDITOR_REOPEN
         unregister_open_tool(owner, tool_id, token=self._reopen_token)

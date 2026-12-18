@@ -256,6 +256,12 @@
 
 ### Added
 
+- `bdCtrlShpEditor`に「描画」タブを追加しました。通常版CubeのTemplateとDrawの計11項目を
+  複数のコントローラーで一括編集できます。`Fill`の間は線幅など3行を非表示にして値を保持します。
+  `rateTmp`と`transparency`のSliderは1回のドラッグをまとめてUndoできます。
+  グループの開閉状態と線幅のStepを個人設定に保存します。既存の設定やシーンの移行は不要です。
+  `bakedanuki-util`も工程4-4対応版へ更新し、起動中のMayaには
+  `bd_tools.reload_package(reload_util=True)`で反映してください。
 - `bdCtrlShpEditor`の「形状」タブにScale、Fin、Part、Wide、Guide Line、Offset Line、
   Transformを追加し、通常版Cubeの9グループ59項目を編集できるようにしました。
   最後に選んだコントローラーの設定に応じて詳細行を無効化・非表示にし、各行の値は保持します。

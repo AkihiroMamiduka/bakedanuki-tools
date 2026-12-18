@@ -26,6 +26,7 @@ from bd_util.maya.ui import get_ui_settings_file, maya_standard_control_height
 from bd_util.ui import (
     BoolCheckBox,
     EnumComboBox,
+    FloatSliderSpinBox,
     FloatValueStepSpinBox,
     GroupBox,
     qt,
@@ -1163,7 +1164,7 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
 def test_shape_tab_layout_and_preferences(
     window: CtrlShpEditorWindow, close_from_qt: bool
 ) -> None:
-    """形状欄を右側に置き、分割位置と設定メニューの選択を復元する。"""
+    """形状と描画のタブを右側に置き、分割位置と設定メニューの選択を復元する。"""
     splitter = window.splitter
     assert splitter.orientation() == qt.Qt.Orientation.Horizontal
     assert not splitter.childrenCollapsible()
@@ -1172,7 +1173,9 @@ def test_shape_tab_layout_and_preferences(
     assert left.isAncestorOf(window.controller_tree)
     assert left.isAncestorOf(window.filter_group)
     assert not splitter.isAncestorOf(window.namespace_combo)
-    assert window.tabs.count() == 1 and window.tabs.tabText(0) == "形状"
+    assert window.tabs.count() == 2
+    assert window.tabs.tabText(0) == "形状"
+    assert window.tabs.tabText(1) == "描画"
     assert window.tabs.widget(0).isAncestorOf(window.shape_combo)
     assert window.shape_combo.height() == window.namespace_combo.height()
     assert window.settings_menu.title() == "設定"
@@ -1957,8 +1960,13 @@ def _click_attribute(
     name: str,
     modifiers: qt.Qt.KeyboardModifier = qt.Qt.KeyboardModifier.NoModifier,
 ) -> None:
-    """属性名の中央に左ボタンの押下・解放を送る。"""
-    label = window.shape_attributes.rows[name].name_label
+    """表示中のタブで属性名の中央に左ボタンの押下・解放を送る。"""
+    panel = (
+        window.shape_attributes
+        if window.tabs.currentIndex() == 0
+        else window.draw_attributes
+    )
+    label = panel.rows[name].name_label
     assert label.isVisible()
     point = label.rect().center()
     left = qt.Qt.MouseButton.LeftButton
@@ -2500,6 +2508,404 @@ def test_shape_attribute_actions_restore_steps_and_groups(
         assert _offset_editor(reopened).singleStep() == 0.125
         _offset_editor(reopened).setSingleStep(1)
         assert not panel.step_profile.entries
+    finally:
+        reopened.dock_closed.emit()
+        reopened.deleteLater()
+        _events()
+
+
+def _show_draw_tab(window: CtrlShpEditorWindow) -> None:
+    """描画タブを開き、選択と入力欄の同期を待つ。"""
+    window.tabs.setCurrentIndex(1)
+    _events()
+
+
+def test_draw_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
+    """描画の2区画を登録順に表示し、全ての入力欄にホイール方針を渡す。"""
+    window.wheel_editing_action.setChecked(True)
+    _select_cubes(window)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    groups = tuple(
+        group
+        for group in ctrl_shp.attribute_groups("Cube")
+        if group.category == "draw"
+    )
+    assert tuple(panel.groups) == ("Template", "Draw")
+    assert len(panel.rows) == 11
+    assert tuple(panel.rows) == tuple(
+        attr.name for group in groups for attr in group.attributes
+    )
+    assert panel.horizontalScrollBar().maximum() == 0
+    for group in groups:
+        layout = panel.groups[group.name].content_widget.layout()
+        assert isinstance(layout, qt.QVBoxLayout)
+        for index, attr in enumerate(group.attributes):
+            row = panel.rows[attr.name]
+            assert layout.indexOf(row) == index and row.isVisible()
+            assert row.editor.height() == maya_standard_control_height(row)
+            if attr.attr_type == "bool":
+                assert isinstance(row.editor, BoolCheckBox)
+
+    rate = panel.rows["rateTmp"].editor
+    transparency = panel.rows["transparency"].editor
+    style = panel.rows["drawStyle"].editor
+    width = panel.rows["drawWidth"].editor
+    assert isinstance(rate, FloatSliderSpinBox)
+    assert isinstance(transparency, FloatSliderSpinBox)
+    assert isinstance(style, EnumComboBox) and style.currentText() == "Line"
+    assert isinstance(width, FloatValueStepSpinBox)
+    # 幅に余裕があるときも値欄の幅と補助欄の開始位置を揃える
+    window.resize(900, 480)
+    _events()
+    assert rate.spin_box.width() == width.spin_box.width()
+    assert transparency.slider.x() == width.step_spin_box.x()
+    fields = (
+        rate.spin_box,
+        transparency.spin_box,
+        style,
+        width.spin_box,
+        width.step_spin_box,
+    )
+    assert not any(field.wheel_requires_focus() for field in fields)
+    window.wheel_editing_action.setChecked(False)
+    assert all(field.wheel_requires_focus() for field in fields)
+
+
+def test_draw_fill_hides_only_line_rows(window: CtrlShpEditorWindow) -> None:
+    """Fillで線専用の行だけを隠し、選択から除外しても値とUndoを保つ。"""
+    _select_cubes(window)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    rate = panel.rows["rateTmp"].editor
+    invert = panel.rows["invertTmp"].editor
+    width = panel.rows["drawWidth"].editor
+    style = panel.rows["drawStyle"].editor
+    assert isinstance(rate, FloatSliderSpinBox)
+    assert isinstance(invert, BoolCheckBox)
+    assert isinstance(width, FloatValueStepSpinBox)
+    assert isinstance(style, EnumComboBox)
+    rate.spin_box.setValue(0.25)
+    invert.click()
+    width.spin_box.setValue(3.5)
+    _click_attribute(window, "transparency")
+    hidden = {"rateTmp": 0.25, "invertTmp": True, "drawWidth": 3.5}
+    for name in hidden:
+        _click_attribute(window, name, _CTRL)
+    assert set(panel.selection.selected_names()) == {*hidden, "transparency"}
+
+    # タブ内の2区画をまたいで表示を即時に切り替える
+    cmds.flushUndo()
+    style.setCurrentIndex(style.findText("Fill"))
+    assert {name for name, row in panel.rows.items() if row.isHidden()} == set(
+        hidden
+    )
+    assert panel.selection.selected_names() == ("transparency",)
+    for node in ("arm", "hand"):
+        assert cmds.getAttr(node + "BDMainShape.drawStyle") == 1
+        assert (
+            window.editor.attribute_values(node, names=hidden)[node] == hidden
+        )
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert style.currentText() == "Line"
+    assert all(panel.rows[name].isVisible() for name in hidden)
+    assert rate.spin_box.value() == 0.25 and invert.isChecked()
+    assert width.spin_box.value() == 3.5
+    cmds.redo()
+    _events()
+    assert style.currentText() == "Fill"
+    assert all(panel.rows[name].isHidden() for name in hidden)
+
+
+def test_draw_line_representative_edits_fill_width(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表がLineなら、Fillの本体にも線幅を設定し、選択順と外部変更に追従する。"""
+    _select_cubes(window)
+    _set_scalar("armBDMainShape.drawStyle", 1)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    row = panel.rows["drawWidth"]
+    width = row.editor
+    assert row.isVisible() and isinstance(width, FloatValueStepSpinBox)
+    width.spin_box.setValue(4)
+    assert cmds.getAttr("armBDMainShape.drawStyle") == 1
+    assert cmds.getAttr("armBDMainShape.drawWidth") == 4
+    assert cmds.getAttr("handBDMainShape.drawWidth") == 4
+
+    # 代表だけが変わっても非表示条件を再判定する
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert row.isHidden()
+    _set_scalar("armBDMainShape.drawStyle", 0)
+    _events()
+    assert row.isVisible() and width.spin_box.value() == 4
+    _assert_synced(window, "hand", "arm")
+
+
+def test_draw_slider_fields_exclude_locked_plugs(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表がロック中なら他の本体だけに透明度を設定し、代表の値は保つ。"""
+    _select_cubes(window)
+    cmds.setAttr("handBDMainShape.transparency", lock=True)
+    _show_draw_tab(window)
+    row = window.draw_attributes.rows["transparency"]
+    field = row.editor
+    assert isinstance(field, FloatSliderSpinBox)
+    assert row.input_indicator.input_state == "locked"
+    assert field.spin_box.isEnabled() and field.slider.isEnabled()
+    field.spin_box.setValue(0.5)
+    _events()
+    assert cmds.getAttr("armBDMainShape.transparency") == 0.5
+    assert cmds.getAttr("handBDMainShape.transparency") == 0
+    assert field.spin_box.value() == 0
+    cmds.select("hand", replace=True)
+    _events()
+    assert not field.spin_box.isEnabled() and not field.slider.isEnabled()
+
+
+@pytest.mark.parametrize("attribute", ["rateTmp", "transparency"])
+def test_draw_slider_drag_is_one_undo(
+    window: CtrlShpEditorWindow, attribute: str
+) -> None:
+    """ドラッグの途中値も両方に適用し、1回のUndoで元の異なる値へ戻す。"""
+    _select_cubes(window)
+    arm = f"armBDMainShape.{attribute}"
+    hand = f"handBDMainShape.{attribute}"
+    _set_scalar(arm, 0.125)
+    _set_scalar(hand, 0.25)
+    _show_draw_tab(window)
+    editor = window.draw_attributes.rows[attribute].editor
+    assert isinstance(editor, FloatSliderSpinBox)
+    slider = editor.slider
+    cmds.flushUndo()
+    slider.sliderPressed.emit()
+    slider.sliderReleased.emit()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 途中でMayaからの属性変更通知が届いても操作区間を分けない
+    slider.sliderPressed.emit()
+    for value in (0.5, 0.75):
+        slider.setValue(round(slider.maximum() * value))
+        _events()
+        assert cmds.getAttr(arm) == cmds.getAttr(hand) == value
+        assert editor.spin_box.value() == value
+    slider.sliderReleased.emit()
+    cmds.undo()
+    _events()
+    assert cmds.getAttr(arm) == 0.125 and cmds.getAttr(hand) == 0.25
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.spin_box.value() == 0.25
+    cmds.redo()
+    _events()
+    assert cmds.getAttr(arm) == cmds.getAttr(hand) == 0.75
+    assert slider.value() == round(slider.maximum() * 0.75)
+
+
+def test_draw_slider_drag_with_locked_representative(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表がロック中でも残りの対象へ連続入力し、除外警告は1回にまとめる。"""
+    _select_cubes(window)
+    _show_draw_tab(window)
+    cmds.setAttr("handBDMainShape.transparency", lock=True)
+    _events()
+    field = window.draw_attributes.rows["transparency"].editor
+    assert isinstance(field, FloatSliderSpinBox)
+    slider = field.slider
+    warnings: list[str] = []
+
+    def record(message: str, kind: int, _data: object) -> None:
+        """この属性の除外通知だけを数える。"""
+        if (
+            kind == om.MCommandMessage.kWarning
+            and "hand.transparency" in message
+        ):
+            warnings.append(message)
+
+    callback = om.MCommandMessage.addCommandOutputCallback(record)
+    try:
+        cmds.flushUndo()
+        slider.sliderPressed.emit()
+        for value in (0.25, 0.5):
+            slider.setValue(round(slider.maximum() * value))
+            _events()
+            assert slider.isEnabled() and field.spin_box.value() == 0
+            assert cmds.getAttr("armBDMainShape.transparency") == value
+            assert cmds.getAttr("handBDMainShape.transparency") == 0
+        slider.sliderReleased.emit()
+        assert len(warnings) == 1
+        cmds.undo()
+        _events()
+        assert cmds.getAttr("armBDMainShape.transparency") == 0
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    finally:
+        om.MMessage.removeCallback(callback)
+
+
+def test_draw_slider_tab_switch_finishes_drag(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """押下中にタブを移っても次の入力を同じUndoに含めない。"""
+    _select_cubes(window)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    editor = panel.rows["transparency"].editor
+    assert isinstance(editor, FloatSliderSpinBox)
+    cmds.flushUndo()
+    editor.slider.sliderPressed.emit()
+    editor.slider.setValue(editor.slider.maximum() // 2)
+    window.tabs.setCurrentIndex(0)
+    _events()
+    _offset_editor(window).spin_box.setValue(2)
+    cmds.undo()
+    _events()
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+    assert cmds.getAttr("handBDMainShape.transparency") == 0.5
+    cmds.undo()
+    _events()
+    assert cmds.getAttr("handBDMainShape.transparency") == 0
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _show_draw_tab(window)
+    assert editor.spin_box.value() == 0
+
+
+def test_draw_slider_rejects_out_of_range_group(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """同型の線幅も選択中なら範囲外の一括入力を全て取り消し、履歴を残さない。"""
+    _select_cubes(window)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    _click_attribute(window, "drawWidth")
+    _click_attribute(window, "transparency", _CTRL)
+    editor = panel.rows["transparency"].editor
+    assert isinstance(editor, FloatSliderSpinBox)
+    cmds.flushUndo()
+    editor.slider.sliderPressed.emit()
+    editor.slider.setValue(editor.slider.maximum() // 2)
+    editor.slider.sliderReleased.emit()
+    _events()
+    assert not panel.slider_edit.is_editing
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.spin_box.value() == 0
+    for node in ("arm", "hand"):
+        assert cmds.getAttr(node + "BDMainShape.transparency") == 0
+        assert cmds.getAttr(node + "BDMainShape.drawWidth") == 1
+
+
+def test_draw_group_reset_includes_hidden_attributes(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Fillでの見出し初期化は他の区画に触れず、隠れた属性もまとめて戻す。"""
+    _select_cubes(window)
+    values = {
+        "rateTmp": 0.25,
+        "invertTmp": True,
+        "drawStyle": 1,
+        "drawWidth": 3,
+    }
+    window.editor.set_attributes("arm", "hand", values=values)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    assert panel.rows["rateTmp"].isHidden()
+    menu = panel.groups["Template"].create_context_menu()
+    cmds.flushUndo()
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    reset = {**values, "rateTmp": 0.7, "invertTmp": False}
+    assert window.editor.attribute_values("arm", "hand", names=values) == {
+        "arm": reset,
+        "hand": reset,
+    }
+    assert panel.rows["drawWidth"].isHidden()
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert window.editor.attribute_values("arm", "hand", names=values) == {
+        "arm": values,
+        "hand": values,
+    }
+
+
+def test_draw_rows_respect_target_and_tab_changes(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """一括入力は表示中の描画行に限り、末尾の本体がなくなれば監視を解除する。"""
+    _select_cubes(window)
+    _click_attribute(window, "axisSwap")
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    _click_attribute(window, "bodyTmp")
+    _click_attribute(window, "drawOnTop", _CTRL)
+    body = panel.rows["bodyTmp"].editor
+    assert isinstance(body, BoolCheckBox)
+    body.click()
+    _events()
+    for node in ("arm", "hand"):
+        assert cmds.getAttr(node + "BDMainShape.bodyTmp")
+        assert cmds.getAttr(node + "BDMainShape.drawOnTop")
+        assert not cmds.getAttr(node + "BDMainShape.axisSwap")
+
+    # 末尾に本体がない場合も変形版がある場合も、先頭のCubeへ入力を転送しない
+    bindings = [row.binding for row in panel.rows.values()]
+    cmds.delete("handBDMainShape")
+    _events()
+    assert not panel.isVisible() and not panel.controller_names
+    assert all(binding.is_disposed for binding in bindings)
+    cmds.createNode("bdCtrlShp_DeformableCube", parent="hand", skipSelect=True)
+    _events()
+    assert not panel.isVisible() and not panel.controller_names
+    cmds.select("arm", replace=True)
+    _events()
+    assert panel.isVisible() and panel.controller_names == ("arm",)
+    assert not panel.selection.selected_names()
+
+
+def test_draw_restore_groups_and_reset_shared_steps(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """再起動時に両タブの開閉状態とStepを復元し、全初期化を両方へ反映する。"""
+    _select_cubes(window)
+    _offset_editor(window).setSingleStep(0.125)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    panel.groups["Template"].set_expanded(False)
+    width = panel.rows["drawWidth"].editor
+    assert isinstance(width, FloatValueStepSpinBox)
+    width.setSingleStep(0.5)
+    window.dock_closed.emit()
+
+    reopened = CtrlShpEditorWindow()
+    try:
+        qt.QWidget.setVisible(reopened, True)
+        reopened.dock_attached.emit()
+        reopened.editor.add_controllers("arm")
+        cmds.select("arm", replace=True)
+        reopened.refresh()
+        reopened.tabs.setCurrentIndex(0)
+        _events()
+        assert _offset_editor(reopened).singleStep() == 0.125
+        _show_draw_tab(reopened)
+        panel = reopened.draw_attributes
+        assert not panel.groups["Template"].is_expanded()
+        assert panel.groups["Draw"].is_expanded()
+        width = panel.rows["drawWidth"].editor
+        assert isinstance(width, FloatValueStepSpinBox)
+        assert width.singleStep() == 0.5
+
+        # 表示タブ外に保存されたStepも初期値に戻す
+        menu = panel.create_row_menu("drawWidth")
+        steps = _attribute_action(menu, "Step設定").menu()
+        assert isinstance(steps, qt.QMenu)
+        _attribute_action(steps, "初期値に戻す: 全ての属性").trigger()
+        assert width.singleStep() == 1
+        reopened.tabs.setCurrentIndex(0)
+        _events()
+        assert _offset_editor(reopened).singleStep() == 1
     finally:
         reopened.dock_closed.emit()
         reopened.deleteLater()

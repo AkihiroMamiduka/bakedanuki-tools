@@ -580,7 +580,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 [工程4-1-3](bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)までに、utilと
 `Editor`からの照会・一括編集に対応しました。[工程4-2-1](bd_ctrl_shp_editor.md#工程4-2-1-折りたたみ可能なグループ)と
 [工程4-2-2](bd_ctrl_shp_editor.md#工程4-2-2-属性編集行の共通部品)で用意した共通部品を、
-形状タブの[9グループ59項目](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)で使います。
+形状タブの[9グループ59項目](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)と
+描画タブの[2グループ11項目](bd_ctrl_shp_editor.md#工程4-4-描画タブ)で使います。
 
 - **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
@@ -610,28 +611,38 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   表示名が「Guide Line」と「Offset Line」のグループも、内部では`GuideLine`と`OffsetLine`で識別します。
   代表の`fin`・`part`・`wide`で詳細行の有効状態を、`partType`で`partMainSize`と`partSubSize`の表示を
   切り替えます。他の本体で同じ行が無効・非表示になる設定でも、互換性があり編集可能なら値を適用します。
+- **描画タブ**　`category`が`"draw"`の定義からTemplateとDrawを作ります。代表の`drawStyle`が
+  `Fill`なら`rateTmp`、`invertTmp`、`drawWidth`を非表示にし、属性選択から外します。
+  表示の切り替えで属性値は変更しません。代表が`Line`なら、`Fill`の本体にも編集可能な線幅を適用します。
+  `rateTmp`と`transparency`には値欄とSlider、`drawWidth`には値欄とStepを組み合わせます。
+  Sliderのドラッグ中は指定値をその都度反映し、`MayaEditSession`で一連の変更を1回のUndoにまとめます。
 - **[複数行の編集と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)**
-  選択中の行から入力したときは、型・単位・enum定義が一致する選択行に同じ値や増減量を渡します。
+  選択中の行から入力したときは、同じタブで型・単位・enum定義が一致する選択行に同じ値や増減量を渡します。
   「表示されている値に揃える」では代表の選択属性を行ごとに丸めずに取得します。
   「初期値に戻す」では、右クリックした場所に応じて選択行またはグループ全体の属性名を
   `Editor.reset_attributes()`へ渡します。グループ全体の初期化には無効・非表示の行も含めます。
 
 **個人設定**　`bd_ctrl_shp_editor/preferences/main`でグループの`toggle_action`を
 `UiStateManager.register_checkable_action()`に、`FloatStepProfile`を
-`register_float_step_profile()`に登録します。開閉状態は`shape_<グループ内部名の小文字>_expanded`
-（例 `shape_guideline_expanded`）、表示単位でのStepは`attribute_steps`に保存します。
+`register_float_step_profile()`に登録します。開閉状態は`<category>_<グループ内部名の小文字>_expanded`
+（例 `shape_guideline_expanded`、`draw_template_expanded`、`draw_draw_expanded`）で識別します。
+表示単位でのStepは両タブ共通の`attribute_steps`に保存し、「全ての属性」で両タブのStepを初期化します。
 Stepは属性パスと単位種別の組で識別し、初期値（角度15、その他1）に戻した項目は保存対象から外します。
 Stepの一括変更では、選択中のStep欄に単位種別をまたいで同じ表示数値を設定します。
-属性選択は保存しません。Step設定の変更・初期化ではシーンへの書き込みもUndo履歴の追加も行いません。
+属性選択と選択中のタブは保存しません。Step設定の変更・初期化ではシーンへの書き込みもUndo履歴の追加も行いません。
 
 **監視と編集対象**　属性欄で常時監視するのは代表の値・ロック・入力接続です。
 他の本体の編集可否は操作時に該当属性ごとに確認し、全コントローラーの77項目を常時監視する
 処理を避けます。代表の属性がロックされていても、他の本体の編集可能な属性に入力を適用します。
 このときも代表を切り替えず、除外理由をMayaの警告で知らせます。
+Sliderでは`FloatSlider.set_delegate_input_enabled()`で複数選択時の入力をtools側へ渡し、
+代表のロックや入力接続を維持したまま、他の本体を編集できるようにします。
 
 属性行の選択、タブ構成、条件付き表示、右クリックメニュー、ツリーの色見本はウィンドウの責務です。
-今後タブを増やすときは各タブを使う時点で行を構築し、ツリー用には形状名と色見本に必要な情報だけを
-取得します。行を再利用する場合も展開状態とStepはシーンや`Editor`の一時保持と区別します。
+形状・描画の各タブは、表示対象がある状態でそのタブを初めて開いたときに行を構築します。
+同じ選択でタブを往復するときは行とBindingを再利用します。非表示のタブで対象が変わった場合は
+元のBindingを破棄し、次にタブを開いたときに新しい対象を接続します。
+ツリー用には、今後追加する形状名と色見本に必要な情報だけを取得します。
 
 **通知と終了処理**　複数行で共通のMayaイベントは監視を共有し、連続する通知をまとめます。
 本体の削除・再作成後は現在の本体を照会し直します。選択変更、シーン切り替え、終了、reload時には

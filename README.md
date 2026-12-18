@@ -228,6 +228,11 @@ Mayaでシェイプを追加・削除したり、親を変更したりすると�
 複数選択時は最後に選んだコントローラーの値を表示します。
 Fin・Part・Wideの詳細を調整するときは、各グループ先頭のチェックをONにしてください。
 
+[「描画」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-4-描画タブ)では、
+TemplateとDrawの2グループで、クリック選択できる部分や線幅、透明度などを調整できます。
+`drawStyle`を`Fill`に切り替えると線幅などの3行が隠れ、`Line`に戻すと元の値で再表示されます。
+透明度のSliderはドラッグ中も表示に反映され、1回のUndoでドラッグ前の値に戻せます。
+
 属性名をCtrlクリックやドラッグで[複数選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)できます。
 例えばOffsetを2行選んで数値を入力すると、各Cubeの両方の面が同じ値になります。値欄の上下ボタンを
 押すと、各面の現在値から操作した行のStep分だけ増減します。選択した行を右クリックすると、
@@ -274,7 +279,7 @@ print(window.editor.attribute_values(*window.selected_controllers(), names="size
 UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選択やツリーの表示は変わりません。
 通常版Cubeは登録名やグループから[属性の照会・一括編集・初期化](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)もできます。
 
-`bakedanuki-util`は`bd_util.ui.AttributeRowSelection`を含む工程4-2-4対応版が必要です。
+`bakedanuki-util`は`FloatSlider.set_delegate_input_enabled()`を含む工程4-4対応版が必要です。
 旧版の`bdUtilCommands.py`をロード済みなら、シーンを保存してMayaを再起動してください。
 `bd_util.ui.MiddleDragReorderTreeWidget`には、
 自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。

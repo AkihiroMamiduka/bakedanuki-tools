@@ -511,7 +511,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **4-3. [形状タブの残り7区画](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)（tools）**
     ScaleからTransformまでをChannel Box順に追加。通常版Cubeの形状9グループ59項目を編集でき、
     代表の設定によってFin・Part・Wideの詳細行の有効状態と表示を切り替える。
-  - [ ] **4-4. 描画タブ（tools）**　TemplateとDrawを追加し、Line／Fill切り替え時の表示と値の維持を確認する。
+  - [x] **4-4. [描画タブ](bd_ctrl_shp_editor.md#工程4-4-描画タブ)（tools・util）**
+    TemplateとDrawの計11項目を追加。Line／Fillに応じた表示の切り替えと値の保持、
+    `rateTmp`と`transparency`のSliderによる一括編集とドラッグ単位のUndoに対応。
   - [ ] **4-5. [カラータブ](bd_ctrl_shp_editor.md#工程4-5-カラータブ)（tools・util）**
     カラーモードの選択、インデックスのパレット、RGBの色見本・カラーピッカーと数値編集を用意する。
   - [ ] **4-6. [ツリーの形状と色見本](bd_ctrl_shp_editor.md#工程4-6-ツリーの形状と色見本)（tools）**
