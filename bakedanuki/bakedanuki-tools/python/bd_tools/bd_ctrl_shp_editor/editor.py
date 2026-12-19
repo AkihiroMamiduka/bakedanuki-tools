@@ -567,6 +567,16 @@ class Editor:
             *self._target_nodes(items), values=values
         )
 
+    def begin_scale_edit(
+        self, *items: str | Group, names: Iterable[str]
+    ) -> ctrl_shp.ValueScaleEdit:
+        """登録先の開始値を控え、正の倍率で数値属性を仮反映する操作を作る。
+
+        `preview()` で倍率を変え、`commit()` で最終値だけを1回のUndoに
+        まとめる。確定しない場合は必ず `cancel()` で開始値に戻す。
+        """
+        return ctrl_shp.ValueScaleEdit(*self._target_nodes(items), names=names)
+
     def divide_values(
         self, *items: str | Group, values: Mapping[str, int | float]
     ) -> ctrl_shp.AttributeEditResult:

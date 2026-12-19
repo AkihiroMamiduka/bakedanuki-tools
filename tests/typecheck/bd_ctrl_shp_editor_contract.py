@@ -99,6 +99,10 @@ assert_type(
     ctrl_shp.AttributeEditResult,
 )
 assert_type(editor.can_negate_values(group, names="geoOffsetX"), bool)
+scale_edit = editor.begin_scale_edit(group, names=("geoScaleX", "size"))
+assert_type(scale_edit, ctrl_shp.ValueScaleEdit)
+assert_type(scale_edit.preview(1.25), float)
+assert_type(scale_edit.cancel(), None)
 assert_type(
     editor.negate_values(group, names=("geoOffsetX", "geoRotateY")),
     ctrl_shp.AttributeEditResult,

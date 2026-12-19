@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -1187,13 +1189,12 @@ def _activate_shape(window: CtrlShpEditorWindow, index: int) -> None:
     _events()
 
 
-def _wheel_shape(window: CtrlShpEditorWindow, delta: int) -> None:
-    """フォーカスを移さずに形状欄へホイールの1ノッチを送る。"""
-    combo = window.shape_combo
-    point = combo.rect().center()
+def _wheel(widget: qt.QWidget, delta: int) -> None:
+    """フォーカスを移さずに指定した欄へホイールの1ノッチを送る。"""
+    point = widget.rect().center()
     event = qt.QtGui.QWheelEvent(
         qt.QPointF(point),
-        qt.QPointF(combo.mapToGlobal(point)),
+        qt.QPointF(widget.mapToGlobal(point)),
         qt.QPoint(),
         qt.QPoint(0, delta),
         qt.Qt.MouseButton.NoButton,
@@ -1201,7 +1202,7 @@ def _wheel_shape(window: CtrlShpEditorWindow, delta: int) -> None:
         qt.Qt.ScrollPhase.NoScrollPhase,
         False,
     )
-    qt.QApplication.sendEvent(combo, event)
+    qt.QApplication.sendEvent(widget, event)
     _events()
 
 
@@ -1226,7 +1227,7 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
     assert combo.hasFocus() == focused
     assert combo.currentText() == "None"
     cmds.flushUndo()
-    _wheel_shape(window, -120)
+    _wheel(combo, -120)
     if not (enabled or focused):
         assert combo.currentText() == "None"
         assert not cmds.ls(type="bdCtrlShp_Cube")
@@ -1235,7 +1236,7 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
 
     assert combo.currentText() == "Cube"
     assert cmds.ls(type="bdCtrlShp_Cube") == ["armBDMainShape"]
-    _wheel_shape(window, 120)
+    _wheel(combo, 120)
     assert combo.currentText() == "Cube"
     assert cmds.objExists("armBDMainShape")
 
@@ -1245,7 +1246,7 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
     assert combo.placeholderText() == "Mixed"
     cmds.flushUndo()
     for delta in (-120, 120):
-        _wheel_shape(window, delta)
+        _wheel(combo, delta)
         assert combo.currentIndex() == -1
         assert cmds.ls(type="bdCtrlShp_Cube") == ["armBDMainShape"]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -2539,6 +2540,204 @@ def test_shape_arithmetic_cancel_and_reuse(
     assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
 
 
+def _multiplier_mouse(
+    source: qt.QWidget, kind: qt.QEvent.Type, dx: int = 0
+) -> None:
+    """属性名または値欄の中央からの移動量を指定し、中ボタン操作を送る。"""
+    point = source.rect().center() + qt.QPoint(dx, 0)
+    middle = qt.Qt.MouseButton.MiddleButton
+    none = qt.Qt.MouseButton.NoButton
+    event = qt.QtGui.QMouseEvent(
+        kind,
+        qt.QPointF(point),
+        qt.QPointF(source.mapToGlobal(point)),
+        none if kind == qt.QEvent.Type.MouseMove else middle,
+        none if kind == qt.QEvent.Type.MouseButtonRelease else middle,
+        qt.Qt.KeyboardModifier.NoModifier,
+    )
+    qt.QApplication.sendEvent(source, event)
+    _events()
+
+
+def test_root_size_input_focus_wheel_and_drag(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RootSizeの通常入力から倍率ドラッグまで、表示更新中の例外も検出する。"""
+    errors: list[BaseException] = []
+
+    def capture(
+        _kind: type[BaseException], error: BaseException, _traceback: object
+    ) -> None:
+        """Qtのコールバック内で発生して呼び出し元に戻らない例外を記録する。"""
+        errors.append(error)
+
+    monkeypatch.setattr(sys, "excepthook", capture)
+    _select_cubes(window)
+    plug = "handBDMainShape.rootSize"
+    field = window.shape_attributes.rows["rootSize"].editor
+    assert isinstance(field, FloatValueStepSpinBox)
+    spin = field.spin_box
+    window.activateWindow()
+    _type_attribute(spin, "2")
+    assert spin.hasFocus()
+    window.search_edit.setFocus()
+    _events()
+    assert spin.value() == cmds.getAttr(plug) == 2
+
+    # 同じ値欄でホイールと中ボタンドラッグの再描画を続ける
+    spin.setFocus()
+    _events()
+    _wheel(spin, 120)
+    value = spin.value()
+    assert value > 2
+    assert cmds.getAttr(plug) == value
+    kind = qt.QEvent.Type
+    _multiplier_mouse(spin, kind.MouseButtonPress)
+    _multiplier_mouse(spin, kind.MouseMove, 150)
+    _multiplier_mouse(spin, kind.MouseButtonRelease, 150)
+    assert spin.value() == cmds.getAttr(plug) == value * 2
+    cmds.undo()
+    _events()
+    assert spin.value() == cmds.getAttr(plug) == value
+    assert not errors
+
+
+def test_shape_multiplier_drag_from_each_value_is_one_undo(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """属性名のドラッグで、単位の異なる各実値を開始時から計算し直す。"""
+    _select_cubes(window)
+    editor = window.editor
+    panel = window.shape_attributes
+    editor.set_values(
+        "arm", values={"geoOffsetX": 1.23456789, "geoRotateY": 30}
+    )
+    editor.set_values(
+        "hand", values={"geoOffsetX": -3.5, "geoRotateY": -45, "geoScaleZ": 2}
+    )
+    _click_attribute(window, "geoOffsetX")
+    for name in ("geoRotateY", "geoScaleZ", "axis1", "axisSwap"):
+        _click_attribute(window, name, _CTRL)
+    names = panel.selection.selected_names()
+    before = editor.get_values("arm", "hand", names=names)
+    row = panel.rows["geoOffsetX"]
+    assert isinstance(row.editor, FloatValueStepSpinBox)
+    label = row.name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+
+    # 解放前に本体と表示を確認し、非数値行と選択順は維持する
+    current = before
+    _multiplier_mouse(label, kind.MouseButtonPress)
+    for dx, factor in ((150, 2.0), (-150, 0.5)):
+        _multiplier_mouse(label, kind.MouseMove, dx)
+        current = editor.get_values("arm", "hand", names=names)
+        for ctrl in ("arm", "hand"):
+            for name in ("geoOffsetX", "geoRotateY", "geoScaleZ"):
+                expected = before[ctrl][name] * factor
+                assert abs(current[ctrl][name] - expected) < 1e-8
+            for name in ("axis1", "axisSwap"):
+                assert current[ctrl][name] == before[ctrl][name]
+        assert row.editor.spin_box.value() == -3.5 * factor
+        assert panel.selection.selected_names() == names
+        _assert_synced(window, "arm", "hand")
+
+    # 中間値をUndo履歴に残さず、開始値と最終値の間だけを往復する
+    _multiplier_mouse(label, kind.MouseButtonRelease, -150)
+    assert editor.get_values("arm", "hand", names=names) == current
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.get_values("arm", "hand", names=names) == before
+    cmds.redo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == current
+
+
+@pytest.mark.parametrize(
+    "stop", ["esc", "origin", "tab", "selection", "close", "dispose"]
+)
+def test_shape_multiplier_drag_restore_without_history(
+    window: CtrlShpEditorWindow, stop: str
+) -> None:
+    """未選択の値欄だけを変更し、取消や対象の変更後に古い値を確定しない。"""
+    _select_cubes(window)
+    _click_attribute(window, "offset1N")
+    spin = _offset_editor(window).spin_box
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    _multiplier_mouse(spin, kind.MouseButtonPress)
+    _multiplier_mouse(spin, kind.MouseMove, 150)
+    assert spin.value() == 1
+    assert cmds.getAttr("armBDMainShape.offset1P") == 1
+    assert cmds.getAttr("armBDMainShape.offset1N") == 0.5
+    assert window.shape_attributes.selection.selected_names() == ("offset1N",)
+
+    # 代表を変えずに選択数だけ変えた場合も、元の二つの本体を復元する
+    if stop == "selection":
+        cmds.select("hand", replace=True)
+        _events()
+        _assert_synced(window, "hand")
+    elif stop == "close":
+        window.dock_closed.emit()
+    elif stop == "dispose":
+        window.dock_about_to_dispose.emit()
+    elif stop == "tab":
+        _show_draw_tab(window)
+    elif stop == "esc":
+        _press(spin, qt.Qt.Key.Key_Escape)
+    if qt.isValid(spin):
+        _multiplier_mouse(
+            spin, kind.MouseButtonRelease, 0 if stop == "origin" else 150
+        )
+    for ctrl in ("arm", "hand"):
+        assert cmds.getAttr(ctrl + "BDMainShape.offset1P") == 0.5
+    if stop != "selection":
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        assert cmds.undoInfo(query=True, redoQueueEmpty=True)
+
+
+def test_multiplier_drag_respects_external_change(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """解放直前に別の操作が値を変えた場合、上書きせず他の仮反映を戻す。"""
+    _select_cubes(window)
+    spin = _offset_editor(window).spin_box
+    kind = qt.QEvent.Type
+    _multiplier_mouse(spin, kind.MouseButtonPress)
+    _multiplier_mouse(spin, kind.MouseMove, 150)
+    _set_scalar("armBDMainShape.offset1P", 7.0)
+    cmds.flushUndo()
+    _multiplier_mouse(spin, kind.MouseButtonRelease, 150)
+    assert cmds.getAttr("armBDMainShape.offset1P") == 7
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+    assert spin.value() == 0.5
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.mark.parametrize("export", [False, True])
+def test_multiplier_drag_cancel_before_file_write(
+    window: CtrlShpEditorWindow, tmp_path: Path, export: bool
+) -> None:
+    """保存・書き出し時は未確定の倍率を取り消し、ファイルにも開始値を残す。"""
+    _select_cubes(window)
+    file = cast(Callable[..., str], cmds.file)
+    path = str(tmp_path / "preview.ma")
+    spin = _offset_editor(window).spin_box
+    _multiplier_mouse(spin, qt.QEvent.Type.MouseButtonPress)
+    _multiplier_mouse(spin, qt.QEvent.Type.MouseMove, 150)
+    assert cmds.getAttr("armBDMainShape.offset1P") == 1.0
+    if export:
+        file(path, type="mayaAscii", exportAll=True, force=True)
+    else:
+        file(rename=path)
+        file(type="mayaAscii", save=True, force=True)
+    assert not window.shape_attributes.multiplier_drag.is_active
+    assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
+    file(path, open=True, force=True)
+    assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
+
+
 def test_shape_attribute_actions_match_types_and_remove_hidden_rows(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -3133,6 +3332,39 @@ def test_draw_arithmetic_range_and_lock(
     }
 
 
+def test_draw_multiplier_drag_limits_all_editable_values(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """編集可能な透明度の上限で線幅も止め、ロック中の代表は倍率を制限しない。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values("arm", values={"transparency": 0.5, "drawWidth": 2})
+    editor.set_values("hand", values={"transparency": 1, "drawWidth": 3})
+    cmds.setAttr("handBDMainShape.transparency", lock=True)
+    _show_draw_tab(window)
+    _click_attribute(window, "transparency")
+    _click_attribute(window, "drawWidth", _CTRL)
+    field = window.draw_attributes.rows["transparency"].editor
+    assert isinstance(field, FloatSliderSpinBox)
+    names = ("transparency", "drawWidth")
+    before = editor.get_values("arm", "hand", names=names)
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+
+    # 4倍の位置まで移動しても、全ての対象を同じ2倍に制限する
+    _multiplier_mouse(field.spin_box, kind.MouseButtonPress)
+    _multiplier_mouse(field.spin_box, kind.MouseMove, 300)
+    assert editor.get_values("arm", "hand", names=names) == {
+        "arm": {"transparency": 1, "drawWidth": 4},
+        "hand": {"transparency": 1, "drawWidth": 6},
+    }
+    _multiplier_mouse(field.spin_box, kind.MouseButtonRelease, 300)
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.get_values("arm", "hand", names=names) == before
+
+
 def test_draw_slider_rejects_out_of_range_group(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -3692,6 +3924,38 @@ def test_color_arithmetic_rounds_each_index(
         cmds.undo()
         _events()
         assert panel.colors.index_palette.current_index() == 13
+
+
+def test_color_multiplier_drag_rounds_from_initial_index(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """値欄内の文字領域から色番号を半分にしても、その丸めを次の倍率に持ち越さない。"""
+    _select_cubes(window)
+    window.editor.set_values("arm", values={"overrideColor": 3})
+    window.editor.set_values("hand", values={"overrideColor": 13})
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    field = panel.rows["overrideColor"].editor
+    assert isinstance(field, IntSliderSpinBox)
+    line = field.spin_box.findChild(qt.QLineEdit)
+    assert isinstance(line, qt.QLineEdit)
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    _multiplier_mouse(line, kind.MouseButtonPress)
+    for dx, arm, hand in ((-150, 2, 7), (150, 6, 26)):
+        _multiplier_mouse(line, kind.MouseMove, dx)
+        assert field.spin_box.value() == hand
+        assert panel.colors.index_palette.current_index() == hand
+        assert cmds.getAttr("armBDMainShape.overrideColor") == arm
+        assert cmds.getAttr("handBDMainShape.overrideColor") == hand
+    _multiplier_mouse(line, kind.MouseButtonRelease, 150)
+    assert not cmds.getAttr("handBDMainShape.overrideEnabled")
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.getAttr("armBDMainShape.overrideColor") == 3
+    assert panel.colors.index_palette.current_index() == 13
 
 
 def test_color_arithmetic_uses_unclipped_rgb(

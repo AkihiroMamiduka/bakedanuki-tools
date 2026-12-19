@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import dataclass
 from enum import Enum
 from functools import partial
 from typing import Literal, cast
@@ -96,6 +97,16 @@ class _NamespaceCombo(qt.QComboBox):
         super().showPopup()
 
 
+@dataclass(frozen=True, slots=True)
+class _MultiplierEdit:
+    """ドラッグ中の表示更新と確定に使う対象を押下時に固定する。"""
+
+    panel: ShapeAttributes
+    controllers: tuple[str, ...]
+    attributes: tuple[str, ...]
+    edit: ctrl_shp.ValueScaleEdit
+
+
 class CtrlShpEditorWindow(MayaDockableWindow):
     """現在のリグのコントローラーを登録・選択し、形状を変更する。"""
 
@@ -167,6 +178,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.color_attributes,
         )
         self._slider_warning = ""
+        self._multiplier: _MultiplierEdit | None = None
         controls = (
             self.namespace_combo,
             self.search_target_combo,
@@ -246,6 +258,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 partial(self._apply_attributes, panel)
             )
             panel.slider_edit.finished.connect(self._clear_slider_warning)
+            drag = panel.multiplier_drag
+            drag.started.connect(partial(self._begin_multiplier, panel))
+            drag.factor_changed.connect(self._preview_multiplier)
+            drag.finished.connect(partial(self._end_multiplier, panel, True))
+            drag.cancelled.connect(partial(self._end_multiplier, panel, False))
         self.tabs.currentChanged.connect(self._sync_shape)
         self.shape_combo.activated.connect(self._apply_shape)
         self.namespace_combo.opening.connect(self.refresh)
@@ -466,6 +483,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             )
             self._callbacks.register(register(self._child_changed))
         for message in (
+            om.MSceneMessage.kBeforeSave,
+            om.MSceneMessage.kBeforeExport,
+        ):
+            self._callbacks.register(
+                om.MSceneMessage.addCallback(message, self._cancel_multiplier)
+            )
+        for message in (
             om.MSceneMessage.kAfterNew,
             om.MSceneMessage.kAfterOpen,
         ):
@@ -642,6 +666,102 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             return False
 
+    def _edit_controllers(
+        self, panel: ShapeAttributes, attributes: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        """入力確定直前の選択変更や本体の差し替えを反映し、古い入力を除く。"""
+        names = panel.controller_names
+        if (
+            self.is_disposed
+            or not names
+            or not attributes
+            or panel is not self._panels[self.tabs.currentIndex()]
+        ):
+            return ()
+        binding = panel.rows[attributes[0]].binding
+        if self._timer.isActive():
+            self._flush_updates()
+        if binding.is_disposed or names != self.selected_controllers():
+            return ()
+        return names
+
+    def _warn_skipped(
+        self,
+        skipped: tuple[ctrl_shp.AttributeTarget, ...],
+        *,
+        slider: bool = False,
+    ) -> None:
+        """編集できない親・属性の組をまとめ、ドラッグ中の重複通知を避ける。"""
+        if not skipped:
+            return
+        details = "\n".join(
+            f"{item.controller_name}.{item.name}  {item.reason}"
+            for item in skipped
+        )
+        if not slider or details != self._slider_warning:
+            om.MGlobal.displayWarning(
+                f"[bdCtrlShpEditor] 編集対象から除外しました。\n{details}"
+            )
+            if slider:
+                self._slider_warning = details
+
+    def _begin_multiplier(self, panel: ShapeAttributes, source: str) -> None:
+        """開始値と編集対象を固定し、表示と入力に同じ倍率制限を設定する。"""
+        drag = panel.multiplier_drag
+        attributes = panel.numeric_input_names(source)
+        names = self._edit_controllers(panel, attributes)
+        if not names or not drag.is_active:
+            drag.cancel()
+            return
+        try:
+            panel.slider_edit.finish()
+            edit = self.editor.begin_scale_edit(*names, names=attributes)
+            self._warn_skipped(edit.skipped)
+            if not edit.has_targets:
+                drag.cancel()
+                return
+            self._multiplier = _MultiplierEdit(panel, names, attributes, edit)
+            drag.set_factor_range(minimum=edit.minimum, maximum=edit.maximum)
+        except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
+            drag.cancel()
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+
+    def _preview_multiplier(self, factor: float) -> None:
+        """現在の倍率を各開始値に適用し、表示用の代表の値も更新する。"""
+        active = self._multiplier
+        if active is None:
+            return
+        try:
+            active.edit.preview(factor)
+            active.panel.refresh_values(active.attributes)
+        except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
+            active.panel.multiplier_drag.cancel()
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+
+    def _cancel_multiplier(self, *_args: object) -> None:
+        """未確定の値が保存や書き出しに入らないよう、開始値に戻す。"""
+        if self._multiplier is not None:
+            self._multiplier.panel.multiplier_drag.cancel()
+
+    def _end_multiplier(self, panel: ShapeAttributes, commit: bool) -> None:
+        """同じ対象での解放だけを確定し、Escや選択変更時は仮反映を戻す。"""
+        active = self._multiplier
+        if active is None or active.panel is not panel:
+            return
+        self._multiplier = None
+        try:
+            try:
+                if commit and active.controllers == self._edit_controllers(
+                    panel, active.attributes
+                ):
+                    active.edit.commit()
+            finally:
+                # 確定済みなら取消は何もしない。失敗時も復元後の実値を表示する
+                active.edit.cancel()
+                panel.refresh_values(active.attributes)
+        except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+
     def _apply_attributes(
         self,
         panel: ShapeAttributes,
@@ -654,20 +774,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         ),
     ) -> None:
         """全行・全本体をEditorでまとめて検証し、一度のUndoで変更する。"""
-        names = panel.controller_names
-        if (
-            self.is_disposed
-            or not names
-            or not attributes
-            or panel is not self._panels[self.tabs.currentIndex()]
-        ):
+        names = self._edit_controllers(panel, attributes)
+        if not names:
             return
+        panel.multiplier_drag.cancel()
         binding = panel.rows[attributes[0]].binding
-        # 同じイベント内に選択や本体が変わったら、古い入力を持ち越さない
-        if self._timer.isActive():
-            self._flush_updates()
-        if binding.is_disposed or names != self.selected_controllers():
-            return
         session = panel.slider_edit
         if not isinstance(edit, MayaAttributeEdit) or edit.kind != "slider":
             session.finish()
@@ -718,21 +829,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                         *names,
                         values={name: edit.value for name in attributes},
                     )
-            if result.skipped:
-                details = "\n".join(
-                    f"{item.controller_name}.{item.name}  {item.reason}"
-                    for item in result.skipped
-                )
-                if details != self._slider_warning:
-                    om.MGlobal.displayWarning(
-                        f"[bdCtrlShpEditor] 編集対象から除外しました。\n{details}"
-                    )
-                    if session.is_editing:
-                        self._slider_warning = details
-            for name in attributes:
-                target = panel.rows[name].binding
-                if not target.is_disposed:
-                    target.refresh()
+            self._warn_skipped(result.skipped, slider=session.is_editing)
+            panel.refresh_values(attributes)
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             session.finish()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")

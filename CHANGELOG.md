@@ -13,7 +13,7 @@
   [値操作API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)の名前を揃え、旧名を廃止しました。
   `attribute_values()`は`get_values()`、`reset_attributes()`は`reset_values()`に置き換えてください。
   `set_attributes()`は`relative`引数を外し、省略時・`False`時は`set_values()`、`True`時は
-  `add_values()`を使います。`bakedanuki-util`も工程4-7-3以降の版へ更新し、起動中のMayaには
+  `add_values()`を使います。`bakedanuki-util`も工程4-7-5以降の版へ更新し、起動中のMayaには
   `bd_tools.reload_package(reload_util=True)`で反映してください。設定・シーンの移行は不要です。
 - `bdChannelBox`の値編集行に共通部品`bd_util.maya.ui.MayaAttributeRow`を採用しました。
   行の配置や操作方法は従来どおりです。`bakedanuki-util`もこの部品を含む版へ更新してください。
@@ -248,6 +248,9 @@
 
 ### Fixed
 
+- Maya 2025の`bdCtrlShpEditor`で、数値の直接入力やフォーカス移動、ホイール、
+  中ボタンドラッグで`QValidator`のエラーが繰り返し出る不具合を修正しました。
+  共通の数値欄を修正した`bakedanuki-util`も更新してください。設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`で欠損中の登録と同名に改名された行があるとき、
   `preview_move()`と`move_items()`の挿入位置がずれる問題を修正しました。
   `index`は移動対象を除いた`children()`の順で指定してください。設定とシーンの移行は不要です。
@@ -262,11 +265,16 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の形状・描画・カラーに[中ボタンドラッグによる倍率編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-5-中ボタンドラッグによる倍率編集)を追加しました。
+  数値行の属性名や値欄で左右にドラッグすると、各Cubeの開始値に同じ倍率を掛けて即時反映します。
+  Shiftで微調整、Escで取消、中ボタンを離して確定できます。複数行・複数本体でも1回でUndoできます。
+  `Editor.begin_scale_edit()`を使うと、Pythonからも倍率を仮反映・確定・取消できます。
+  工程4-7-5以降の`bakedanuki-util`が必要です。設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`の形状・描画・カラーに[四則演算入力と「正負を反転する」](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)を追加しました。
   値欄に`+=2`や`*=1.5`などを入力すると、各本体・各属性の現在値から一括計算します。
   属性行の右クリックからは反転できる項目だけ符号を変えられます。
   `Editor`にも除算用の`divide_values()`と反転可否を調べる`can_negate_values()`を追加しました。
-  工程4-7-3以降の`bakedanuki-util`が必要です。設定・シーンの移行は不要です。
+  設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`の`Editor`に`multiply_values()`と`negate_values()`を追加しました。
   登録名やグループを指定して各本体の現在値に倍率を掛けたり、反転できる属性だけ正負を
   入れ替えたりできます。複数の本体と属性を1回のUndo／Redoで戻せます。

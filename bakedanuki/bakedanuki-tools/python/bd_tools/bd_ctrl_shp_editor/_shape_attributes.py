@@ -42,6 +42,7 @@ from bd_util.ui import (
     FloatUnitKind,
     FloatValueStepSpinBox,
     IntSliderSpinBox,
+    MultiplierDrag,
     UiStateManager,
     add_menu_section,
     qt,
@@ -192,6 +193,8 @@ class ShapeAttributes(qt.QScrollArea):
         self._retyped: tuple[str, float | int] | None = None
         self.selection = AttributeRowSelection(self)
         self.selection.selection_changed.connect(self._close_menu)
+        self.multiplier_drag = MultiplierDrag(self)
+        self.selection.selection_changed.connect(self.multiplier_drag.cancel)
         self.step_profile = step_profile
         self.step_profile.changed.connect(self._sync_steps)
         self.slider_edit = MayaEditSession(self, chunk_name="bdCtrlShpEditor")
@@ -245,6 +248,7 @@ class ShapeAttributes(qt.QScrollArea):
     def clear_selection(self) -> None:
         """入力先を先に無効にし、再利用する行から古い本体の監視を外す。"""
         self._names = ()
+        self.multiplier_drag.set_rows({})
         self.slider_edit.finish()
         self._main = None
         self._retyped = None
@@ -285,10 +289,13 @@ class ShapeAttributes(qt.QScrollArea):
         )
         if not active:
             self._close_menu()
+            self.multiplier_drag.cancel()
             self.slider_edit.finish()
             if not same_cube or names != self._names:
                 self.clear_selection()
             return
+        if not same_cube or names != self._names:
+            self.multiplier_drag.cancel()
         if same_cube:
             if names != self._names:
                 self._names = ()
@@ -494,6 +501,16 @@ class ShapeAttributes(qt.QScrollArea):
         }
         self._active_names = set(active)
         self.selection.set_rows(active)
+        # 表示対象の数値行だけを登録し、Step欄やSliderの操作は奪わない
+        self.multiplier_drag.set_rows(
+            {
+                name: (label, editor.spin_box)
+                for name, label in active.items()
+                if isinstance(
+                    editor := self.rows[name].editor, _NUMERIC_EDITORS
+                )
+            }
+        )
         if self._retyped is not None and self._retyped[0] not in active:
             self._retyped = None
 
@@ -523,13 +540,24 @@ class ShapeAttributes(qt.QScrollArea):
             == (source == "overrideRGBColors")
         )
 
-    def _numeric_names(self, source: str) -> tuple[str, ...]:
-        """乗除算と正負反転では、同じタブの数値行を単位にかかわらず対象にする。"""
+    def numeric_input_names(self, source: str) -> tuple[str, ...]:
+        """乗除算・倍率ドラッグ・正負反転で、単位を問わず有効な数値行を返す。"""
+        if source not in self._active_names:
+            return ()
         return tuple(
             name
             for name in self._input_names(source)
             if isinstance(self.rows[name].editor, _NUMERIC_EDITORS)
         )
+
+    def refresh_values(self, names: tuple[str, ...]) -> None:
+        """仮反映・確定・取消後の実値で代表の入力欄を更新する。"""
+        if not self._names:
+            return
+        for name in names:
+            binding = self.rows[name].binding
+            if not binding.is_disposed:
+                binding.refresh()
 
     def _request_edit(self, source: str, edit: MayaAttributeEdit) -> None:
         """絶対値やStepの入力を、操作元と互換性のある行へまとめて渡す。"""
@@ -547,7 +575,7 @@ class ShapeAttributes(qt.QScrollArea):
         names = (
             self._matching_names(source)
             if operator in ("+=", "-=")
-            else self._numeric_names(source)
+            else self.numeric_input_names(source)
         )
         self.edit_requested.emit(names, ArithmeticEdit(operator, operand))
 
@@ -692,7 +720,7 @@ class ShapeAttributes(qt.QScrollArea):
             partial(self.edit_requested.emit, selected, "align"),
             enabled=len(self._names) > 1,
         )
-        numeric = self._numeric_names(name)
+        numeric = self.numeric_input_names(name)
         self._add_action(
             menu,
             "正負を反転する",
