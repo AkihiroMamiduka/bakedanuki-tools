@@ -676,9 +676,15 @@ Undoで同じ選択が再通知されることがあるため、登録外を含�
 `multiply_values()`と`negate_values()`もutil側で各本体の実値から結果を求め、
 既存のMayaコマンドに変更前後の値を渡します。Redoでは確定済みの値を復元します。
 
-| 担当 | 工程4-7-2以降に実装する内容 |
+工程4-7-2で`bd_util.ui.FloatSpinBox`と`IntSpinBox`に四則演算入力を追加しました。
+既定はOFFです。`arithmetic_enabled=True`で表示桁数に丸める前の実値を使って計算し、
+通常の値入力と同じ経路で反映します。計算には`bd_util.py.arithmetic.calculate_arithmetic()`を使います。
+複数対象の編集には`setArithmeticRequestHandler(handler)`で独自処理を登録し、
+確定した演算子と入力値を一度だけ受け取ります。この場合は利用側で各対象の実値を更新します。
+
+| 担当 | 工程4-7-3以降に実装する内容 |
 | --- | --- |
-| `bd_util.ui` | 整数・小数の演算入力と中ボタンドラッグを共通化。初期OFFで、演算子と入力値、ドラッグの開始・倍率・確定・取消を通知 |
+| `bd_util.ui` | 中ボタンドラッグを共通化。初期OFFで、開始・倍率・確定・取消を通知 |
 | `bdCtrlShpEditor` | タブと属性行の選択を登録先に対応付け、`Editor`経由で編集。対象外の理由を表示 |
 | [`bdChannelBox`](bd_channel_box.md#工程4-7-四則演算入力と倍率編集) | 個々のノードの属性を解決し、通常時間カーブ・Animation Layer・SDKなど既存の編集経路を利用 |
 

@@ -527,7 +527,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     設定元と値のツールチップ、Maya側の変更とUndo／Redoへの追従に対応。
   - [ ] **4-7. [四則演算入力と倍率編集](bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)（tools・util）**
     - [x] **4-7-1（tools・util）**　値操作のPython APIを統一し、`multiply_values()`と`negate_values()`を追加。
-    - [ ] **4-7-2（util）**　共通SpinBoxで四則演算の入力を受け取り、確定した演算子と数値を通知する。
+    - [x] **4-7-2（util）**　[共通SpinBoxの四則演算入力](bd_ctrl_shp_editor.md#4-7-2-共通spinboxの四則演算入力)で、標準の計算・反映と独自処理への委譲に対応。
     - [ ] **4-7-3（tools）**　bdCtrlShpEditorの形状・描画・カラーに演算入力と「正負を反転する」を追加する。
     - [ ] **4-7-4（util）**　属性名・値欄での中ボタンドラッグと倍率表示を共通部品にする。
     - [ ] **4-7-5（tools）**　bdCtrlShpEditorに倍率ドラッグを組み込み、即時反映、取消、Undoを確認する。
