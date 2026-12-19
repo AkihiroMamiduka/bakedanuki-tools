@@ -324,9 +324,10 @@ byteは両端の組が型既定の0～255と一致する場合だけ、両側を
 
 ### bdChannelBoxの四則演算入力と倍率編集（実装予定）
 
-[bdCtrlShpEditorの開発計画](#bdctrlshpeditorの開発計画)の工程4-7-6・4-7-7で、
-[値編集モードの数値属性](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)に四則演算入力、
-中ボタンドラッグによる倍率編集、右クリックの「正負を反転する」を追加する。
+[bdCtrlShpEditorの開発計画](#bdctrlshpeditorの開発計画)の工程4-7-8で、
+[値編集モード](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の数値欄と一括入力欄に四則演算を追加する。
+工程4-7-9で属性名からの左ドラッグによる数値・Bool・Enumの編集、中ボタンドラッグによる
+数値の倍率編集、右クリックの「正負を反転する」を追加する。
 属性選択と一括書き込みを分けた既存の構成を利用する。
 
 ### bdChannelBoxの拡張候補
@@ -531,8 +532,10 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     - [x] **4-7-3（tools・util）**　bdCtrlShpEditorの形状・描画・カラーに[演算入力と「正負を反転する」](bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)を追加。Python APIに`divide_values()`と`can_negate_values()`を追加。
     - [x] **4-7-4（util）**　属性名・値欄での中ボタンドラッグと倍率表示を`bd_util.ui.MultiplierDrag`に共通化。
     - [x] **4-7-5（tools・util）**　bdCtrlShpEditorの形状・描画・カラーに[倍率ドラッグ](bd_ctrl_shp_editor.md#4-7-5-中ボタンドラッグによる倍率編集)を組み込み、即時反映、取消、1回のUndo／Redoに対応。
-    - [ ] **4-7-6（tools・util）**　[bdChannelBox](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の数値入力に四則演算を組み込む。
-    - [ ] **4-7-7（tools・util）**　bdChannelBoxに倍率ドラッグと「正負を反転する」を追加する。
+    - [ ] **4-7-6（util）**　[属性名のドラッグ操作](bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)を`ValueDrag`に共通化。方向判定、Step加減算、Bool・Enumの変更、倍率編集に対応する。
+    - [ ] **4-7-7（tools・util）**　[bdCtrlShpEditorの形状・描画・カラー](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)に共通操作を導入し、ドラッグ編集の開始場所を属性名に限定する。
+    - [ ] **4-7-8（tools・util）**　[bdChannelBox](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の数値欄と一括入力欄に四則演算を組み込む。
+    - [ ] **4-7-9（tools・util）**　bdChannelBoxの値編集モードに属性名のドラッグ編集と「正負を反転する」を追加する。
   - [ ] **4-8. 総合確認（tools・util）**　削除と再作成時の設定復元、Undo／Redoと外部変更への追従、
     多数選択時の応答性、共通化前後の処理時間を確認する。
 - [ ] **5. 変形とフォーカス範囲**　通常版とDeformable版の即時置換、変形入力・接続の復元、
