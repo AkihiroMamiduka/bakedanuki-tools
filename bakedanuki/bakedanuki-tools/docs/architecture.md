@@ -735,7 +735,11 @@ Enum（`QComboBox`）を判別し、属性名からだけドラッグ編集を�
 `ChannelBoxController.apply_numeric_arithmetic()`は加減算だけを型・単位で絞り、
 各行の`MayaArithmeticEdit`を`apply_plugs_values()`にまとめて渡します。
 各プラグの評価値を使い、通常時間カーブ・Animation Layer・SDKの編集可否やUndoの処理を共有します。
-工程4-7-9で属性名のドラッグ編集と正負反転を追加する予定です。
+工程4-7-9では`ChannelTableView`の選択処理を登録した後に`ValueDrag`を属性名へ取り付けます。
+`ChannelBoxWidget`は押下時の対象行と表示単位のStepを渡し、`ChannelBoxController`が
+操作中のBindingを保持します。`MayaPlugsDragEdit`は開始値から仮反映し、確定時だけ差分を
+一括編集として記録します。時刻・選択変更やシーン保存の前には仮反映を取り消します。
+正負反転のメニューでは表示時に対象の有無を調べ、実行時にも最新の値と制限を確認します。
 
 ## UI Lifecycle
 

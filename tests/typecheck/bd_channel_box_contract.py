@@ -288,6 +288,7 @@ if isinstance(row, AttributeRowWidget):
         | StringLineEdit,
     )
     assert_type(row.context_menu.align_action, qt.QAction)
+    assert_type(row.context_menu.negate_action, qt.QAction)
     assert_type(row.context_menu.mute_menu, qt.QMenu)
     assert_type(row.context_menu.mute_selected_action, qt.QAction)
     assert_type(row.context_menu.mute_all_animation_action, qt.QAction)
@@ -448,6 +449,20 @@ assert_type(
     controller.apply_numeric_arithmetic(keys, keys[0], "+=", 1.5), bool
 )
 assert_type(controller.apply_numeric_arithmetic(keys, keys[1], "*=", -2), bool)
+assert_type(controller.begin_value_drag(keys, keys[0], "multiply"), bool)
+assert_type(
+    controller.value_drag_factor_range(), tuple[float | None, float | None]
+)
+assert_type(controller.preview_value_drag(1.5), None)
+assert_type(controller.finish_value_drag(cancel=True), bool)
+assert_type(
+    controller.begin_value_drag(keys, keys[0], "step", steps={keys[0]: 0.5}),
+    bool,
+)
+assert_type(controller.preview_value_drag(2), None)
+assert_type(controller.finish_value_drag(), bool)
+assert_type(controller.can_negate_values(keys), bool)
+assert_type(controller.negate_values(keys), bool)
 assert_type(controller.offset_numeric_values(keys, 1.0), bool)
 assert_type(controller.apply_bool_values(keys, True), bool)
 assert_type(controller.apply_enum_values(keys, keys[0], 1), bool)

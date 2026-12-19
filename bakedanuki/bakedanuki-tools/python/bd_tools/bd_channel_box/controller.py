@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from functools import partial, wraps
 from typing import Concatenate, Literal, ParamSpec, TypeAlias, TypeVar, cast
@@ -49,6 +49,7 @@ from bd_util.maya.ui import (
     MayaIntPlugsBinding,
     MayaIntValueEdit,
     MayaIntOffsetEdit,
+    MayaPlugsDragEdit,
     MayaPlugsValueEdit,
     MayaScalarValueClipboard,
     MayaScalarValueTransfer,
@@ -58,11 +59,13 @@ from bd_util.maya.ui import (
     apply_scalar_value_transfer_to_paths,
     apply_scalar_value_to_paths,
     apply_plugs_values,
+    can_negate_plugs_values,
     capture_all_scalar_node_values,
     capture_scalar_node_values,
     connected_plug_edit_reason,
     get_channel_box_precision,
     inspect_plug_input_state,
+    negate_plugs_values,
     read_enum_definition,
     resolve_bool_plug,
     resolve_enum_plug,
@@ -73,7 +76,7 @@ from bd_util.maya.ui import (
     shared_plugs_lifetime,
     shared_scalar_plug_nodes,
 )
-from bd_util.ui import ArithmeticOperator, qt
+from bd_util.ui import ArithmeticOperator, ValueDragMode, qt
 
 from . import config
 from .custom_filters import CustomFilterSelection, StandardAttributeOptions
@@ -162,6 +165,15 @@ class _BulkValueCache:
     registry: MayaCallbackRegistry
     keys: tuple[tuple[str, str], ...] | None = None
     invalidated: bool = False
+
+
+@dataclass(frozen=True)
+class _ValueDrag:
+    """属性名の押下時に確定した操作と、解放まで保持する編集対象。"""
+
+    mode: ValueDragMode
+    keys: tuple[tuple[str, str], ...]
+    edit: MayaPlugsDragEdit
 
 
 @dataclass(frozen=True)
@@ -267,6 +279,7 @@ class ChannelBoxController(qt.QObject):
     filter_changed = qt.Signal()
     time_changed = qt.Signal(bool)
     history_changed = qt.Signal()
+    value_drag_cancelled = qt.Signal()
     playback_suspended_changed = qt.Signal(bool)
 
     def __init__(
@@ -289,6 +302,7 @@ class ChannelBoxController(qt.QObject):
         self._bulk_value_edit_reuse = True
         self._retain_bulk_value_targets = False
         self._last_value_edit_report: str | None = None
+        self._value_drag: _ValueDrag | None = None
         self._bulk_value_timer = qt.QTimer(self)
         self._bulk_value_timer.setSingleShot(True)
         self._bulk_value_timer.setInterval(_BULK_NUMERIC_IDLE_MS)
@@ -444,6 +458,14 @@ class ChannelBoxController(qt.QObject):
                     "timeChanged", self._on_time_changed
                 )
             )
+            # 保存や書き出しに、属性名のドラッグ中の仮の値を含めない
+            for message in (
+                om.MSceneMessage.kBeforeSave,
+                om.MSceneMessage.kBeforeExport,
+            ):
+                events.register(
+                    om.MSceneMessage.addCallback(message, self._before_save)
+                )
             for message in (
                 om.MSceneMessage.kBeforeNew,
                 om.MSceneMessage.kBeforeOpen,
@@ -646,10 +668,28 @@ class ChannelBoxController(qt.QObject):
             self._discard_bulk_value_cache()
 
     def _on_value_edit_finished(self) -> None:
-        """前回の除外報告を忘れ、外部中断では待機対象も解放する。"""
+        """外部中断時は仮反映を取り消してから、操作用の対象を解放する。"""
         self._last_value_edit_report = None
+        if self._value_drag is not None:
+            try:
+                self._restore_value_drag()
+            except (
+                ValueError,
+                RuntimeError,
+                TypeError,
+                ArithmeticError,
+                ExceptionGroup,
+            ) as error:
+                self.error_occurred.emit(str(error))
+            finally:
+                self.value_drag_cancelled.emit()
         if not self._retain_bulk_value_targets:
             self._discard_bulk_value_cache()
+
+    def _before_save(self, *_args: object) -> None:
+        """属性名のドラッグだけを中断し、通常の入力や表示は維持する。"""
+        if self._value_drag is not None:
+            self.finish_value_edit()
 
     def _on_time_changed(self, *_args: object) -> None:
         """時刻が変わると旧時刻の入力を終了し、同時刻の再評価は維持する。"""
@@ -2372,6 +2412,179 @@ class ChannelBoxController(qt.QObject):
                 edits.append(MayaArithmeticEdit(binding, operator, amount))
             changed = apply_plugs_values(edits)
             self._report_excluded(excluded)
+            return changed
+
+    def begin_value_drag(
+        self,
+        keys: Sequence[tuple[str, str]],
+        source_key: tuple[str, str],
+        mode: ValueDragMode,
+        *,
+        steps: Mapping[tuple[str, str], int | float] | None = None,
+    ) -> bool:
+        """属性名のドラッグ対象を固定し、各ノードの開始値を保存する。
+
+        `step` では操作元と同じ型・単位の各行に表示単位の刻み幅を渡す。
+        `multiply` は数値行全体、`bool` と `enum` は同じ種類の行に適用する。
+        編集可能な行がない場合は開始せず `False` を返す。
+        """
+        if self._mode != "values" or not self.is_scene_monitoring:
+            return False
+        if source_key not in keys:
+            raise ValueError("操作元の属性が選択対象にありません")
+        if mode in ("step", "multiply"):
+            if source_key[1] not in _NUMERIC_KINDS:
+                raise ValueError("数値属性から操作してください")
+            if mode == "step" and steps is None:
+                raise ValueError("属性ごとの刻み幅を指定してください")
+        elif mode not in ("bool", "enum") or mode != source_key[1]:
+            raise ValueError("操作元に対応しないドラッグです")
+
+        # 編集対象外の行も含めて選択を検証し、古い選択への部分入力を避ける
+        self._finish_value_edit()
+        kinds = _NUMERIC_KINDS if mode == "multiply" else (source_key[1],)
+        rows = tuple(
+            row
+            for row in self._selected_rows(keys, resolve_targets=False)
+            if row.attribute.kind in kinds
+        )
+        targets = tuple(
+            (row.attribute.path, row.attribute.kind) for row in rows
+        )
+
+        # Sliderと同じ寿命で対象を保持し、移動ごとのノード・属性の解決を省く
+        self.begin_value_edit()
+        with self._numeric_targets(targets, reuse_value_edit=True):
+            bindings: list[
+                MayaFloatPlugsBinding
+                | MayaIntPlugsBinding
+                | MayaBoolPlugsBinding
+                | MayaEnumPlugsBinding
+            ] = []
+            increments: list[int | float] = []
+            excluded: list[str] = []
+            for row in self._resolve_bulk_rows(rows):
+                if isinstance(row.binding, MayaStringPlugsBinding):
+                    raise RuntimeError("属性の構成が変わりました")
+                binding = row.binding
+                if not binding.store.is_writable:
+                    excluded.append(
+                        f"{row.attribute.nice_name}: 値を編集できません"
+                    )
+                    continue
+
+                # 画面の刻み幅を開始時に一度だけ公開単位へ変換する
+                if mode == "step":
+                    key = (row.attribute.path, row.attribute.kind)
+                    if steps is None or key not in steps:
+                        raise ValueError(f"{key[0]}の刻み幅を指定してください")
+                    step = steps[key]
+                    if isinstance(binding, MayaFloatPlugsBinding):
+                        step = binding.store.presentation.from_display(step)
+                    increments.append(step)
+                bindings.append(binding)
+            if bindings:
+                edit = MayaPlugsDragEdit(bindings, steps=increments or None)
+                self._value_drag = _ValueDrag(mode, targets, edit)
+            self._report_excluded(excluded)
+        if self._value_drag is None:
+            self.finish_value_edit()
+            return False
+        return True
+
+    def value_drag_factor_range(self) -> tuple[float | None, float | None]:
+        """対象の比率を保てる共通倍率の下限と上限を返す。"""
+        active = self._value_drag
+        if active is None or active.mode != "multiply":
+            raise RuntimeError("倍率編集を開始してください")
+        return active.edit.minimum, active.edit.maximum
+
+    def preview_value_drag(self, amount: int | float | bool | None) -> None:
+        """押下位置からの段数・倍率・真偽値を、全対象の開始値へ適用する。"""
+        active = self._value_drag
+        if active is None:
+            raise RuntimeError("ドラッグ編集を開始してください")
+        with self._numeric_targets(active.keys, reuse_value_edit=True):
+            if active.mode == "bool":
+                if amount is not None and not isinstance(amount, bool):
+                    raise TypeError(
+                        "真偽値か開始値に戻すNoneを指定してください"
+                    )
+                active.edit.preview_bool(amount)
+            elif active.mode == "multiply":
+                if amount is None or isinstance(amount, bool):
+                    raise TypeError("正の倍率を指定してください")
+                active.edit.preview_factor(amount)
+            else:
+                if type(amount) is not int:
+                    raise TypeError("整数の段数を指定してください")
+                active.edit.preview_steps(amount)
+
+    def _restore_value_drag(self) -> None:
+        """シーン切替の途中でも新しい対象を解決せず、仮反映だけを戻す。"""
+        active, self._value_drag = self._value_drag, None
+        if active is None:
+            return
+        active.edit.cancel()
+        for row in self.rows:
+            if (
+                isinstance(row, ChannelRow)
+                and (row.attribute.path, row.attribute.kind) in active.keys
+            ):
+                row.binding.refresh()
+
+    def finish_value_drag(self, *, cancel: bool = False) -> bool:
+        """変化した属性だけを一度に確定する。取消時は履歴を作らない。"""
+        active = self._value_drag
+        if active is None:
+            return False
+        try:
+            if cancel:
+                self._restore_value_drag()
+                return False
+            with self._numeric_targets(active.keys, reuse_value_edit=True):
+                # 確定中の通知で再度取り消さないよう、操作を先に切り離す
+                self._value_drag = None
+                try:
+                    return active.edit.commit()
+                finally:
+                    active.edit.cancel()
+        finally:
+            self.finish_value_edit()
+
+    def _negate_bindings(
+        self, keys: Sequence[tuple[str, str]]
+    ) -> list[MayaFloatPlugsBinding | MayaIntPlugsBinding]:
+        """正負反転に必要な数値行だけを解決し、代表が編集不可の行を除く。"""
+        return [
+            row.binding
+            for row in self._selected_value_rows(keys, _NUMERIC_KINDS)
+            if isinstance(row, ChannelRow)
+            and isinstance(
+                row.binding, (MayaFloatPlugsBinding, MayaIntPlugsBinding)
+            )
+            and self._prepare_numeric_input(row.binding)
+        ]
+
+    def can_negate_values(self, keys: Sequence[tuple[str, str]]) -> bool:
+        """反転で値が変わり、かつ属性の範囲内に収まる対象があるか返す。"""
+        if (
+            self._mode != "values"
+            or not self.is_scene_monitoring
+            or self._value_drag is not None
+            or not keys
+        ):
+            return False
+        with self._bulk_targets():
+            return can_negate_plugs_values(self._negate_bindings(keys))
+
+    def negate_values(self, keys: Sequence[tuple[str, str]]) -> bool:
+        """属性の範囲を超える対象を個別に除外して正負を反転する。"""
+        if self._mode != "values":
+            return False
+        with self._bulk_targets():
+            changed = negate_plugs_values(self._negate_bindings(keys))
+            self._report_excluded([])
             return changed
 
     def offset_numeric_values(

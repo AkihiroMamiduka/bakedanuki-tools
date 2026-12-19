@@ -28,6 +28,8 @@ from bd_util.maya.ui import (
 from bd_util.ui import (
     ArithmeticOperator,
     AttributeNameLabel,
+    BoolCheckBox,
+    BoolComboBox,
     CheckBoxSweep,
     DialogAnchorTracker,
     EnumComboBox,
@@ -42,6 +44,9 @@ from bd_util.ui import (
     IntSliderSpinBox,
     RadioButtonSweep,
     StringLineEdit,
+    ValueDrag,
+    ValueDragField,
+    ValueDragMode,
     use_row_context_menu,
     apply_standard_control_style,
     qt,
@@ -73,6 +78,13 @@ __all__ = [
 ]
 
 _FIELD_SPACING = 6
+_VALUE_EDIT_ERRORS = (
+    ValueError,
+    TypeError,
+    RuntimeError,
+    ArithmeticError,
+    ExceptionGroup,
+)
 _PLAYBACK_PAUSED_MESSAGE = "再生中は更新を休止しています"
 _NAME_CONFLICT_MESSAGE = (
     "ノード名が外部で変更されました。"
@@ -219,6 +231,12 @@ class AttributeRowMenu(qt.QMenu):
             "選択した各属性を表示ノードの同じ属性の値へ揃える"
         )
         self.align_action.triggered.connect(align_callback)
+        self.negate_action = qt.QAction("正負を反転する", self)
+        self.negate_action.setObjectName("negate_selected")
+        self.negate_action.setToolTip(
+            "範囲内で反転できる数値属性の正負を個別に反転する"
+        )
+        self.negate_action.setEnabled(False)
         align_actions = cast(_MenuActions, self.align_menu)
         align_actions.addAction(self.align_action)
         self.align_filtered_actions: dict[
@@ -561,6 +579,7 @@ class AttributeRowMenu(qt.QMenu):
         self.addMenu(self.animation_layer_remove_menu)
         self.addSeparator()
         self.addMenu(self.align_menu)
+        cast(_MenuActions, self).addAction(self.negate_action)
         self.addMenu(self.copy_menu)
         self.addMenu(self.paste_menu)
         if self.child_set_action is not None:
@@ -1202,6 +1221,7 @@ class ChannelBoxWidget(qt.QWidget):
         step_actions.addAction(self.reset_all_steps_action)
         self.context_menu.addMenu(self.step_settings_menu)
         self.table_view = ChannelTableView(self)
+        self.value_drag = ValueDrag(self.table_view)
         self.scroll_area = self.table_view
         self.setup_panel = CustomFilterSetupPanel(
             self.custom_filter_registry,
@@ -1291,6 +1311,17 @@ class ChannelBoxWidget(qt.QWidget):
             self._apply_numeric_arithmetic
         )
         self.table_view.numeric_input_rejected.connect(self._show_error)
+        self.value_drag.started.connect(self._begin_value_drag)
+        self.value_drag.steps_changed.connect(self._preview_value_drag)
+        self.value_drag.bool_changed.connect(self._preview_value_drag)
+        self.value_drag.factor_changed.connect(self._preview_value_drag)
+        self.value_drag.finished.connect(
+            partial(self._finish_value_drag, False)
+        )
+        self.value_drag.cancelled.connect(
+            partial(self._finish_value_drag, True)
+        )
+        self.controller.value_drag_cancelled.connect(self.value_drag.cancel)
         self.state_sweep = RadioButtonSweep(self.scroll_area)
         self.lock_sweep = CheckBoxSweep(self.scroll_area)
         for sweep in (self.state_sweep, self.lock_sweep):
@@ -1848,6 +1879,7 @@ class ChannelBoxWidget(qt.QWidget):
     def _cancel_transient_input(self) -> None:
         """Bindingを破棄する前に、古い選択への入力とメニューを終了する。"""
         self._search_timer.stop()
+        self.value_drag.cancel()
         self.table_view.finish_numeric_edit(commit=False)
         self.state_sweep.finish()
         self.lock_sweep.finish()
@@ -2107,6 +2139,62 @@ class ChannelBoxWidget(qt.QWidget):
             self.controller.state_edit_session.finish()
             self._show_error(str(error))
 
+    def _register_value_drag(self) -> None:
+        """一覧の選択処理より先に方向を判定できるよう、最後に名前欄を登録する。"""
+        targets: dict[tuple[str, str], tuple[qt.QWidget, ValueDragField]] = {}
+        for row in self.table_view.rows:
+            if not isinstance(row.widget, AttributeRowWidget):
+                continue
+            editor = row.widget.editor
+            if row.value_field is not None:
+                targets[row.key] = (row.name_label, row.value_field)
+            elif isinstance(
+                editor, (BoolCheckBox, BoolComboBox, EnumComboBox)
+            ):
+                targets[row.key] = (row.name_label, editor)
+        self.value_drag.set_rows(targets)
+
+    def _begin_value_drag(
+        self, key: tuple[str, str], mode: ValueDragMode
+    ) -> None:
+        """開始時の選択と各行のホイールの刻み幅をそのまま編集に使う。"""
+        keys = self._action_keys(key)
+        steps = None
+        if mode == "step":
+            selected = set(keys)
+            steps = {
+                row.key: row.value_field.singleStep()
+                for row in self.table_view.rows
+                if row.key in selected and row.value_field is not None
+            }
+        try:
+            if not self.controller.begin_value_drag(
+                keys, key, mode, steps=steps
+            ):
+                self.value_drag.cancel()
+                return
+            if mode == "multiply":
+                low, high = self.controller.value_drag_factor_range()
+                self.value_drag.set_factor_range(minimum=low, maximum=high)
+        except _VALUE_EDIT_ERRORS as error:
+            self.value_drag.cancel()
+            self._show_error(str(error))
+
+    def _preview_value_drag(self, amount: int | float | bool | None) -> None:
+        """カーソルに表示した移動量から、各属性の仮の値を更新する。"""
+        try:
+            self.controller.preview_value_drag(amount)
+        except _VALUE_EDIT_ERRORS as error:
+            self.value_drag.cancel()
+            self._show_error(str(error))
+
+    def _finish_value_drag(self, cancel: bool) -> None:
+        """解放時には差分を確定し、Escや選択変更時には開始値を復元する。"""
+        try:
+            self.controller.finish_value_drag(cancel=cancel)
+        except _VALUE_EDIT_ERRORS as error:
+            self._show_error(str(error))
+
     def _begin_slider_edit(
         self, editor: FloatSliderSpinBox | IntSliderSpinBox
     ) -> None:
@@ -2166,6 +2254,8 @@ class ChannelBoxWidget(qt.QWidget):
         try:
             if action == "align":
                 self.controller.align_selected_values(selected)
+            elif action == "negate":
+                self.controller.negate_values(selected)
             elif action in ("key_selected", "breakdown_selected"):
                 self.controller.set_keyframes_selected(
                     selected, breakdown=action == "breakdown_selected"
@@ -2199,7 +2289,7 @@ class ChannelBoxWidget(qt.QWidget):
                 self.controller.set_selected_display(selected, action)
             else:
                 raise ValueError(f"未対応の選択操作です: {action}")
-        except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
+        except _VALUE_EDIT_ERRORS as error:
             self._show_error(str(error))
 
     def _set_keyframes_all_keyable(self, breakdown: bool = False) -> None:
@@ -2665,7 +2755,14 @@ class ChannelBoxWidget(qt.QWidget):
                 has_nodes and has_layers and has_selection
             )
             all_action.setEnabled(has_nodes and has_layers)
-        selected = set(self.table_view.selected_keys())
+        selected_keys = self.table_view.selected_keys()
+        selected = set(selected_keys)
+        try:
+            can_negate = self.controller.can_negate_values(selected_keys)
+        except _VALUE_EDIT_ERRORS as error:
+            can_negate = False
+            self._show_error(str(error))
+        widget.context_menu.negate_action.setEnabled(can_negate)
         can_paste = has_nodes and self.controller.can_paste_values()
         can_paste_animation = (
             has_nodes and self.controller.can_paste_animation_curves()
@@ -2790,6 +2887,9 @@ class ChannelBoxWidget(qt.QWidget):
     def _connect_row_menu(self, widget: AttributeRowWidget) -> None:
         """初回生成時だけ、この行の全メニューを操作へ接続する。"""
         key = (widget.row.attribute.path, widget.row.attribute.kind)
+        widget.context_menu.negate_action.triggered.connect(
+            partial(self._run_selected_action, "negate", key)
+        )
         for (
             display_filter,
             action,
@@ -2966,6 +3066,8 @@ class ChannelBoxWidget(qt.QWidget):
 
     def _rebuild_rows(self) -> None:
         """共通する入力部品を再接続し、増減・入力形式の差分だけを更新する。"""
+        # 再利用する行も、並び替え後には選択用の監視より後に登録し直す
+        self.value_drag.set_rows({})
         self.state_sweep.clear()
         self.lock_sweep.clear()
         reusable: dict[
@@ -3120,6 +3222,7 @@ class ChannelBoxWidget(qt.QWidget):
             preserve_selection=self._table_node_ids
             == self.controller.node_ids,
         )
+        self._register_value_drag()
         self._table_node_ids = self.controller.node_ids
         self._sync_filter_fallback_notice()
         self._sync_edit_menu_actions()
@@ -3264,6 +3367,7 @@ class ChannelBoxWidget(qt.QWidget):
 
     def dispose(self) -> None:
         """画面の入力と監視を即時に終了する。"""
+        self.value_drag.set_rows({})
         self._dialog_anchor.dispose()
         if self.custom_filter_dialog is not None:
             self.custom_filter_dialog.close()

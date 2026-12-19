@@ -1326,7 +1326,8 @@ def _commit_arithmetic(
 
 
 @pytest.mark.parametrize(
-    "operation", ["direct", "step", "align", "arithmetic"]
+    "operation",
+    ["direct", "step", "align", "arithmetic", "value_drag", "negate"],
 )
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_animated_numeric_rows_mix_keyed_and_static_targets(
@@ -1356,6 +1357,19 @@ def test_animated_numeric_rows_mix_keyed_and_static_targets(
     elif operation == "arithmetic":
         _commit_arithmetic(editor, "translateX", "*=-2")
         expected = (-10.0, -2.0, -18.0, -6.0)
+    elif operation == "value_drag":
+        controller = editor.controller
+        assert controller.begin_value_drag(selected, selected[0], "multiply")
+        controller.preview_value_drag(1.5)
+        _events()
+        assert cmds.getAttr("multiA.translateX") == 7.5
+        assert cmds.getAttr("multiB.translateX") == 13.5
+        controller.preview_value_drag(2.0)
+        assert controller.finish_value_drag()
+        expected = (10.0, 2.0, 18.0, 6.0)
+    elif operation == "negate":
+        assert editor.controller.negate_values(selected)
+        expected = (-5.0, -1.0, -9.0, -3.0)
     else:
         assert editor.controller.align_selected_values(selected)
         expected = (5.0, 1.0, 5.0, 1.0)
@@ -1385,6 +1399,67 @@ def test_animated_numeric_rows_mix_keyed_and_static_targets(
     cmds.redo()
     _events()
     assert tuple(cmds.getAttr(path) for path in paths) == expected
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+@pytest.mark.parametrize("auto_key", [False, True])
+def test_value_drag_cancel_or_reset_preserves_keys_and_history(
+    editor: ChannelBoxWidget, auto_key: bool, cancel: bool
+) -> None:
+    """取消と開始位置への復帰で、既存キー・未打鍵の時刻・通常値の履歴を保つ。"""
+    keyed, unkeyed = "multiA.translateX", "multiB.translateX"
+    cmds.setKeyframe(keyed, time=5, value=5)
+    cmds.setKeyframe(unkeyed, time=1, value=9)
+    cmds.currentTime(5)
+    cmds.autoKeyframe(state=auto_key)
+    _events()
+    keys = _keys(editor, "translateX", "translateY")
+    cmds.flushUndo()
+
+    # 既存キーと新規キーが混在する時刻でプレビュー後に中止または開始位置に戻す
+    controller = editor.controller
+    assert controller.begin_value_drag(keys, keys[0], "multiply")
+    controller.preview_value_drag(2.0)
+    _events()
+    assert cmds.getAttr(keyed) == 10
+    assert cmds.getAttr(unkeyed) == 18
+    assert cmds.getAttr("multiB.translateY") == 6
+    if not cancel:
+        controller.preview_value_drag(1.0)
+    assert not controller.finish_value_drag(cancel=cancel)
+    _events()
+    assert cmds.getAttr(keyed) == 5
+    assert cmds.getAttr(unkeyed) == 9
+    assert cmds.getAttr("multiB.translateY") == 3
+    for path, time, value in ((keyed, 5, 5), (unkeyed, 1, 9)):
+        assert cmds.keyframe(path, query=True, timeChange=True) == [time]
+        assert cmds.keyframe(path, query=True, valueChange=True) == [value]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.undoInfo(query=True, redoQueueEmpty=True)
+
+
+def test_value_drag_time_change_keeps_new_frame_and_restores_static_values(
+    editor: ChannelBoxWidget,
+) -> None:
+    """時刻変更で通常属性を元に戻し、時間カーブは移動先の評価を維持する。"""
+    path = "multiA.translateX"
+    cmds.setKeyframe(path, time=5, value=5)
+    cmds.setKeyframe(path, time=6, value=12)
+    cmds.currentTime(5)
+    _events()
+    keys = _keys(editor, "translateX")
+    controller = editor.controller
+    cmds.flushUndo()
+    assert controller.begin_value_drag(keys, keys[0], "multiply")
+    controller.preview_value_drag(2.0)
+    assert cmds.getAttr(path) == 10
+    assert cmds.getAttr("multiB.translateX") == 18
+    cmds.currentTime(6)
+    _events()
+    assert not controller.finish_value_drag()
+    assert cmds.getAttr(path) == 12
+    assert cmds.getAttr("multiB.translateX") == 9
+    assert cmds.keyframe(path, query=True, valueChange=True) == [5, 12]
 
 
 @pytest.mark.parametrize("auto_key", [False, True])
@@ -1419,9 +1494,10 @@ def test_animated_slider_follows_auto_key_and_groups_drag_undo(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+@pytest.mark.parametrize("operation", ["click", "value_drag"])
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_animated_bool_input_follows_auto_key_for_changed_targets(
-    editor: ChannelBoxWidget, auto_key: bool
+    editor: ChannelBoxWidget, auto_key: bool, operation: str
 ) -> None:
     """boolの選択入力もAuto Keyに従い、同値のキー付き対象は変更しない。"""
     cmds.setKeyframe("multiA.visibility", time=1, value=1)
@@ -1429,12 +1505,22 @@ def test_animated_bool_input_follows_auto_key_for_changed_targets(
     cmds.currentTime(5)
     cmds.autoKeyframe(state=auto_key)
     _events()
-    editor.table_view.select_keys(_keys(editor, "visibility", "enabled"))
+    selected = _keys(editor, "visibility", "enabled")
+    editor.table_view.select_keys(selected)
     view = _row(editor, "visibility").editor
     assert isinstance(view, BoolCheckBox)
     assert view.isEnabled()
     cmds.flushUndo()
-    view.click()
+    if operation == "value_drag":
+        # 途中だけ変わった属性には新しいキーを残さない
+        controller = editor.controller
+        assert controller.begin_value_drag(selected, selected[0], "bool")
+        controller.preview_value_drag(True)
+        assert cmds.getAttr("multiA.enabled") is True
+        controller.preview_value_drag(False)
+        assert controller.finish_value_drag()
+    else:
+        view.click()
     for node in ("multiA", "multiB"):
         assert cmds.getAttr(node + ".visibility") is False
         assert cmds.getAttr(node + ".enabled") is False
@@ -1566,7 +1652,7 @@ def test_animated_same_value_and_invalid_batch_create_no_keys(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
-@pytest.mark.parametrize("operation", ["direct", "arithmetic"])
+@pytest.mark.parametrize("operation", ["direct", "arithmetic", "value_drag"])
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_driven_key_input_changes_only_temporary_value(
     editor: ChannelBoxWidget, auto_key: bool, operation: str
@@ -1593,12 +1679,20 @@ def test_driven_key_input_changes_only_temporary_value(
     # 通常値の後続ノードも一緒に編集し、SDKカーブには書き込まない
     if operation == "arithmetic":
         _commit_arithmetic(editor, "gain", "+=3")
+    elif operation == "value_drag":
+        controller = editor.controller
+        keys = _keys(editor, "gain")
+        assert controller.begin_value_drag(
+            keys, keys[0], "step", steps={keys[0]: 0.5}
+        )
+        controller.preview_value_drag(2)
+        assert cmds.getAttr("multiA.gain") == 2
+        controller.preview_value_drag(6)
+        assert controller.finish_value_drag()
     else:
         editor.controller.apply_numeric_values(_keys(editor, "gain"), 4)
     assert cmds.getAttr("multiA.gain") == 4
-    assert cmds.getAttr("multiB.gain") == (
-        3 if operation == "arithmetic" else 4
-    )
+    assert cmds.getAttr("multiB.gain") == (4 if operation == "direct" else 3)
     assert cmds.keyframe("multiA.gain", query=True, valueChange=True) == before
     cmds.undo()
     _events()
@@ -1607,7 +1701,7 @@ def test_driven_key_input_changes_only_temporary_value(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
     # 再適用後もドライバーを動かせばSDKの評価値へ戻る
-    if operation == "arithmetic":
+    if operation != "direct":
         cmds.redo()
         _events()
         assert cmds.getAttr("multiA.gain") == 4
@@ -1619,7 +1713,7 @@ def test_driven_key_input_changes_only_temporary_value(
     assert cmds.keyframe("multiA.gain", query=True, valueChange=True) == before
 
 
-@pytest.mark.parametrize("operation", ["direct", "arithmetic"])
+@pytest.mark.parametrize("operation", ["direct", "arithmetic", "value_drag"])
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_layer_input_uses_native_key_target_and_one_undo(
     editor: ChannelBoxWidget, auto_key: bool, operation: str
@@ -1654,12 +1748,21 @@ def test_layer_input_uses_native_key_target_and_one_undo(
     cmds.flushUndo()
 
     # Mayaが解決する現在レイヤへキーを保存し、合成された入力値を表示する
-    if operation == "arithmetic":
-        _commit_arithmetic(editor, "gain", "*=2")
-        expected = (original * 2, 2.0)
-    else:
+    if operation == "direct":
         editor.controller.apply_numeric_values(_keys(editor, "gain"), 4)
         expected = (4.0, 4.0)
+    else:
+        if operation == "arithmetic":
+            _commit_arithmetic(editor, "gain", "*=2")
+        else:
+            controller = editor.controller
+            keys = _keys(editor, "gain")
+            assert controller.begin_value_drag(keys, keys[0], "multiply")
+            controller.preview_value_drag(0.5)
+            assert cmds.getAttr("multiA.gain") == original * 0.5
+            controller.preview_value_drag(2.0)
+            assert controller.finish_value_drag()
+        expected = (original * 2, 2.0)
     assert cmds.getAttr("multiA.gain") == expected[0]
     assert cmds.getAttr("multiB.gain") == expected[1]
     assert cmds.keyframe(
@@ -1671,9 +1774,16 @@ def test_layer_input_uses_native_key_target_and_one_undo(
     assert cmds.getAttr("multiB.gain") == 1
     assert cmds.keyframe(curves[0], query=True, keyframeCount=True) == 1
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert cmds.getAttr("multiA.gain") == expected[0]
+    assert cmds.getAttr("multiB.gain") == expected[1]
+    assert cmds.keyframe(
+        curves[0], query=True, time=(5, 5), keyframeCount=True
+    ) == int(auto_key)
 
 
-@pytest.mark.parametrize("operation", ["direct", "arithmetic"])
+@pytest.mark.parametrize("operation", ["direct", "arithmetic", "value_drag"])
 @pytest.mark.parametrize("layered", [False, True])
 def test_constraint_driven_targets_stay_excluded_from_value_and_key_edits(
     editor: ChannelBoxWidget,
@@ -1700,6 +1810,15 @@ def test_constraint_driven_targets_stay_excluded_from_value_and_key_edits(
     cmds.flushUndo()
     if operation == "arithmetic":
         _commit_arithmetic(editor, "translateX", "+=7")
+    elif operation == "value_drag":
+        controller = editor.controller
+        keys = _keys(editor, "translateX")
+        assert controller.begin_value_drag(
+            keys, keys[0], "step", steps={keys[0]: 1.0}
+        )
+        controller.preview_value_drag(7)
+        assert cmds.getAttr("multiB.translateX") == before
+        assert controller.finish_value_drag()
     else:
         editor.controller.apply_numeric_values(_keys(editor, "translateX"), 12)
     assert "multiB" in bd_channel_box_warnings[-1]
@@ -1967,7 +2086,7 @@ def test_selected_menu_lock_hide_and_alignment(
     )
     assert [
         (action.text(), action.isSeparator())
-        for action in row.context_menu.actions()[:19]
+        for action in row.context_menu.actions()[:20]
     ] == [
         ("キーフレーム", False),
         ("ブレイクダウンフレーム", False),
@@ -1983,6 +2102,7 @@ def test_selected_menu_lock_hide_and_alignment(
         ("アニメーションレイヤ：除去", False),
         ("", True),
         ("表示ノードの値に揃える", False),
+        ("正負を反転する", False),
         ("コピー", False),
         ("ペースト", False),
         ("移動をセット（子を維持）", False),
@@ -1991,7 +2111,7 @@ def test_selected_menu_lock_hide_and_alignment(
     ]
     assert [
         (action.text(), action.isSeparator())
-        for action in row.context_menu.actions()[19:]
+        for action in row.context_menu.actions()[20:]
     ] == [
         ("", True),
         ("フリーズ", False),
@@ -2206,6 +2326,81 @@ def test_align_filtered_values_uses_display_node_and_one_undo(
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     finally:
         clipboard.setMimeData(saved)
+
+
+def test_negate_menu_filters_each_target_across_units(
+    editor: ChannelBoxWidget,
+) -> None:
+    """正負反転は行ごとに全対象を確認し、範囲外・ロック中・非数値だけを除く。"""
+    for node, count, angle in (("multiA", 4, 45), ("multiB", -2, -90)):
+        cmds.addAttr(
+            node,
+            longName="signedCount",
+            attributeType="long",
+            minValue=-3,
+            maxValue=6,
+            keyable=True,
+        )
+        _set_value(node + ".signedCount", count)
+        _set_value(node + ".rotateY", angle)
+    cmds.setAttr("multiB.translateX", lock=True)
+    editor.refresh()
+    _events()
+    cmds.flushUndo()
+
+    # 代表の4は反転できなくても、他ノードの−2を反転できるので有効
+    editor.table_view.select_keys(_keys(editor, "signedCount"))
+    row = _row(editor, "signedCount")
+    _show_row_menu(row)
+    assert row.context_menu.negate_action.isEnabled()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 距離・角度・整数・真偽値を一緒に選び、属性名の右クリックから実行する
+    names = ("translateX", "rotateY", "signedCount", "enabled")
+    editor.table_view.select_keys(_keys(editor, *names))
+    selected = editor.table_view.selected_keys()
+    row = _row(editor, "translateX")
+    _open_row_menu(row)
+    assert row.context_menu.negate_action.isEnabled()
+    row.context_menu.negate_action.trigger()
+    row.context_menu.close()
+    _events()
+    assert editor.table_view.selected_keys() == selected
+
+    def values(node: str) -> tuple[object, ...]:
+        """選択した4属性の値を同じ順で取得する。"""
+        return tuple(cmds.getAttr(f"{node}.{name}") for name in names)
+
+    assert values("multiA") == (-5, -45, 4, False)
+    assert values("multiB") == (9, 90, 2, True)
+    cmds.undo()
+    _events()
+    assert values("multiA") == (5, 45, 4, False)
+    assert values("multiB") == (9, -90, -2, True)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert values("multiA") == (-5, -45, 4, False)
+    assert values("multiB") == (9, 90, 2, True)
+
+
+def test_negate_menu_disables_when_no_value_can_change(
+    editor: ChannelBoxWidget,
+) -> None:
+    """範囲外・0・非数値・ロック中のみの選択では反転を無効にし、履歴を保つ。"""
+    for node in ("multiA", "multiB"):
+        cmds.setAttr(node + ".translateX", lock=True)
+    _events()
+    cmds.flushUndo()
+    keys = _keys(editor, "limited", "rotateY", "enabled", "mode", "translateX")
+    editor.table_view.select_keys(keys)
+    row = _row(editor, "limited")
+    _open_row_menu(row)
+    assert not row.context_menu.negate_action.isEnabled()
+    row.context_menu.close()
+    assert not editor.controller.can_negate_values(keys)
+    assert not editor.controller.negate_values(keys)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_align_menu_is_disabled_for_one_node(

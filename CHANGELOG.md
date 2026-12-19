@@ -268,6 +268,10 @@
 
 ### Added
 
+- `bdChannelBox`の値編集モードで[属性名からのドラッグ編集](bakedanuki/bakedanuki-tools/docs/help/tool/bd-channel-box/index.md#属性名をドラッグして値を変える)と
+  右クリックの「正負を反転する」に対応しました。左の横ドラッグで数値・真偽値・列挙を、
+  中ドラッグで数値の倍率を変更できます。工程4-7-9以降の`bakedanuki-util`が必要です。
+  設定・シーンの移行は不要です。
 - `bdChannelBox`の数値欄と一括入力欄に[四則演算入力](bakedanuki/bakedanuki-tools/docs/bd_channel_box.md#工程4-7-四則演算入力と倍率編集)を追加しました。
   `+=`・`-=`は同じ型・単位の行へ、`*=`・`/=`は選択した各数値行へ適用します。
   `ChannelBoxController.apply_numeric_arithmetic()`からも利用できます。

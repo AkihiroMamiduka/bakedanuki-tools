@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from math import isclose
+from pathlib import Path
 from typing import Literal, cast
 
 import pytest
@@ -815,6 +816,318 @@ def test_invalid_or_cancelled_arithmetic_is_atomic(
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def _drag_mouse(
+    source: qt.QWidget,
+    kind: qt.QEvent.Type,
+    dx: int = 0,
+    dy: int = 0,
+    *,
+    button: qt.Qt.MouseButton = qt.Qt.MouseButton.LeftButton,
+    modifiers: qt.Qt.KeyboardModifier = qt.Qt.KeyboardModifier.NoModifier,
+) -> None:
+    """押下元の中央からの移動距離でマウスイベントを送り、値の同期まで進める。"""
+    point = source.rect().center() + qt.QPoint(dx, dy)
+    none = qt.Qt.MouseButton.NoButton
+    event = qt.QtGui.QMouseEvent(
+        kind,
+        qt.QPointF(point),
+        qt.QPointF(source.mapToGlobal(point)),
+        none if kind == qt.QEvent.Type.MouseMove else button,
+        none if kind == qt.QEvent.Type.MouseButtonRelease else button,
+        modifiers,
+    )
+    qt.QApplication.sendEvent(source, event)
+    _events()
+
+
+def test_value_drag_applies_each_display_step_in_one_undo(
+    editor: ChannelBoxWidget,
+) -> None:
+    """距離の表示単位で行ごとのStepを使い、途中のShiftとロックを考慮する。"""
+    _set("bulkOther.translateX", 100)
+    _set("bulkReference.translateX", 300)
+    cmds.setAttr("bulkOther.translateY", lock=True)
+    cmds.currentUnit(linear="m")
+    _events()
+    x = _row(editor, "translateX").editor
+    y = _row(editor, "translateY").editor
+    assert isinstance(x, FloatValueStepSpinBox)
+    assert isinstance(y, FloatValueStepSpinBox)
+    x.setSingleStep(0.25)
+    y.setSingleStep(0.5)
+    selected = _keys(editor, "translateX", "translateY")
+    editor.table_view.select_keys(selected)
+    label = _row(editor, "translateX").name_label
+    kind = qt.QEvent.Type
+    shift = qt.Qt.KeyboardModifier.ShiftModifier
+    cmds.flushUndo()
+
+    # 横編集が始まった後は別行を通っても選択へ切り替わらない
+    _drag_mouse(label, kind.MouseButtonPress)
+    _drag_mouse(label, kind.MouseMove, 20)
+    assert _values("translateX") == [1.5, 3.5]
+    assert _values("translateY") == [0, 1]
+    _drag_mouse(label, kind.MouseMove, 120, 80, modifiers=shift)
+    assert (x.spin_box.value(), y.spin_box.value()) == (3.75, 1.5)
+    assert (x.singleStep(), y.singleStep()) == (0.25, 0.5)
+    assert editor.table_view.selected_keys() == selected
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 確定後は一度のUndoで開始値に戻り、Redoで最終結果を復元する
+    _drag_mouse(label, kind.MouseButtonRelease, 120, 80, modifiers=shift)
+    cmds.undo()
+    _events()
+    assert _values("translateX") == [1, 3]
+    assert _values("translateY") == [0, 0]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert _values("translateX") == [1.75, 3.75]
+    assert _values("translateY") == [0, 1.5]
+    cmds.currentUnit(linear="cm")
+
+
+def test_value_drag_unselected_slider_uses_wheel_step_and_esc(
+    editor: ChannelBoxWidget,
+) -> None:
+    """未選択のSlider行はホイールの刻みで単独編集し、Escで履歴を残さない。"""
+    selected = _keys(editor, "free", "gain")
+    editor.table_view.select_keys(selected)
+    row = _row(editor, "count")
+    assert isinstance(row.editor, IntSliderSpinBox)
+    row.editor.spin_box.setSingleStep(3)
+    label = row.name_label
+    kind = qt.QEvent.Type
+    _drag_mouse(label, kind.MouseButtonPress)
+    _drag_mouse(label, kind.MouseMove, 20)
+    assert _values("count") == [7, 9]
+    assert _values("free") == _values("gain") == [1, 3]
+    _key(label, qt.Qt.Key.Key_Escape)
+    _drag_mouse(label, kind.MouseButtonRelease, 20)
+    assert _values("count") == [1, 3]
+    assert editor.table_view.selected_keys() == selected
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_value_drag_middle_from_each_start_across_units(
+    editor: ChannelBoxWidget,
+) -> None:
+    """中ドラッグでは整数の丸め前の開始値を使い、異なる単位にも同じ倍率を渡す。"""
+    _set("bulkOther.rotateX", -10)
+    _set("bulkReference.rotateX", 30)
+    _events()
+    editor.table_view.select_keys(
+        _keys(editor, "rotateX", "free", "count", "enabled")
+    )
+    label = _row(editor, "free").name_label
+    kind = qt.QEvent.Type
+    middle = qt.Qt.MouseButton.MiddleButton
+    cmds.flushUndo()
+    _drag_mouse(label, kind.MouseButtonPress, button=middle)
+    _drag_mouse(label, kind.MouseMove, -150, button=middle)
+    assert _values("free") == [0.5, 1.5]
+    assert _values("count") == [1, 2]
+    _drag_mouse(label, kind.MouseMove, 150, button=middle)
+    _drag_mouse(label, kind.MouseButtonRelease, 150, button=middle)
+    assert _values("free") == _values("count") == [2, 6]
+    _assert_numeric_values("rotateX", [-20, 60])
+    assert _values("enabled") == [False, True]
+    cmds.undo()
+    _events()
+    assert _values("free") == _values("count") == [1, 3]
+    _assert_numeric_values("rotateX", [-10, 30])
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_value_drag_discards_preview_on_node_switch(
+    editor: ChannelBoxWidget,
+) -> None:
+    """Mayaの選択変更で元の全対象を復元し、新しい行への解放も無視する。"""
+    label = _row(editor, "free").name_label
+    kind = qt.QEvent.Type
+    middle = qt.Qt.MouseButton.MiddleButton
+    _drag_mouse(label, kind.MouseButtonPress, button=middle)
+    _drag_mouse(label, kind.MouseMove, 150, button=middle)
+    assert _values("free") == [2, 6]
+    cmds.select("bulkOther", replace=True)
+    _events()
+    row = _row(editor, "free")
+    _drag_mouse(row.name_label, kind.MouseButtonRelease, 150, button=middle)
+    assert _values("free") == [1, 3]
+    assert isinstance(row.editor, FloatValueStepSpinBox)
+    assert row.editor.spin_box.value() == 1
+
+
+@pytest.mark.parametrize("export", [False, True])
+def test_value_drag_cancels_before_file_write(
+    editor: ChannelBoxWidget, tmp_path: Path, export: bool
+) -> None:
+    """確定前に保存・書き出しすると、元の値がシーンにもファイルにも残る。"""
+    file = cast(Callable[..., str], cmds.file)
+    path = str(tmp_path / "channel_drag.ma")
+    label = _row(editor, "free").name_label
+    middle = qt.Qt.MouseButton.MiddleButton
+    _drag_mouse(label, qt.QEvent.Type.MouseButtonPress, button=middle)
+    _drag_mouse(label, qt.QEvent.Type.MouseMove, 150, button=middle)
+    assert _values("free") == [2, 6]
+    if export:
+        file(path, type="mayaAscii", exportAll=True, force=True)
+    else:
+        file(rename=path)
+        file(type="mayaAscii", save=True, force=True)
+    assert not editor.value_drag.is_active
+    assert _values("free") == [1, 3]
+    file(path, open=True, force=True)
+    assert _values("free") == [1, 3]
+
+
+def test_value_drag_bounds_and_mode_change(
+    editor: ChannelBoxWidget,
+) -> None:
+    """加減算は個別の上限で止め、倍率は全行で制限し、モード変更で復元する。"""
+    _set("bulkReference.gain", 8)
+    _events()
+    keys = _keys(editor, "free", "gain")
+    controller = editor.controller
+    cmds.flushUndo()
+    assert controller.begin_value_drag(
+        keys, keys[0], "step", steps={key: 1.0 for key in keys}
+    )
+    controller.preview_value_drag(5)
+    assert _values("free") == [6, 8]
+    assert _values("gain") == [6, 10]
+    assert not controller.finish_value_drag(cancel=True)
+
+    # gainが10に達する1.25倍で、制限のないfreeも止まる
+    assert controller.begin_value_drag(keys, keys[0], "multiply")
+    assert controller.value_drag_factor_range()[1] == 1.25
+    controller.preview_value_drag(2.0)
+    assert _values("free") == [1.25, 3.75]
+    assert _values("gain") == [1.25, 10]
+    controller.set_mode("states")
+    _events()
+    assert _values("free") == [1, 3]
+    assert _values("gain") == [1, 8]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_value_drag_bool_restores_mixed_values_near_origin(
+    editor: ChannelBoxWidget,
+) -> None:
+    """真偽値はShift中も左右10pxで切り替わり、中央で各開始値に戻る。"""
+    editor.table_view.select_keys(_keys(editor, "enabled", "mode"))
+    label = _row(editor, "enabled").name_label
+    kind = qt.QEvent.Type
+    _drag_mouse(label, kind.MouseButtonPress)
+    _drag_mouse(label, kind.MouseMove, 10)
+    assert _values("enabled") == [True, True]
+    _drag_mouse(
+        label,
+        kind.MouseMove,
+        -10,
+        modifiers=qt.Qt.KeyboardModifier.ShiftModifier,
+    )
+    assert _values("enabled") == [False, False]
+    _drag_mouse(label, kind.MouseMove, -9)
+    assert _values("enabled") == [False, True]
+    _drag_mouse(label, kind.MouseButtonRelease, -9)
+    assert _values("enabled") == [False, True]
+    assert _values("mode") == [0, 1]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_value_drag_enum_moves_in_each_definition_order(
+    editor: ChannelBoxWidget,
+) -> None:
+    """複数Enumは各項目順に動き、操作元が末尾でも他の行は先へ進める。"""
+    cmds.select(clear=True)
+    for node, initial in (("bulkOther", 0), ("bulkReference", 2)):
+        cmds.addAttr(
+            node,
+            longName="sparse",
+            attributeType="enum",
+            enumName="A=0:B=2:C=5:D=10",
+            keyable=True,
+        )
+        _set(node + ".sparse", initial)
+    cmds.select("bulkOther", "bulkReference", replace=True)
+    editor.refresh()
+    _events()
+    editor.table_view.select_keys(_keys(editor, "mode", "sparse", "enabled"))
+    label = _row(editor, "mode").name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    _drag_mouse(label, kind.MouseButtonPress)
+    _drag_mouse(label, kind.MouseMove, 10)
+    assert _values("mode") == [1, 2]
+    assert _values("sparse") == [2, 5]
+    _drag_mouse(label, kind.MouseMove, -20)
+    assert _values("mode") == _values("sparse") == [0, 0]
+    _drag_mouse(label, kind.MouseButtonRelease, 20)
+    assert _values("mode") == [2, 2]
+    assert _values("sparse") == [5, 10]
+    assert _values("enabled") == [False, True]
+    cmds.undo()
+    _events()
+    assert _values("mode") == [0, 1]
+    assert _values("sparse") == [0, 2]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_value_drag_vertical_and_modified_press_keep_selection_gestures(
+    editor: ChannelBoxWidget,
+) -> None:
+    """縦移動から横へ向きを変えた場合と修飾キー押下時は属性選択を優先する。"""
+    first = _row(editor, "translateX").name_label
+    last = _row(editor, "translateZ").name_label
+    dy = (
+        last.mapToGlobal(last.rect().center()).y()
+        - first.mapToGlobal(first.rect().center()).y()
+    )
+    kind = qt.QEvent.Type
+    _drag_mouse(first, kind.MouseButtonPress)
+    _drag_mouse(first, kind.MouseMove, 0, dy)
+    _drag_mouse(first, kind.MouseMove, 100, dy)
+    _drag_mouse(first, kind.MouseButtonRelease, 100, dy)
+    assert editor.table_view.selected_keys() == _keys(
+        editor, "translateX", "translateY", "translateZ"
+    )
+    for modifier in (
+        qt.Qt.KeyboardModifier.ControlModifier,
+        qt.Qt.KeyboardModifier.ShiftModifier,
+    ):
+        _drag_mouse(last, kind.MouseButtonPress, modifiers=modifier)
+        _drag_mouse(last, kind.MouseMove, 30, modifiers=modifier)
+        _drag_mouse(last, kind.MouseButtonRelease, 30, modifiers=modifier)
+    assert _values("translateX") == _values("translateZ") == [0, 0]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_value_drag_ignores_text_and_numeric_fields(
+    editor: ChannelBoxWidget,
+) -> None:
+    """文字列行や数値の値欄・Step欄を左右に動かしても値の編集を開始しない。"""
+    view = _row(editor, "free").editor
+    assert isinstance(view, FloatValueStepSpinBox)
+    editor.table_view.select_keys(_keys(editor, "free", "label"))
+    kind = qt.QEvent.Type
+    for source in (
+        _row(editor, "label").name_label,
+        view.spin_box,
+        view.step_spin_box,
+    ):
+        for button in (
+            qt.Qt.MouseButton.LeftButton,
+            qt.Qt.MouseButton.MiddleButton,
+        ):
+            _drag_mouse(source, kind.MouseButtonPress, button=button)
+            _drag_mouse(source, kind.MouseMove, 150, button=button)
+            _drag_mouse(source, kind.MouseButtonRelease, 150, button=button)
+    assert _values("label") == ["bulkOther", "bulkReference"]
+    assert _values("free") == [1, 3]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_explicit_same_string_value_edits_other_nodes(
     editor: ChannelBoxWidget,
 ) -> None:
@@ -1115,10 +1428,11 @@ def test_numeric_selection_rejects_stale_unsupported_key_before_preparing_rows(
     """対象外型でも古いキーは先に拒否し、部分入力や一時行の構築を残さない。"""
     created = _record_bulk_drag_rows(editor, monkeypatch)
     before = _values("free")
+    keys = _keys(editor, "free") + (("missing", "string"),)
     with pytest.raises(RuntimeError, match="属性の構成"):
-        editor.controller.apply_numeric_values(
-            _keys(editor, "free") + (("missing", "string"),), 7
-        )
+        editor.controller.apply_numeric_values(keys, 7)
+    with pytest.raises(RuntimeError, match="属性の構成"):
+        editor.controller.begin_value_drag(keys, keys[0], "multiply")
     assert not created
     assert _values("free") == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -2079,6 +2393,7 @@ def test_bulk_drag_rejects_recreated_secondary_attribute(
     assert "変更できませんでした" in bd_channel_box_warnings[-1]
 
 
+@pytest.mark.parametrize("operation", ["slider", "value_drag"])
 @pytest.mark.parametrize(
     "reason",
     ["mode", "time", "selection", "filter", "close", "hide", "dispose"],
@@ -2087,6 +2402,7 @@ def test_bulk_drag_interruption_releases_cached_targets(
     editor: ChannelBoxWidget,
     monkeypatch: pytest.MonkeyPatch,
     reason: str,
+    operation: str,
 ) -> None:
     """画面や操作対象の切替で一時行を破棄し、後続Undoへ操作を混ぜない。"""
     marker = cmds.createNode(
@@ -2097,8 +2413,17 @@ def test_bulk_drag_interruption_releases_cached_targets(
     created = _record_bulk_drag_rows(editor, monkeypatch)
     view = _row(editor, "count").editor
     assert isinstance(view, IntSliderSpinBox)
-    view.slider.setSliderDown(True)
-    view.slider.setValue(20)
+    if operation == "value_drag":
+        label = _row(editor, "count").name_label
+        middle = qt.Qt.MouseButton.MiddleButton
+        _drag_mouse(label, qt.QEvent.Type.MouseButtonPress, button=middle)
+        _drag_mouse(label, qt.QEvent.Type.MouseMove, 75, button=middle)
+        _drag_mouse(label, qt.QEvent.Type.MouseMove, 150, button=middle)
+        assert _values("count") == [2, 6]
+        assert len(created) == 1
+    else:
+        view.slider.setSliderDown(True)
+        view.slider.setValue(20)
     assert editor.controller.value_edit_session.is_editing
     if reason == "mode":
         editor.controller.set_mode("states")
@@ -2123,7 +2448,11 @@ def test_bulk_drag_interruption_releases_cached_targets(
     cmds.undo()
     _events()
     assert cmds.getAttr(marker + ".value") == 0
-    assert _values("count") == [20, 20]
+    if operation == "value_drag":
+        assert not editor.value_drag.is_active
+        assert _values("count") == [1, 3]
+    else:
+        assert _values("count") == [20, 20]
 
 
 @pytest.mark.parametrize("direct", [False, True])

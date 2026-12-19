@@ -328,7 +328,7 @@ byteは両端の組が型既定の0～255と一致する場合だけ、両側を
 [値編集モード](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の数値欄と一括入力欄に四則演算を追加しました。
 工程4-7-9では属性選択と一括書き込みを分けた既存の構成を利用し、属性名からの
 左ドラッグによる数値・Bool・Enumの編集、中ボタンドラッグによる数値の倍率編集、
-右クリックの「正負を反転する」を追加する予定です。
+右クリックの「正負を反転する」を追加しました。
 
 ### bdChannelBoxの拡張候補
 
@@ -535,7 +535,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     - [x] **4-7-6（util）**　[属性名のドラッグ操作](bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)を`bd_util.ui.ValueDrag`に共通化。方向判定、数値・Enumの段数、Boolの切替・復元、倍率の通知に対応。
     - [x] **4-7-7（tools・util）**　[bdCtrlShpEditorの形状・描画・カラー](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)に`ValueDrag`を導入。属性名からのStep加減算、Bool・Enumの切り替え、倍率編集に対応。
     - [x] **4-7-8（tools・util）**　[bdChannelBox](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の数値欄と一括入力欄に四則演算を導入。各ノードの評価値から計算し、変更を1回のUndoにまとめる。
-    - [ ] **4-7-9（tools・util）**　bdChannelBoxの値編集モードに属性名のドラッグ編集と「正負を反転する」を追加する。
+    - [x] **4-7-9（tools・util）**　bdChannelBoxの値編集モードに[属性名のドラッグ編集](help/tool/bd-channel-box/index.md#属性名をドラッグして値を変える)と「正負を反転する」を追加。
   - [ ] **4-8. 総合確認（tools・util）**　削除と再作成時の設定復元、Undo／Redoと外部変更への追従、
     多数選択時の応答性、共通化前後の処理時間を確認する。
 - [ ] **5. 変形とフォーカス範囲**　通常版とDeformable版の即時置換、変形入力・接続の復元、

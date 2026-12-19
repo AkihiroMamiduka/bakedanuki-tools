@@ -539,7 +539,10 @@ Maya 2027の検証環境では起動直後に標準のロケーターでも履�
     `test_bd_channel_box_bulk.py`と`test_bd_channel_box_selection.py`の`-k arithmetic`で確認します。
     型と表示単位、貼り付け、整数の2.5と−2.5がそれぞれ3と−3に丸められること、0除算・
     範囲超過・選択変更時の取消、アニメーション属性の評価値とUndo／Redoを検証します。
-  - **4-7-9（予定）**　値編集モードで数値・Bool・Enumのドラッグ編集と数値の正負反転を試します。
+  - **4-7-9**　`test_bd_channel_box_bulk.py`と`test_bd_channel_box_selection.py`の
+    `-k "value_drag or negate"`で数値・Bool・Enumのドラッグ編集と数値の正負反転を確認します。
+    途中での方向変更、Step欄のない行、Shiftによる感度変更、飛び番のEnum、混在するBoolの復元、
+    Esc・選択切替時の取消、開始値に戻した場合の履歴、正負反転の有効条件を含みます。
     Stringの文字入力、数値欄の縦ドラッグ選択、表示・ロックのなぞり、手動の並び替えも確認します。
     4-7-8と4-7-9の両方で、通常時間カーブ・Animation LayerでのAuto KeyのON／OFF、
     SDKの一時値、未対応接続の除外とUndo／Redoを検証します。
