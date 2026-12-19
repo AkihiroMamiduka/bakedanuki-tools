@@ -529,7 +529,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     - [x] **4-7-1（tools・util）**　値操作のPython APIを統一し、`multiply_values()`と`negate_values()`を追加。
     - [x] **4-7-2（util）**　[共通SpinBoxの四則演算入力](bd_ctrl_shp_editor.md#4-7-2-共通spinboxの四則演算入力)で、標準の計算・反映と独自処理への委譲に対応。
     - [x] **4-7-3（tools・util）**　bdCtrlShpEditorの形状・描画・カラーに[演算入力と「正負を反転する」](bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)を追加。Python APIに`divide_values()`と`can_negate_values()`を追加。
-    - [ ] **4-7-4（util）**　属性名・値欄での中ボタンドラッグと倍率表示を共通部品にする。
+    - [x] **4-7-4（util）**　属性名・値欄での中ボタンドラッグと倍率表示を`bd_util.ui.MultiplierDrag`に共通化。
     - [ ] **4-7-5（tools）**　bdCtrlShpEditorに倍率ドラッグを組み込み、即時反映、取消、Undoを確認する。
     - [ ] **4-7-6（tools・util）**　[bdChannelBox](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の数値入力に四則演算を組み込む。
     - [ ] **4-7-7（tools・util）**　bdChannelBoxに倍率ドラッグと「正負を反転する」を追加する。
