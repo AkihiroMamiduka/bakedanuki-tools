@@ -704,12 +704,20 @@ Undoで同じ選択が再通知されることがあるため、登録外を含�
 `cancel()`は仮反映を取り消します。選択変更やウィンドウの終了、シーン保存・書き出しの際も
 中断した入力を持ち越しません。
 
-**工程4-7-6以降の計画**　マウスとペンタブで同じ操作が使えるよう、
-[属性名のドラッグ操作](bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)を次のように分担します。
+工程4-7-6で[属性名のドラッグ操作](bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)を
+`bd_util.ui.ValueDrag`にまとめました。`ValueDrag(parent)`に`set_rows({key: (label, field)})`で
+属性名と値欄を登録します。値欄の型から数値（SpinBox）、Bool（`QCheckBox`・`BoolComboBox`）、
+Enum（`QComboBox`）を判別し、属性名からだけドラッグ編集を開始します。
 
-- **4-7-6**　utilの共通UI部品`ValueDrag`に、左ドラッグの方向判定、操作の固定、移動量から
-  段数・真偽値・倍率への変換、カーソル付近の表示、確定・取消の通知をまとめます。
-  押下時の選択を判定まで保ち、範囲選択と値編集が同時に動かないようにします。
+- `started(key, mode)`で操作元と編集方法（`step`・`enum`・`bool`・`multiply`）を通知します。
+- `steps_changed(int)`は数値とEnumに共通で、開始位置からの符号付き段数を通知します。
+  Enumでも操作元の項目数で段数を制限せず、利用側で行ごとに移動先を決めます。
+- `bool_changed`は`True`・`False`・開始値への復元を表す`None`を、
+  `factor_changed(float)`は開始値に掛ける倍率を通知します。
+- `finished`で確定、`cancelled`で取消を通知します。値の反映とUndoは各ツールが担当します。
+
+**各ツールへの導入予定**
+
 - **4-7-7**　[`bdCtrlShpEditor`](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)は
   同じタブの対象行とコントローラーを決め、各行のStepや項目順を使って入力を解釈します。
   シーンの照会・書き込みとUndoはQtに依存しない`ctrl_shp`側で扱います。
