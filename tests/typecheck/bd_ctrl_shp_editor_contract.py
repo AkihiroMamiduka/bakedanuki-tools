@@ -95,6 +95,11 @@ assert_type(
     ctrl_shp.AttributeEditResult,
 )
 assert_type(
+    editor.divide_values(group, values={"overrideColor": 6, "size": 1.5}),
+    ctrl_shp.AttributeEditResult,
+)
+assert_type(editor.can_negate_values(group, names="geoOffsetX"), bool)
+assert_type(
     editor.negate_values(group, names=("geoOffsetX", "geoRotateY")),
     ctrl_shp.AttributeEditResult,
 )

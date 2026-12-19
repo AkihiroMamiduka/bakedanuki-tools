@@ -17,6 +17,7 @@ from bd_util.maya.ui import (
     MayaAttributeEdit,
     MayaCallbackRegistry,
     MayaDockableWindow,
+    MayaFloatPlugsBinding,
     MayaUiStateTracker,
     create_ui_state_manager,
     maya_standard_control_height,
@@ -37,7 +38,7 @@ from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from ._hierarchy import MoveConflict, MovePreview
 from ._preferences import read_preference, save_preference
 from ._search import SearchTarget
-from ._shape_attributes import ShapeAttributes
+from ._shape_attributes import ArithmeticEdit, ShapeAttributes
 from ._shape_combo import ShapeComboBox
 from .controller_tree import ControllerTree
 from .editor import Editor, Group
@@ -151,9 +152,15 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.shape_combo = ShapeComboBox(shape_tab)
         # Stepの全初期化と保存先はタブ間で共有し、属性行の選択は分ける
         steps = FloatStepProfile(self)
-        self.shape_attributes = ShapeAttributes(shape_tab, "shape", steps)
-        self.draw_attributes = ShapeAttributes(draw_tab, "draw", steps)
-        self.color_attributes = ShapeAttributes(color_tab, "color", steps)
+        self.shape_attributes = ShapeAttributes(
+            shape_tab, "shape", steps, self._can_negate
+        )
+        self.draw_attributes = ShapeAttributes(
+            draw_tab, "draw", steps, self._can_negate
+        )
+        self.color_attributes = ShapeAttributes(
+            color_tab, "color", steps, self._can_negate
+        )
         self._panels = (
             self.shape_attributes,
             self.draw_attributes,
@@ -625,13 +632,24 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """同じ除外理由も次のドラッグでは改めて通知する。"""
         self._slider_warning = ""
 
+    def _can_negate(
+        self, names: tuple[str, ...], attributes: tuple[str, ...]
+    ) -> bool:
+        """メニューを開くときだけ、代表以外の本体も含めて反転可否を調べる。"""
+        try:
+            return self.editor.can_negate_values(*names, names=attributes)
+        except (ValueError, RuntimeError, TypeError) as error:
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+            return False
+
     def _apply_attributes(
         self,
         panel: ShapeAttributes,
         attributes: tuple[str, ...],
         edit: (
             MayaAttributeEdit
-            | Literal["align", "reset"]
+            | ArithmeticEdit
+            | Literal["align", "reset", "negate"]
             | dict[str, ctrl_shp.AttributeValue]
         ),
     ) -> None:
@@ -657,6 +675,26 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             if isinstance(edit, dict):
                 # 色の確定では有効化・方式・色を同じ検証とUndoで処理する
                 result = self.editor.set_values(*names, values=edit)
+            elif isinstance(edit, ArithmeticEdit):
+                operand = edit.operand
+                if edit.operator == "*=":
+                    calculate = self.editor.multiply_values
+                elif edit.operator == "/=":
+                    calculate = self.editor.divide_values
+                else:
+                    # 加減算の対象は同じ型・単位なので表示単位から一度だけ戻す
+                    calculate = self.editor.add_values
+                    if isinstance(binding, MayaFloatPlugsBinding):
+                        operand = binding.view_model.presentation.from_display(
+                            operand
+                        )
+                    if edit.operator == "-=":
+                        operand = -operand
+                result = calculate(
+                    *names, values=dict.fromkeys(attributes, operand)
+                )
+            elif edit == "negate":
+                result = self.editor.negate_values(*names, names=attributes)
             elif edit == "reset":
                 result = self.editor.reset_values(*names, names=attributes)
             elif edit == "align":
@@ -695,7 +733,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 target = panel.rows[name].binding
                 if not target.is_disposed:
                     target.refresh()
-        except (ValueError, RuntimeError, TypeError) as error:
+        except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             session.finish()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 

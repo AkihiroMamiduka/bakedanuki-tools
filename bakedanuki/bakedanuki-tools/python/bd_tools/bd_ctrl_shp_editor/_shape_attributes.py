@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 from typing import Literal, cast
 
@@ -30,6 +31,7 @@ from bd_util.maya.ui import (
     shared_scalar_plug_nodes,
 )
 from bd_util.ui import (
+    ArithmeticOperator,
     AttributeRowSelection,
     BoolComboBox,
     CollapsibleGroup,
@@ -48,7 +50,7 @@ from bd_util.ui import (
 
 from ._color_controls import RGB_NAMES, ColorControls
 
-__all__ = ["ShapeAttributes"]
+__all__ = ["ArithmeticEdit", "ShapeAttributes"]
 
 _GROUP_TITLES = {
     "GuideLine": "Guide Line",
@@ -67,6 +69,14 @@ _PART_END_SIZES = ("partMainSize", "partSubSize")
 _LINE_ONLY = ("rateTmp", "invertTmp", "drawWidth")
 _MIN_EDITOR_WIDTH = 160
 _MIN_VALUE_WIDTH = 90
+
+
+@dataclass(frozen=True, slots=True)
+class ArithmeticEdit:
+    """値欄から受け取った演算と、表示単位の加減算量または単位のない倍率・除数。"""
+
+    operator: ArithmeticOperator
+    operand: int | float
 
 
 def _fit_shape_row(row: MayaAttributeRow) -> None:
@@ -157,10 +167,12 @@ class ShapeAttributes(qt.QScrollArea):
         parent: qt.QWidget,
         category: Literal["shape", "draw", "color"],
         step_profile: FloatStepProfile,
+        can_negate: Callable[[tuple[str, ...], tuple[str, ...]], bool],
     ) -> None:
         """表示対象がなくてもグループの開閉状態と行ごとのStepを保持する。"""
         super().__init__(parent)
         self._category = category
+        self._can_negate = can_negate
         self.setFrameShape(qt.QFrame.Shape.NoFrame)
         self.setWidgetResizable(True)
         self.setSizePolicy(
@@ -385,6 +397,10 @@ class ShapeAttributes(qt.QScrollArea):
             self.slider_edit.finished.connect(slider.finish_edit)
         if isinstance(row.editor, _NUMERIC_EDITORS):
             spin = row.editor.spin_box
+            # 値欄だけで演算を受け付け、代表値への自動適用は行わない
+            spin.setArithmeticRequestHandler(
+                partial(self._request_arithmetic, attr.name)
+            )
             line = spin.findChild(qt.QLineEdit)
             if isinstance(line, qt.QLineEdit):
                 line.textEdited.connect(partial(self._track_input, attr.name))
@@ -493,22 +509,47 @@ class ShapeAttributes(qt.QScrollArea):
         selected = self.selection.selected_names()
         return selected if source in selected else (source,)
 
-    def _request_edit(self, source: str, edit: MayaAttributeEdit) -> None:
-        """操作元と型・単位・列挙定義の一致する行に一度の編集を要求する。"""
-        self._retyped = None
-        if not self._names or source not in self._active_names:
-            return
+    def _matching_names(self, source: str) -> tuple[str, ...]:
+        """操作元と型・単位・列挙定義の一致する入力先を返す。"""
         definition = self._attributes[source]
-        names = tuple(
+        return tuple(
             name
             for name in self._input_names(source)
             if self._attributes[name].attr_type == definition.attr_type
+            and self._attributes[name].unit == definition.unit
             and self._attributes[name].enum_items == definition.enum_items
             # カラーモードは同じbool型の有効スイッチから独立して扱う
             and (name == "overrideRGBColors")
             == (source == "overrideRGBColors")
         )
-        self.edit_requested.emit(names, edit)
+
+    def _numeric_names(self, source: str) -> tuple[str, ...]:
+        """乗除算と正負反転では、同じタブの数値行を単位にかかわらず対象にする。"""
+        return tuple(
+            name
+            for name in self._input_names(source)
+            if isinstance(self.rows[name].editor, _NUMERIC_EDITORS)
+        )
+
+    def _request_edit(self, source: str, edit: MayaAttributeEdit) -> None:
+        """絶対値やStepの入力を、操作元と互換性のある行へまとめて渡す。"""
+        self._retyped = None
+        if self._names and source in self._active_names:
+            self.edit_requested.emit(self._matching_names(source), edit)
+
+    def _request_arithmetic(
+        self, source: str, operator: ArithmeticOperator, operand: int | float
+    ) -> None:
+        """確定した演算を、各本体の実値で計算するために一度だけ渡す。"""
+        self._retyped = None
+        if not self._names or source not in self._active_names:
+            return
+        names = (
+            self._matching_names(source)
+            if operator in ("+=", "-=")
+            else self._numeric_names(source)
+        )
+        self.edit_requested.emit(names, ArithmeticEdit(operator, operand))
 
     def _track_input(self, name: str, text: str) -> None:
         """表示中と同じ値を明示的に入力した場合だけ、確定まで記録する。"""
@@ -650,6 +691,13 @@ class ShapeAttributes(qt.QScrollArea):
             "表示されている値に揃える",
             partial(self.edit_requested.emit, selected, "align"),
             enabled=len(self._names) > 1,
+        )
+        numeric = self._numeric_names(name)
+        self._add_action(
+            menu,
+            "正負を反転する",
+            partial(self.edit_requested.emit, numeric, "negate"),
+            enabled=bool(numeric) and self._can_negate(self._names, numeric),
         )
         self._add_action(
             menu,

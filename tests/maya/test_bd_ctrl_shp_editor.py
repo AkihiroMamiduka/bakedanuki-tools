@@ -654,6 +654,28 @@ def test_editor_multiply_values_uses_each_current_value_once() -> None:
     assert editor.get_values(group, names=factors) == after
 
 
+def test_editor_divide_values_preserves_integer_midpoint() -> None:
+    """登録グループの各本体を一度だけ割り、色番号の中間値を切り上げる。"""
+    editor = Editor()
+    group = editor.create_group("Arm")
+    editor.add_controllers("arm", "hand", parent=group)
+    editor.set_shape(group, shape_type="Cube")
+    editor.set_values("arm", values={"overrideColor": 3})
+    editor.set_values("hand", values={"overrideColor": 15})
+    result = editor.divide_values("arm", group, values={"overrideColor": 6})
+    assert len(result.changed) == 2
+    assert editor.get_values(group, names="overrideColor") == {
+        "arm": {"overrideColor": 1},
+        "hand": {"overrideColor": 3},
+    }
+    cmds.flushUndo()
+    with pytest.raises(ZeroDivisionError):
+        editor.divide_values(
+            group, values={"geoScaleX": 2, "overrideColor": 0}
+        )
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_editor_negate_values_skips_only_ineligible_targets() -> None:
     """負の倍率では範囲外で全体を止め、正負反転では反転可能な項目だけ変える。"""
     editor = Editor()
@@ -673,6 +695,8 @@ def test_editor_negate_values_skips_only_ineligible_targets() -> None:
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
     # 正負反転では幅とロックされた手のオフセットを個別に除外する
+    assert not editor.can_negate_values("hand", names=names)
+    assert editor.can_negate_values(group, names=iter(names))
     result = editor.negate_values(group, "arm", names=iter(names))
     (changed,) = result.changed
     assert (changed.controller_name, changed.name) == ("arm", "geoOffsetX")
@@ -2373,6 +2397,148 @@ def test_shape_attribute_actions_only_explicit_retyping_aligns_rows(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def _type_attribute(spin: qt.QDoubleSpinBox | qt.QSpinBox, text: str) -> None:
+    """値欄を全選択して1文字ずつ入力し、未確定の状態にする。"""
+    spin.setFocus()
+    _events()
+    spin.selectAll()
+    for char in text:
+        for kind in (qt.QEvent.Type.KeyPress, qt.QEvent.Type.KeyRelease):
+            event = qt.QtGui.QKeyEvent(
+                kind, ord(char), qt.Qt.KeyboardModifier.NoModifier, char
+            )
+            qt.QApplication.sendEvent(spin, event)
+
+
+def test_shape_arithmetic_add_in_display_units(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """加減算では同じ単位の選択行だけに各本体の表示単位で差分を加える。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values("arm", values={"offset1P": 100, "offset1N": 200})
+    editor.set_values("hand", values={"offset1P": 200, "offset1N": 400})
+    original = str(cmds.currentUnit(query=True, linear=True))
+    try:
+        cmds.currentUnit(linear="m")
+        _events()
+        _click_attribute(window, "offset1P")
+        _click_attribute(window, "offset1N", _CTRL)
+        _click_attribute(window, "geoRotateX", _CTRL)
+        spin = _offset_editor(window).spin_box
+        _type_attribute(spin, "+=0.125")
+        _press(spin, qt.Qt.Key.Key_Return)
+        assert spin.value() == 2.125
+        names = ("offset1P", "offset1N", "geoRotateX")
+        assert editor.get_values("arm", "hand", names=names) == {
+            "arm": {"offset1P": 112.5, "offset1N": 212.5, "geoRotateX": 0},
+            "hand": {"offset1P": 212.5, "offset1N": 412.5, "geoRotateX": 0},
+        }
+    finally:
+        cmds.currentUnit(linear=original)
+        _events()
+
+    # 未選択の行ではその行だけに適用し、負の絶対値と減算を区別する
+    other = window.shape_attributes.rows["geoOffsetX"].editor
+    assert isinstance(other, FloatValueStepSpinBox)
+    for text, expected in (("-2", -2), ("-=2", -4)):
+        _type_attribute(other.spin_box, text)
+        _press(other.spin_box, qt.Qt.Key.Key_Return)
+        for ctrl in ("arm", "hand"):
+            assert cmds.getAttr(ctrl + "BDMainShape.geoOffsetX") == expected
+    assert spin.value() == 212.5
+
+
+def test_shape_arithmetic_scale_each_value_once(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """乗除算は単位をまたいで丸め前の実値に適用し、各操作を一度で戻す。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values(
+        "arm", values={"geoOffsetX": 1.23456789, "geoRotateY": 30}
+    )
+    editor.set_values("hand", values={"geoOffsetX": -4.5, "geoRotateY": -20})
+    _events()
+    _click_attribute(window, "geoOffsetX")
+    for name in ("geoRotateY", "geoScaleX", "axis1", "axisSwap"):
+        _click_attribute(window, name, _CTRL)
+    offset = window.shape_attributes.rows["geoOffsetX"].editor
+    assert isinstance(offset, FloatValueStepSpinBox)
+    spin = offset.spin_box
+    names = window.shape_attributes.selection.selected_names()
+    before = editor.get_values("arm", "hand", names=names)
+    cmds.flushUndo()
+    _type_attribute(spin, "*=-1.5")
+    _press(spin, qt.Qt.Key.Key_Return)
+    after = editor.get_values("arm", "hand", names=names)
+    for ctrl in ("arm", "hand"):
+        for name in ("geoOffsetX", "geoRotateY", "geoScaleX"):
+            expected = before[ctrl][name] * -1.5
+            assert abs(after[ctrl][name] - expected) < 1e-8
+        for name in ("axis1", "axisSwap"):
+            assert after[ctrl][name] == before[ctrl][name]
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.get_values("arm", "hand", names=names) == before
+    cmds.redo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == after
+
+    # 貼り付けと同じ一括挿入を行い、フォーカス移動だけで確定する
+    window.activateWindow()
+    spin.setFocus()
+    _events()
+    assert spin.hasFocus()
+    spin.selectAll()
+    line = spin.findChild(qt.QLineEdit)
+    assert isinstance(line, qt.QLineEdit)
+    line.insert("/=2")
+    window.shape_combo.setFocus()
+    _events()
+    assert cmds.getAttr("armBDMainShape.geoScaleX") == -0.75
+    assert abs(cmds.getAttr("handBDMainShape.geoRotateY") - 15) < 1e-8
+    assert spin.value() == 3.375
+    _assert_synced(window, "arm", "hand")
+
+
+def test_shape_arithmetic_cancel_and_reuse(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """不正・取消・同値の入力は履歴に残さず、選択変更で下書きを捨てる。"""
+    _select_cubes(window)
+    offset = _offset_editor(window)
+    spin = offset.spin_box
+    _type_attribute(offset.step_spin_box, "0.25")
+    _press(offset.step_spin_box, qt.Qt.Key.Key_Return)
+    _type_attribute(offset.step_spin_box, "*=")
+    assert "=" not in offset.step_spin_box.text()
+    assert offset.singleStep() == 0.25
+    cmds.flushUndo()
+    for text in ("*=", "/=0", "*=1"):
+        _type_attribute(spin, text)
+        _press(spin, qt.Qt.Key.Key_Return)
+        assert "=" not in spin.text()
+    _type_attribute(spin, "*=2")
+    _press(spin, qt.Qt.Key.Key_Escape)
+    assert "=" not in spin.text()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 代表も表示値も変わらない状態で編集対象を減らす
+    _type_attribute(spin, "*=2")
+    assert "=" in spin.text()
+    cmds.select("hand", replace=True)
+    _events()
+    _press(spin, qt.Qt.Key.Key_Return)
+    assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+    _type_attribute(spin, "*=0")
+    _press(spin, qt.Qt.Key.Key_Return)
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0
+    assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
+
+
 def test_shape_attribute_actions_match_types_and_remove_hidden_rows(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -2435,6 +2601,102 @@ def test_shape_attribute_actions_align_each_unrounded_value(
         "offset1P": 0.5,
         "offset3N": 0.5,
     }
+
+
+def test_shape_attribute_actions_negate_across_units(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """距離・角度・倍率の各実値を反転し、ロック・範囲外・真偽値は維持する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    editor = window.editor
+    editor.set_values("arm", "hand", values={"wide": True, "wideWidth": 2})
+    editor.set_values(
+        "arm", values={"geoOffsetX": 3, "geoRotateY": -45, "geoScaleZ": 1.5}
+    )
+    editor.set_values(
+        "hand", values={"geoOffsetX": 4, "geoRotateY": 90, "geoScaleZ": -2}
+    )
+    cmds.setAttr("handBDMainShape.geoOffsetX", lock=True)
+    _events()
+    names = ("geoOffsetX", "geoRotateY", "geoScaleZ", "wideWidth", "wide")
+    before = editor.get_values("arm", "hand", names=names)
+
+    # 代表の距離はロック中でも、もう一方に適用できるので操作を有効にする
+    _click_attribute(window, "geoOffsetX")
+    menu = panel.create_row_menu("geoOffsetX")
+    labels = [item.text() for item in menu.actions()]
+    index = labels.index("表示されている値に揃える")
+    assert labels[index + 1 : index + 3] == [
+        "正負を反転する",
+        "初期値に戻す",
+    ]
+    assert _attribute_action(menu, "正負を反転する").isEnabled()
+
+    # 負の倍率を明示した場合は幅が範囲外になるため全件を中止する
+    for name in names[1:]:
+        _click_attribute(window, name, _CTRL)
+    rotation = panel.rows["geoRotateY"].editor
+    assert isinstance(rotation, FloatValueStepSpinBox)
+    cmds.flushUndo()
+    _type_attribute(rotation.spin_box, "*=-1")
+    _press(rotation.spin_box, qt.Qt.Key.Key_Return)
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 同じ選択でも、メニューからは反転可能な数値だけを1回のUndoで戻せる
+    menu = panel.create_row_menu("geoRotateY")
+    negate = _attribute_action(menu, "正負を反転する")
+    assert negate.isEnabled()
+    cmds.flushUndo()
+    negate.trigger()
+    _events()
+    after = {
+        "arm": {
+            **before["arm"],
+            "geoOffsetX": -3,
+            "geoRotateY": 45,
+            "geoScaleZ": -1.5,
+        },
+        "hand": {**before["hand"], "geoRotateY": -90, "geoScaleZ": 2},
+    }
+    assert editor.get_values("arm", "hand", names=names) == after
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.get_values("arm", "hand", names=names) == before
+    cmds.redo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == after
+
+
+def test_shape_attribute_actions_disable_negate_without_targets(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """反転できない属性だけの選択ではメニューを無効にし、履歴を増やさない。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    window.editor.set_values(
+        "arm", "hand", values={"wide": True, "wideWidth": 2, "geoOffsetX": 3}
+    )
+    cmds.setAttr("armBDMainShape.geoOffsetX", lock=True)
+    cmds.setAttr("handBDMainShape.geoOffsetX", lock=True)
+    _events()
+    cmds.flushUndo()
+
+    # 各行を単独で右クリックし、範囲外、ロック、0、非数値を確認する
+    for name in ("wideWidth", "geoOffsetX", "geoOffsetY", "axis1", "axisSwap"):
+        menu = panel.create_row_menu(name)
+        assert not _attribute_action(menu, "正負を反転する").isEnabled()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 接続可能な色成分でも、入力接続中の値は反転させない
+    window.editor.set_values("hand", values={"overrideRGBColors": True})
+    _set_scalar("arm.overrideColorR", 0.5)
+    cmds.connectAttr("arm.overrideColorR", "handBDMainShape.overrideColorR")
+    _show_color_tab(window)
+    menu = window.color_attributes.create_row_menu("overrideColorR")
+    assert not _attribute_action(menu, "正負を反転する").isEnabled()
 
 
 def test_shape_attribute_actions_row_and_group_defaults(
@@ -2835,6 +3097,40 @@ def test_draw_slider_tab_switch_finishes_drag(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _show_draw_tab(window)
     assert editor.spin_box.value() == 0
+
+
+def test_draw_arithmetic_range_and_lock(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """範囲超過時は全件を中止し、該当属性をロックすると残りだけを変更する。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values("arm", values={"transparency": 0.25, "drawWidth": 2})
+    editor.set_values("hand", values={"transparency": 0.75, "drawWidth": 3})
+    _show_draw_tab(window)
+    _click_attribute(window, "transparency")
+    _click_attribute(window, "drawWidth", _CTRL)
+    field = window.draw_attributes.rows["transparency"].editor
+    assert isinstance(field, FloatSliderSpinBox)
+    spin = field.spin_box
+    names = ("transparency", "drawWidth")
+    before = editor.get_values("arm", "hand", names=names)
+    cmds.flushUndo()
+    _type_attribute(spin, "*=2")
+    _press(spin, qt.Qt.Key.Key_Return)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.get_values("arm", "hand", names=names) == before
+
+    # ロックされた代表の透明度を表示しつつ、変更可能な3件に適用する
+    cmds.setAttr("handBDMainShape.transparency", lock=True)
+    _events()
+    _type_attribute(spin, "*=2")
+    _press(spin, qt.Qt.Key.Key_Return)
+    assert spin.value() == 0.75
+    assert editor.get_values("arm", "hand", names=names) == {
+        "arm": {"transparency": 0.5, "drawWidth": 4},
+        "hand": {"transparency": 0.75, "drawWidth": 6},
+    }
 
 
 def test_draw_slider_rejects_out_of_range_group(
@@ -3365,6 +3661,61 @@ def test_color_index_drag_skips_locked_representative(
     cmds.select("hand", replace=True)
     _events()
     assert not field.spin_box.isEnabled() and not field.slider.isEnabled()
+
+
+def test_color_arithmetic_rounds_each_index(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """色番号ごとに四捨五入し、除算の中間値も正しい番号で表示する。"""
+    _select_cubes(window)
+    window.editor.set_values("arm", values={"overrideColor": 3})
+    window.editor.set_values("hand", values={"overrideColor": 13})
+    _show_color_tab(window)
+    panel = window.color_attributes
+    assert panel.colors is not None
+    field = panel.rows["overrideColor"].editor
+    assert isinstance(field, IntSliderSpinBox)
+    for text, arm, hand in (
+        ("+=2", 5, 15),
+        ("-=1", 2, 12),
+        ("*=1.5", 5, 20),
+        ("/=6", 1, 2),
+    ):
+        _type_attribute(field.spin_box, text)
+        _press(field.spin_box, qt.Qt.Key.Key_Return)
+        assert panel.colors.index_palette.current_index() == hand
+        for ctrl, expected in (("arm", arm), ("hand", hand)):
+            prefix = ctrl + "BDMainShape."
+            assert cmds.getAttr(prefix + "overrideColor") == expected
+            assert not cmds.getAttr(prefix + "overrideEnabled")
+            assert not cmds.getAttr(prefix + "overrideRGBColors")
+        cmds.undo()
+        _events()
+        assert panel.colors.index_palette.current_index() == 13
+
+
+def test_color_arithmetic_uses_unclipped_rgb(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """スライダー範囲外のRGBも実値を使い、有効状態とモードを維持する。"""
+    _select_cubes(window)
+    window.editor.set_values("arm", values={"overrideColorR": 1.25})
+    window.editor.set_values(
+        "hand", values={"overrideRGBColors": True, "overrideColorR": 1.5}
+    )
+    _show_color_tab(window)
+    _click_attribute(window, "overrideColorR")
+    _click_attribute(window, "overrideColorA", _CTRL)
+    red = window.color_attributes.rows["overrideColorR"].editor
+    assert isinstance(red, FloatSliderSpinBox)
+    _type_attribute(red.spin_box, "/=2")
+    _press(red.spin_box, qt.Qt.Key.Key_Return)
+    for ctrl, expected in (("arm", 0.625), ("hand", 0.75)):
+        prefix = ctrl + "BDMainShape."
+        assert cmds.getAttr(prefix + "overrideColorR") == expected
+        assert cmds.getAttr(prefix + "overrideColorA") == 0.5
+        assert not cmds.getAttr(prefix + "overrideEnabled")
+        assert cmds.getAttr(prefix + "overrideRGBColors") == (ctrl == "hand")
 
 
 def test_color_rgb_drag_multiple_components(

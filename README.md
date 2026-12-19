@@ -289,10 +289,14 @@ print(window.editor.get_values(*window.selected_controllers(), names="size"))
 [検索用Python API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)は
 UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選択やツリーの表示は変わりません。
 通常版Cubeは登録名やグループから[属性の照会・一括編集・初期化](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-1-3-editorからの照会と編集)もできます。
-各本体の現在値を基準にした[乗算と正負反転](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)には
-`multiply_values()`と`negate_values()`を使います。
+各本体の現在値を基準にした[乗除算と正負反転](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)には
+`multiply_values()`、`divide_values()`、`negate_values()`を使います。
 
-値操作APIの改名に伴い、`bakedanuki-util`も工程4-7-1対応版へ更新してください。
+形状・描画・カラーの数値欄では[四則演算と正負反転](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)が使えます。
+例えば2と5の値を持つCubeを選び、値欄に`*=1.5`と入力してEnterを押すと、それぞれ3と7.5になります。
+属性行を右クリックして「正負を反転する」を選ぶと、反転できる項目だけ符号を変えます。
+
+除算と反転可否の照会に対応した工程4-7-3以降の`bakedanuki-util`を使用してください。
 旧版の`bdUtilCommands.py`をロード済みなら、シーンを保存してMayaを再起動してください。
 `bd_util.ui.MiddleDragReorderTreeWidget`には、
 自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。

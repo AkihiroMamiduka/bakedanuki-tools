@@ -151,9 +151,10 @@ RGBのカラーピッカーを開いている場合は、未確定の色を適�
 更新するための監視も終了します。
 登録情報と属性選択はウィンドウ内で保持するため、reload後のリストは空になります。
 [各グループの開閉状態と形状・描画タブのStep](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)は
-個人設定から復元します。選択中のタブは保存しません。[工程4-7-1のAPI移行](bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)では
-toolsとutilを同時に更新し、`bd_tools.reload_package(reload_util=True)`を実行してください。
-移行後にtoolsだけを更新した場合は`bd_tools.reload_package()`を使います。
+個人設定から復元します。選択中のタブは保存しません。
+[値欄での四則演算と正負反転](bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)には工程4-7-3以降のutilが必要です。
+utilも更新する場合は`bd_tools.reload_package(reload_util=True)`を実行してください。
+対応版のutilをすでに読み込んでいてtoolsだけを更新した場合は`bd_tools.reload_package()`を使います。
 個別moduleやclass instanceを変数へ保持した場合は、必要に応じて取り直してください。
 
 - UI module の import 時に Window を表示しない。

@@ -13,7 +13,7 @@
   [値操作API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)の名前を揃え、旧名を廃止しました。
   `attribute_values()`は`get_values()`、`reset_attributes()`は`reset_values()`に置き換えてください。
   `set_attributes()`は`relative`引数を外し、省略時・`False`時は`set_values()`、`True`時は
-  `add_values()`を使います。`bakedanuki-util`も工程4-7-1対応版へ更新し、起動中のMayaには
+  `add_values()`を使います。`bakedanuki-util`も工程4-7-3以降の版へ更新し、起動中のMayaには
   `bd_tools.reload_package(reload_util=True)`で反映してください。設定・シーンの移行は不要です。
 - `bdChannelBox`の値編集行に共通部品`bd_util.maya.ui.MayaAttributeRow`を採用しました。
   行の配置や操作方法は従来どおりです。`bakedanuki-util`もこの部品を含む版へ更新してください。
@@ -262,6 +262,11 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の形状・描画・カラーに[四則演算入力と「正負を反転する」](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)を追加しました。
+  値欄に`+=2`や`*=1.5`などを入力すると、各本体・各属性の現在値から一括計算します。
+  属性行の右クリックからは反転できる項目だけ符号を変えられます。
+  `Editor`にも除算用の`divide_values()`と反転可否を調べる`can_negate_values()`を追加しました。
+  工程4-7-3以降の`bakedanuki-util`が必要です。設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`の`Editor`に`multiply_values()`と`negate_values()`を追加しました。
   登録名やグループを指定して各本体の現在値に倍率を掛けたり、反転できる属性だけ正負を
   入れ替えたりできます。複数の本体と属性を1回のUndo／Redoで戻せます。

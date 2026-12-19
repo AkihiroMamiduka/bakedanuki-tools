@@ -567,6 +567,25 @@ class Editor:
             *self._target_nodes(items), values=values
         )
 
+    def divide_values(
+        self, *items: str | Group, values: Mapping[str, int | float]
+    ) -> ctrl_shp.AttributeEditResult:
+        """各本体の現在値を末端属性ごとの除数で割り、整数の商を四捨五入する。
+
+        編集可能な属性の除数が0なら全体を中止し、`ZeroDivisionError`を送出する。
+        """
+        return ctrl_shp.divide_values(
+            *self._target_nodes(items), values=values
+        )
+
+    def can_negate_values(
+        self, *items: str | Group, names: Iterable[str]
+    ) -> bool:
+        """指定した登録先に、正負反転で変更できる数値があるかを返す。"""
+        return ctrl_shp.can_negate_values(
+            *self._target_nodes(items), names=names
+        )
+
     def negate_values(
         self, *items: str | Group, names: Iterable[str]
     ) -> ctrl_shp.AttributeEditResult:
