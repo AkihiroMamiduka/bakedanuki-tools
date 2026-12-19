@@ -268,6 +268,10 @@
 
 ### Added
 
+- `bdChannelBox`の数値欄と一括入力欄に[四則演算入力](bakedanuki/bakedanuki-tools/docs/bd_channel_box.md#工程4-7-四則演算入力と倍率編集)を追加しました。
+  `+=`・`-=`は同じ型・単位の行へ、`*=`・`/=`は選択した各数値行へ適用します。
+  `ChannelBoxController.apply_numeric_arithmetic()`からも利用できます。
+  工程4-7-8以降の`bakedanuki-util`が必要です。設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`の形状・描画・カラーで[属性名を左ボタンで横にドラッグ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)して値を編集できます。
   数値は各行のStepで加減算し、Boolは左右でOFF／ON、Enumは各行の項目順で切り替えます。
   `Editor.begin_value_drag_edit()`でPythonからも仮反映・確定・取消ができます。

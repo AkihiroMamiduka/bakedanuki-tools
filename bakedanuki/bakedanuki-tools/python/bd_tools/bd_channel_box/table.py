@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Protocol, cast
 
-from bd_util.ui import apply_standard_control_style, qt
+from bd_util.ui import apply_standard_control_style, parse_arithmetic, qt
 
 __all__ = ["ChannelTableView", "TableRow"]
 
@@ -182,6 +182,7 @@ class ChannelTableView(qt.QTableView):
 
     selection_changed = qt.Signal()
     numeric_input_requested = qt.Signal(object, float)
+    arithmetic_requested = qt.Signal(object, object, str, object)
     numeric_input_rejected = qt.Signal(str)
 
     def __init__(self, parent: qt.QWidget | None = None) -> None:
@@ -466,9 +467,10 @@ class ChannelTableView(qt.QTableView):
         """明示入力だけを確定し、閉じた後で凍結した対象へ通知する。"""
         editor, self._numeric_editor = self._numeric_editor, None
         keys, self._numeric_keys = self._numeric_keys, ()
-        self._numeric_row = -1
+        index, self._numeric_row = self._numeric_row, -1
         if editor is None:
             return
+        source = self.rows[index]
         entered = editor.text().strip()
         modified = editor.isModified()
         selected = self.selected_keys()
@@ -483,6 +485,24 @@ class ChannelTableView(qt.QTableView):
         if 0 <= current < len(self.rows):
             self._set_current(current)
         if not commit or self._disposed or not modified:
+            return
+        # 演算には入力を始めた行の型・単位を使い、確定時のフォーカスには依存しない
+        field = source.value_field
+        if (
+            "=" in entered
+            and source.direct_numeric_input
+            and field is not None
+        ):
+            request = parse_arithmetic(
+                entered.replace(field.locale().decimalPoint(), "."),
+                integer=isinstance(field, qt.QSpinBox),
+            )
+            if request is None:
+                self.numeric_input_rejected.emit(
+                    f"有効な演算式を入力してください。{entered}"
+                )
+            else:
+                self.arithmetic_requested.emit(keys, source.key, *request)
             return
         try:
             value = float(entered)
@@ -693,11 +713,11 @@ class ChannelTableView(qt.QTableView):
         ):
             return False
         return bool(event.text()) and all(
-            character in "0123456789+-.eE" for character in event.text()
+            character in "0123456789+-.eE*/=" for character in event.text()
         )
 
     def _start_numeric_edit(
-        self, index: int, event: qt.QtGui.QKeyEvent
+        self, index: int, event: qt.QtGui.QKeyEvent, *, from_field: bool
     ) -> bool:
         """元SpinBoxの制限や書込みを通さず、一括入力用の文字欄を開く。"""
         row = self.rows[index]
@@ -748,8 +768,12 @@ class ChannelTableView(qt.QTableView):
         editor.show()
         editor.raise_()
         editor.setFocus()
-        if row.direct_numeric_input and len(self._numeric_keys) == 1:
-            # 単一属性では、元の値欄のカーソルと部分選択を維持する
+        if (
+            from_field
+            and row.direct_numeric_input
+            and len(self._numeric_keys) == 1
+        ):
+            # 値欄の直接編集だけは元の部分選択を維持し、一覧からは全体を置き換える
             editor.setCursorPosition(cursor)
             if selection >= 0:
                 editor.setSelection(selection, len(selected_text))
@@ -853,7 +877,7 @@ class ChannelTableView(qt.QTableView):
                 event.accept()
                 return True
             if kind == qt.QEvent.Type.KeyPress:
-                return self._start_numeric_edit(index, event)
+                return self._start_numeric_edit(index, event, from_field=True)
         return False
 
     def keyPressEvent(self, event: qt.QtGui.QKeyEvent) -> None:
@@ -865,7 +889,7 @@ class ChannelTableView(qt.QTableView):
             return
         index = self.currentIndex().row()
         if 0 <= index < len(self.rows) and self._start_numeric_edit(
-            index, event
+            index, event, from_field=False
         ):
             event.accept()
             return

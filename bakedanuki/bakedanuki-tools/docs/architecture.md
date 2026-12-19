@@ -729,9 +729,13 @@ Enum（`QComboBox`）を判別し、属性名からだけドラッグ編集を�
 - 中ボタンでは引き続き`Editor.begin_scale_edit()`を使います。
   どちらの操作でもシーンの照会・仮反映・取消と1回のUndoへの確定はQtに依存しない`ctrl_shp`が担当します。
 
-工程4-7-8・4-7-9で[`bdChannelBox`](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)にも
-四則演算入力、次に属性名のドラッグ編集と正負反転を導入します。
-通常時間カーブ・Animation Layer・SDKなどの既存の編集経路を使います。
+工程4-7-8で[`bdChannelBox`](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の
+数値欄と一括入力欄にも四則演算入力を導入しました。`ChannelTableView`は入力開始時の対象と
+操作元を保ち、確定時にSpinBoxと共通の`parse_arithmetic()`で演算子と数値を読み取ります。
+`ChannelBoxController.apply_numeric_arithmetic()`は加減算だけを型・単位で絞り、
+各行の`MayaArithmeticEdit`を`apply_plugs_values()`にまとめて渡します。
+各プラグの評価値を使い、通常時間カーブ・Animation Layer・SDKの編集可否やUndoの処理を共有します。
+工程4-7-9で属性名のドラッグ編集と正負反転を追加する予定です。
 
 ## UI Lifecycle
 

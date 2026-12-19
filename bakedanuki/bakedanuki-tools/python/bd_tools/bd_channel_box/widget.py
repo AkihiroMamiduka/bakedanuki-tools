@@ -26,6 +26,7 @@ from bd_util.maya.ui import (
     maya_standard_control_height,
 )
 from bd_util.ui import (
+    ArithmeticOperator,
     AttributeNameLabel,
     CheckBoxSweep,
     DialogAnchorTracker,
@@ -1286,6 +1287,9 @@ class ChannelBoxWidget(qt.QWidget):
         self.table_view.numeric_input_requested.connect(
             self._apply_numeric_input
         )
+        self.table_view.arithmetic_requested.connect(
+            self._apply_numeric_arithmetic
+        )
         self.table_view.numeric_input_rejected.connect(self._show_error)
         self.state_sweep = RadioButtonSweep(self.scroll_area)
         self.lock_sweep = CheckBoxSweep(self.scroll_area)
@@ -2014,6 +2018,38 @@ class ChannelBoxWidget(qt.QWidget):
         except (ValueError, TypeError, RuntimeError, ExceptionGroup) as error:
             self._show_error(str(error))
 
+    def _apply_numeric_arithmetic(
+        self,
+        keys: tuple[tuple[str, str], ...],
+        source: tuple[str, str],
+        operator: ArithmeticOperator,
+        operand: int | float,
+    ) -> None:
+        """入力開始時の対象へ演算を渡し、一括検証の失敗を通知する。"""
+        try:
+            self.controller.apply_numeric_arithmetic(
+                keys, source, operator, operand
+            )
+        except (
+            ValueError,
+            TypeError,
+            ArithmeticError,
+            RuntimeError,
+            ExceptionGroup,
+        ) as error:
+            self._show_error(str(error))
+
+    def _request_arithmetic(
+        self,
+        key: tuple[str, str],
+        operator: ArithmeticOperator,
+        operand: int | float,
+    ) -> None:
+        """値欄へ直接貼り付けた演算も一括入力と同じ経路で確定する。"""
+        self._apply_numeric_arithmetic(
+            self._action_keys(key), key, operator, operand
+        )
+
     def _request_attribute_edit(
         self,
         key: tuple[str, str],
@@ -2095,6 +2131,18 @@ class ChannelBoxWidget(qt.QWidget):
         widget.set_edit_handler(
             partial(self._request_attribute_edit, key, editor)
         )
+        if isinstance(
+            editor,
+            (
+                FloatSliderSpinBox,
+                FloatValueStepSpinBox,
+                IntSliderSpinBox,
+                IntValueStepSpinBox,
+            ),
+        ):
+            editor.spin_box.setArithmeticRequestHandler(
+                partial(self._request_arithmetic, key)
+            )
         if isinstance(editor, (FloatSliderSpinBox, IntSliderSpinBox)):
             editor.slider.editStarted.connect(
                 partial(self._begin_slider_edit, editor)

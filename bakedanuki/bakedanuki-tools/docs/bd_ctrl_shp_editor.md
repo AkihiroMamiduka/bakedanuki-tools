@@ -1504,7 +1504,8 @@ Maya側での変更やUndo／Redoにも追従し、形状名や色見本の更�
 **現在のbdCtrlShpEditor（工程4-7-7）**　形状・描画・カラーの各タブで、数値欄への四則演算入力、
 右クリックメニューの「正負を反転する」、[属性名からのドラッグ編集](#4-7-6-属性名のドラッグ操作)が使えます。
 専用の入力ウィンドウや編集モードは設けません。[全9工程](roadmap.md#bdctrlshpeditorの開発計画)のうち、
-残る4-7-8・4-7-9で[bdChannelBoxにも共通の操作を導入](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)します。
+4-7-8で[bdChannelBoxに四則演算入力を導入](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)し、
+4-7-9で属性名のドラッグ編集と正負反転を追加する予定です。
 
 #### 4-7-1 Python APIの移行
 
@@ -1563,7 +1564,7 @@ if editor.can_negate_values(arm, names=names):
 `bakedanuki-util`の`FloatSpinBox`と`IntSpinBox`は`arithmetic_enabled=True`で
 四則演算をまとめて有効にし、結果を値欄に反映できます。複数の本体を編集する場合は
 `setArithmeticRequestHandler()`に関数を1つ渡すと、確定した演算子と入力値を受け取れます。
-`bdCtrlShpEditor`では属性値欄だけにこの関数を登録します。`bdChannelBox`には工程4-7-8で導入予定です。
+`bdCtrlShpEditor`と`bdChannelBox`では属性値欄だけにこの関数を登録します。
 
 #### 4-7-3 値欄への入力と右クリック操作
 

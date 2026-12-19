@@ -962,18 +962,23 @@ def test_display_units_are_converted_per_selected_row(
     assert isclose(cmds.getAttr("multiB.rotateY"), 5.0)
 
 
+@pytest.mark.parametrize("operation", ["direct", "arithmetic"])
 def test_readonly_and_nonnumeric_rows_are_reported_and_skipped(
     editor: ChannelBoxWidget,
     bd_channel_box_warnings: list[str],
+    operation: str,
 ) -> None:
     """編集不可の代表行とboolを除外し、編集可能な行だけを変更する。"""
     cmds.setAttr("multiA.translateY", lock=True)
     cmds.setAttr("multiB.translateX", lock=True)
     _events()
     cmds.flushUndo()
-    editor.controller.apply_numeric_values(
-        _keys(editor, "translateX", "translateY", "visibility"), 2.0
-    )
+    keys = _keys(editor, "translateX", "translateY", "visibility")
+    if operation == "arithmetic":
+        # 基準ノードのXは編集できても、他方のXと基準側をロックしたY行は除外する
+        editor.controller.apply_numeric_arithmetic(keys, keys[0], "-=", 3.0)
+    else:
+        editor.controller.apply_numeric_values(keys, 2.0)
     assert cmds.getAttr("multiA.translateX") == 2.0
     assert cmds.getAttr("multiB.translateX") == 9.0
     assert cmds.getAttr("multiA.translateY") == 1.0
@@ -1307,7 +1312,22 @@ def test_slider_aligns_selected_numeric_rows_in_one_continuous_undo(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
-@pytest.mark.parametrize("operation", ["direct", "step", "align"])
+def _commit_arithmetic(
+    editor: ChannelBoxWidget, name: str, expression: str
+) -> None:
+    """数値欄を全選択し、各入力経路で演算式を確定する。"""
+    spin = _spin(editor, name)
+    spin.setFocus()
+    spin.selectAll()
+    field = _begin_input(editor, expression, name)
+    assert field.text() == expression
+    _key(field, qt.Qt.Key.Key_Return)
+    _events()
+
+
+@pytest.mark.parametrize(
+    "operation", ["direct", "step", "align", "arithmetic"]
+)
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_animated_numeric_rows_mix_keyed_and_static_targets(
     editor: ChannelBoxWidget, operation: str, auto_key: bool
@@ -1333,6 +1353,9 @@ def test_animated_numeric_rows_mix_keyed_and_static_targets(
     elif operation == "step":
         view.spin_box.stepUp()
         expected = (6.0, 2.0, 10.0, 4.0)
+    elif operation == "arithmetic":
+        _commit_arithmetic(editor, "translateX", "*=-2")
+        expected = (-10.0, -2.0, -18.0, -6.0)
     else:
         assert editor.controller.align_selected_values(selected)
         expected = (5.0, 1.0, 5.0, 1.0)
@@ -1514,9 +1537,10 @@ def test_time_change_discards_pending_animated_numeric_input(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+@pytest.mark.parametrize("operation", ["direct", "arithmetic"])
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_animated_same_value_and_invalid_batch_create_no_keys(
-    editor: ChannelBoxWidget, auto_key: bool
+    editor: ChannelBoxWidget, auto_key: bool, operation: str
 ) -> None:
     """同値入力と全件検証で拒否した入力はキーもUndo項目も作らない。"""
     cmds.setKeyframe("multiA.gain", time=1, value=0.0)
@@ -1524,13 +1548,17 @@ def test_animated_same_value_and_invalid_batch_create_no_keys(
     cmds.autoKeyframe(state=auto_key)
     _events()
     cmds.flushUndo()
-    assert not editor.controller.apply_numeric_values(
-        _keys(editor, "gain"), 0.0
-    )
-    with pytest.raises(ValueError):
-        editor.controller.apply_numeric_values(
-            _keys(editor, "gain", "limited"), 7.0
-        )
+    keys = _keys(editor, "gain", "limited")
+    if operation == "arithmetic":
+        apply = editor.controller.apply_numeric_arithmetic
+        assert not apply(keys, keys[0], "*=", 1)
+        # gainへの加算は可能だが、limitedは上限の5を超える
+        with pytest.raises(ValueError):
+            apply(keys, keys[0], "+=", 5)
+    else:
+        assert not editor.controller.apply_numeric_values(keys[:1], 0.0)
+        with pytest.raises(ValueError):
+            editor.controller.apply_numeric_values(keys, 7.0)
     assert cmds.getAttr("multiA.gain") == 0.0
     assert cmds.getAttr("multiB.gain") == 0.0
     assert cmds.getAttr("multiA.limited") == 1.0
@@ -1538,9 +1566,10 @@ def test_animated_same_value_and_invalid_batch_create_no_keys(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+@pytest.mark.parametrize("operation", ["direct", "arithmetic"])
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_driven_key_input_changes_only_temporary_value(
-    editor: ChannelBoxWidget, auto_key: bool
+    editor: ChannelBoxWidget, auto_key: bool, operation: str
 ) -> None:
     """SDKは入力を許可し、Auto Keyによらず既存のドライバーキーを維持する。"""
     driver = cmds.createNode("transform", name="sdkDriver")
@@ -1562,9 +1591,14 @@ def test_driven_key_input_changes_only_temporary_value(
     cmds.flushUndo()
 
     # 通常値の後続ノードも一緒に編集し、SDKカーブには書き込まない
-    editor.controller.apply_numeric_values(_keys(editor, "gain"), 4)
+    if operation == "arithmetic":
+        _commit_arithmetic(editor, "gain", "+=3")
+    else:
+        editor.controller.apply_numeric_values(_keys(editor, "gain"), 4)
     assert cmds.getAttr("multiA.gain") == 4
-    assert cmds.getAttr("multiB.gain") == 4
+    assert cmds.getAttr("multiB.gain") == (
+        3 if operation == "arithmetic" else 4
+    )
     assert cmds.keyframe("multiA.gain", query=True, valueChange=True) == before
     cmds.undo()
     _events()
@@ -1572,18 +1606,26 @@ def test_driven_key_input_changes_only_temporary_value(
     assert cmds.getAttr("multiB.gain") == 0
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
-    # 再入力後もドライバーを動かせばSDKの評価値へ戻る
-    editor.controller.apply_numeric_values(_keys(editor, "gain"), 4)
+    # 再適用後もドライバーを動かせばSDKの評価値へ戻る
+    if operation == "arithmetic":
+        cmds.redo()
+        _events()
+        assert cmds.getAttr("multiA.gain") == 4
+        assert cmds.getAttr("multiB.gain") == 3
+    else:
+        editor.controller.apply_numeric_values(_keys(editor, "gain"), 4)
     _set_value(driver + ".translateX", 10)
     assert cmds.getAttr("multiA.gain") == 5
     assert cmds.keyframe("multiA.gain", query=True, valueChange=True) == before
 
 
+@pytest.mark.parametrize("operation", ["direct", "arithmetic"])
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_layer_input_uses_native_key_target_and_one_undo(
-    editor: ChannelBoxWidget, auto_key: bool
+    editor: ChannelBoxWidget, auto_key: bool, operation: str
 ) -> None:
     """Layerの値入力と通常値を同時に編集し、選択レイヤへの保存だけを切り替える。"""
+    _set_value("multiB.gain", 1.0)
     cmds.setKeyframe("multiA.gain", time=1, value=1)
     layer = cast(
         str, cmds.animLayer("valueEditLayer", attribute="multiA.gain")
@@ -1608,29 +1650,36 @@ def test_layer_input_uses_native_key_target_and_one_undo(
         or []
     )
     assert len(curves) == 1
-    original = cmds.getAttr("multiA.gain")
+    original = float(cmds.getAttr("multiA.gain"))
     cmds.flushUndo()
 
     # Mayaが解決する現在レイヤへキーを保存し、合成された入力値を表示する
-    editor.controller.apply_numeric_values(_keys(editor, "gain"), 4)
-    assert cmds.getAttr("multiA.gain") == 4
-    assert cmds.getAttr("multiB.gain") == 4
+    if operation == "arithmetic":
+        _commit_arithmetic(editor, "gain", "*=2")
+        expected = (original * 2, 2.0)
+    else:
+        editor.controller.apply_numeric_values(_keys(editor, "gain"), 4)
+        expected = (4.0, 4.0)
+    assert cmds.getAttr("multiA.gain") == expected[0]
+    assert cmds.getAttr("multiB.gain") == expected[1]
     assert cmds.keyframe(
         curves[0], query=True, time=(5, 5), keyframeCount=True
     ) == int(auto_key)
     cmds.undo()
     _events()
     assert cmds.getAttr("multiA.gain") == original
-    assert cmds.getAttr("multiB.gain") == 0
+    assert cmds.getAttr("multiB.gain") == 1
     assert cmds.keyframe(curves[0], query=True, keyframeCount=True) == 1
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+@pytest.mark.parametrize("operation", ["direct", "arithmetic"])
 @pytest.mark.parametrize("layered", [False, True])
 def test_constraint_driven_targets_stay_excluded_from_value_and_key_edits(
     editor: ChannelBoxWidget,
     layered: bool,
     bd_channel_box_warnings: list[str],
+    operation: str,
 ) -> None:
     """Layer内に隠れたconstraintも通常接続も対象外とし、基準だけを編集する。"""
     driver = cmds.createNode("transform", name="constraintDriver")
@@ -1649,7 +1698,10 @@ def test_constraint_driven_targets_stay_excluded_from_value_and_key_edits(
     before = cmds.getAttr("multiB.translateX")
     cmds.autoKeyframe(state=True)
     cmds.flushUndo()
-    editor.controller.apply_numeric_values(_keys(editor, "translateX"), 12)
+    if operation == "arithmetic":
+        _commit_arithmetic(editor, "translateX", "+=7")
+    else:
+        editor.controller.apply_numeric_values(_keys(editor, "translateX"), 12)
     assert "multiB" in bd_channel_box_warnings[-1]
     assert cmds.getAttr("multiB.translateX") == before
     assert cmds.getAttr("multiA.translateX") == 12

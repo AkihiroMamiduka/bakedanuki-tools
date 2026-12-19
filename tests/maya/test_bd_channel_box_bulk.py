@@ -32,9 +32,11 @@ from bd_util.maya.ui.binding._enum_plug_value import EnumPlugValue
 from bd_util.ui import (
     EnumComboBox,
     EnumDefinition,
+    FloatSliderSpinBox,
     FloatValueStepSpinBox,
     FloatViewModel,
     IntSliderSpinBox,
+    IntValueStepSpinBox,
     StringLineEdit,
     qt,
 )
@@ -551,10 +553,13 @@ def test_single_numeric_input_preserves_caret_and_selection(
     assert _values("free") == ([143, 143] if selected else [1234, 1234])
 
 
-def test_pasted_same_numeric_value_edits_other_nodes(
-    editor: ChannelBoxWidget,
+@pytest.mark.parametrize(
+    ("text", "expected"), [("3", [3, 3]), ("*=-2", [-2, -6])]
+)
+def test_pasted_numeric_value_or_arithmetic_edits_other_nodes(
+    editor: ChannelBoxWidget, text: str, expected: list[int]
 ) -> None:
-    """値欄への同値のキーボード貼付けも明示確定として全対象へ適用する。"""
+    """基準と同じ値の貼付けは全対象を揃え、演算の貼付けは個別に計算する。"""
     clipboard = qt.QApplication.clipboard()
     assert clipboard is not None
     saved = qt.QtCore.QMimeData()
@@ -563,7 +568,7 @@ def test_pasted_same_numeric_value_edits_other_nodes(
         for format_name in previous.formats():
             saved.setData(format_name, previous.data(format_name))
     try:
-        clipboard.setText("3")
+        clipboard.setText(text)
         view = _row(editor, "free").editor
         assert isinstance(view, FloatValueStepSpinBox)
         view.spin_box.setFocus()
@@ -578,9 +583,236 @@ def test_pasted_same_numeric_value_edits_other_nodes(
         focused = qt.QApplication.focusWidget()
         assert isinstance(focused, qt.QLineEdit)
         _key(focused, qt.Qt.Key.Key_Return)
-        assert _values("free") == [3, 3]
+        assert _values("free") == expected
     finally:
         clipboard.setMimeData(saved)
+
+
+def _arithmetic_draft(
+    editor: ChannelBoxWidget, name: str, expression: str
+) -> qt.QLineEdit:
+    """値欄への演算子の一文字目で入力を開始し、確定前の欄を返す。"""
+    view = _row(editor, name).editor
+    assert isinstance(
+        view,
+        (
+            FloatSliderSpinBox,
+            FloatValueStepSpinBox,
+            IntSliderSpinBox,
+            IntValueStepSpinBox,
+        ),
+    )
+    keys = {
+        "+": qt.Qt.Key.Key_Plus,
+        "-": qt.Qt.Key.Key_Minus,
+        "*": qt.Qt.Key.Key_Asterisk,
+        "/": qt.Qt.Key.Key_Slash,
+    }
+    view.spin_box.setFocus()
+    view.spin_box.selectAll()
+    _key(view.spin_box, keys[expression[0]], expression[0])
+    field = qt.QApplication.focusWidget()
+    assert isinstance(field, qt.QLineEdit)
+    field.insert(expression[1:])
+    assert field.text() == expression
+    return field
+
+
+@pytest.mark.parametrize(
+    ("name", "expression", "expected"),
+    [
+        ("free", "-2", [-2, -2]),
+        ("free", "-=2", [-1, 1]),
+        ("free", "*=0", [0, 0]),
+        ("gain", "+=0.5", [1.5, 3.5]),
+        ("count", "/=2", [1, 2]),
+    ],
+)
+def test_arithmetic_unselected_row_only(
+    editor: ChannelBoxWidget, name: str, expression: str, expected: list[float]
+) -> None:
+    """選択外の数値欄はその属性だけを確定し、負数と減算を区別する。"""
+    selected = _keys(editor, "translateX", "translateY")
+    editor.table_view.select_keys(selected)
+    field = _arithmetic_draft(editor, name, expression)
+    assert _values(name) == [1, 3]
+    _key(field, qt.Qt.Key.Key_Return)
+    _events()
+    _assert_numeric_values(name, expected)
+    assert _values("translateX") == _values("translateY") == [0, 0]
+    assert editor.table_view.selected_keys() == selected
+    cmds.undo()
+    _events()
+    assert _values(name) == [1, 3]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_arithmetic_started_from_table_with_one_row(
+    editor: ChannelBoxWidget,
+) -> None:
+    """一覧からの演算入力は値欄に残ったカーソル位置に関係なく式から始める。"""
+    table = editor.table_view
+    table.select_keys(_keys(editor, "free"))
+    table.setFocus()
+    _key(table, qt.Qt.Key.Key_Asterisk, "*")
+    field = qt.QApplication.focusWidget()
+    assert isinstance(field, qt.QLineEdit)
+    assert field.text() == "*"
+    _key(field, qt.Qt.Key.Key_Equal, "=")
+    _key(field, qt.Qt.Key.Key_2, "2")
+    _key(field, qt.Qt.Key.Key_Return)
+    _events()
+    assert _values("free") == [2, 6]
+
+
+@pytest.mark.parametrize("name", ["free", "count"])
+def test_arithmetic_inserted_directly_into_spin_box(
+    editor: ChannelBoxWidget, name: str
+) -> None:
+    """キー入力を経由しない値欄への挿入でも、各実値から一度だけ演算する。"""
+    view = _row(editor, name).editor
+    assert isinstance(view, (FloatValueStepSpinBox, IntSliderSpinBox))
+    spin = view.spin_box
+    spin.setFocus()
+    spin.selectAll()
+    line = spin.findChild(qt.QLineEdit)
+    assert isinstance(line, qt.QLineEdit)
+    line.insert("*=2")
+    assert _values(name) == [1, 3]
+    _key(spin, qt.Qt.Key.Key_Return)
+    _events()
+    assert _values(name) == [2, 6]
+    assert spin.value() == 6
+    cmds.undo()
+    _events()
+    assert _values(name) == [1, 3]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_arithmetic_discard_draft_on_single_node_change(
+    editor: ChannelBoxWidget,
+) -> None:
+    """単一ノードに切り替えた後は、切り替え後に入力した式だけを適用する。"""
+    _arithmetic_draft(editor, "free", "*=2")
+    cmds.select("bulkReference", replace=True)
+    _events()
+    assert _values("free") == [1, 3]
+
+    cmds.flushUndo()
+    field = _arithmetic_draft(editor, "free", "/=-2")
+    _key(field, qt.Qt.Key.Key_Return)
+    _events()
+    assert _values("free") == [1, -1.5]
+    cmds.undo()
+    _events()
+    assert _values("free") == [1, 3]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_arithmetic_source_type_and_display_units(
+    editor: ChannelBoxWidget,
+) -> None:
+    """加減算は操作元の単位と型に限り、フォーカスが外れた時に一度だけ確定する。"""
+    _set("bulkOther.translateX", 100)
+    cmds.currentUnit(linear="m")
+    _events()
+    selected = _keys(
+        editor, "translateX", "translateY", "rotateX", "free", "gain", "count"
+    )
+    editor.table_view.select_keys(selected)
+    cmds.flushUndo()
+
+    # 選択の先頭とは異なる通常数値から入力し、整数と距離・角度を除く
+    _arithmetic_draft(editor, "gain", "+=0.25")
+    editor.filter_combo.setFocus()
+    _events()
+    assert _values("free") == _values("gain") == [1.25, 3.25]
+    assert _values("count") == [1, 3]
+    assert _values("translateX") == [1, 0]
+    assert _values("rotateX") == [0, 0]
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 表示単位で指定した距離を個別の開始値に加える
+    field = _arithmetic_draft(editor, "translateY", "+=0.25")
+    _key(field, qt.Qt.Key.Key_Return)
+    _events()
+    cmds.currentUnit(linear="cm")
+    _assert_numeric_values("translateX", [125, 25])
+    _assert_numeric_values("translateY", [25, 25])
+    assert _values("free") == _values("gain") == _values("count") == [1, 3]
+    assert _values("rotateX") == [0, 0]
+
+
+def test_arithmetic_mixed_scale_and_integer_midpoints(
+    editor: ChannelBoxWidget,
+) -> None:
+    """異なる単位の数値と整数を同時に乗算し、正負の中間値を0から遠ざける。"""
+    cmds.select(clear=True)
+    for node, value in (("bulkOther", -5), ("bulkReference", 5)):
+        cmds.addAttr(
+            node, longName="signedCount", attributeType="long", keyable=True
+        )
+        _set(node + ".signedCount", value)
+        _set(node + ".translateX", value)
+        _set(node + ".rotateX", value * 2)
+    cmds.select("bulkOther", "bulkReference", replace=True)
+    editor.refresh()
+    _events()
+    editor.table_view.select_keys(
+        _keys(
+            editor,
+            "signedCount",
+            "translateX",
+            "rotateX",
+            "free",
+            "enabled",
+            "mode",
+        )
+    )
+    cmds.flushUndo()
+    field = _arithmetic_draft(editor, "signedCount", "*=0.5")
+    _key(field, qt.Qt.Key.Key_Return)
+    _events()
+    expected: dict[str, list[object]] = {
+        "signedCount": [-3, 3],
+        "translateX": [-2.5, 2.5],
+        "rotateX": [-5.0, 5.0],
+        "free": [0.5, 1.5],
+        "enabled": [False, True],
+        "mode": [0, 1],
+    }
+    _assert_values(expected)
+    cmds.undo()
+    _events()
+    assert _values("signedCount") == _values("translateX") == [-5, 5]
+    _assert_numeric_values("rotateX", [-10, 10])
+    assert _values("free") == [1, 3]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    _assert_values(expected)
+
+
+def test_invalid_or_cancelled_arithmetic_is_atomic(
+    editor: ChannelBoxWidget,
+) -> None:
+    """未完成・ゼロ除算・後続だけの範囲超過・Escでは全属性とUndoを保つ。"""
+    _set("bulkOther.gain", 8)
+    _events()
+    editor.table_view.select_keys(_keys(editor, "free", "gain"))
+    cmds.flushUndo()
+    for text in ("+=", "/=0", "*=2", "-=1"):
+        field = _arithmetic_draft(editor, "free", text)
+        _key(
+            field,
+            qt.Qt.Key.Key_Escape if text == "-=1" else qt.Qt.Key.Key_Return,
+        )
+        _events()
+        assert _values("free") == [1, 3]
+        assert _values("gain") == [8, 3]
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_explicit_same_string_value_edits_other_nodes(

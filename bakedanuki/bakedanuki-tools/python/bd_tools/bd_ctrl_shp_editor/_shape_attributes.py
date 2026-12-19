@@ -413,7 +413,8 @@ class ShapeAttributes(qt.QScrollArea):
             spin.setArithmeticRequestHandler(
                 partial(self._request_arithmetic, attr.name)
             )
-            line = spin.findChild(qt.QLineEdit)
+            # Mayaのバージョンごとに異なるfindChildの戻り値型をここで揃える
+            line = cast(qt.QLineEdit | None, spin.findChild(qt.QLineEdit))
             if isinstance(line, qt.QLineEdit):
                 line.textEdited.connect(partial(self._track_input, attr.name))
                 spin.editingFinished.connect(

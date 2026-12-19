@@ -116,6 +116,8 @@ Nonkeyable（灰色）も確認できます。pairBlend、constraint、その他
 enumはComboBoxで項目名を表示し、整数値と項目名の対応が一致する対象へ一括適用します。
 定義不一致の除外理由はtooltipで確認できます。未定義の現在値は自動修正しません。
 属性を複数選択すると、数値の直接入力、上下操作、Slider、bool、互換enumを同時に操作できます。
+数値の値欄には[四則演算](bakedanuki/bakedanuki-tools/docs/bd_channel_box.md#工程4-7-四則演算入力と倍率編集)も入力できます。
+例えば`*=1.5`で選択した各数値を1.5倍にします。工程4-7-8以降の`bakedanuki-util`が必要です。
 Step欄の直接入力と上下操作も、選択中でStep欄を持つ属性へ同じ表示stepを反映します。
 変更したStepは正式属性pathと数値種別ごとに保存し、Window再表示とMaya再起動後にも復元します。
 属性行または画面余白の右クリックにある「Step設定」から、全属性または選択属性を

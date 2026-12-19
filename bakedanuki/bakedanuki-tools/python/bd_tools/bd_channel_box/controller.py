@@ -33,6 +33,7 @@ from bd_util.maya.mpx_cmd.round_transform import (
 )
 from bd_util.maya.ui import (
     ChannelDisplayState,
+    MayaArithmeticEdit,
     MayaBoolValueEdit,
     MayaBoolPlugsBinding,
     MayaCallbackRegistry,
@@ -72,7 +73,7 @@ from bd_util.maya.ui import (
     shared_plugs_lifetime,
     shared_scalar_plug_nodes,
 )
-from bd_util.ui import qt
+from bd_util.ui import ArithmeticOperator, qt
 
 from . import config
 from .custom_filters import CustomFilterSelection, StandardAttributeOptions
@@ -2315,6 +2316,63 @@ class ChannelBoxController(qt.QObject):
         )
         self._report_excluded(excluded)
         return changed
+
+    def apply_numeric_arithmetic(
+        self,
+        keys: Sequence[tuple[str, str]],
+        source_key: tuple[str, str],
+        operator: ArithmeticOperator,
+        operand: int | float,
+    ) -> bool:
+        """選択した各ノード・属性の評価値を基準に四則演算を一度で適用する。
+
+        加減算は操作元と同じ数値型・単位の行に表示単位で指定する。
+        乗除算は全数値行に共通の倍率・除数を使う。範囲外の結果があれば
+        書き込まず、変更がある場合だけ `True` を返す。
+        """
+        if (
+            self._mode != "values"
+            or source_key not in keys
+            or source_key[1] not in _NUMERIC_KINDS
+        ):
+            raise ValueError("操作元の数値属性が選択対象にありません")
+        additive = operator in ("+=", "-=")
+        kinds: tuple[ScalarAttributeKind, ...] = tuple(
+            kind
+            for kind in _NUMERIC_KINDS
+            if not additive or kind == source_key[1]
+        )
+        # 同じ行選択でも入力元と演算子で対象が変わるため、対象の行だけで再利用を判定する
+        targets = tuple(key for key in keys if key[1] in kinds)
+        with self._numeric_targets(targets):
+            edits: list[MayaPlugsValueEdit] = []
+            excluded: list[str] = []
+            for row in self._selected_value_rows(keys, kinds):
+                if row.attribute.kind not in kinds:
+                    if row.attribute.kind not in _NUMERIC_KINDS:
+                        excluded.append(
+                            f"{row.attribute.nice_name}: 数値入力の対象外"
+                        )
+                    continue
+                if not isinstance(row, ChannelRow) or not isinstance(
+                    row.binding, (MayaFloatPlugsBinding, MayaIntPlugsBinding)
+                ):
+                    raise RuntimeError("数値属性の構成が変わりました")
+                binding = row.binding
+                if not self._prepare_numeric_input(binding):
+                    excluded.append(
+                        f"{row.attribute.nice_name}: 値を編集できません"
+                    )
+                    continue
+
+                # 表示単位での増減量だけを公開単位へ変換し、実値の取得はStoreに任せる
+                amount = operand
+                if additive and isinstance(binding, MayaFloatPlugsBinding):
+                    amount = binding.store.presentation.from_display(operand)
+                edits.append(MayaArithmeticEdit(binding, operator, amount))
+            changed = apply_plugs_values(edits)
+            self._report_excluded(excluded)
+            return changed
 
     def offset_numeric_values(
         self, keys: Sequence[tuple[str, str]], display_offset: float | int
