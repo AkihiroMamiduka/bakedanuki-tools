@@ -29,6 +29,7 @@ from bd_util.ui import (
     FloatStepProfile,
     GroupBox,
     TreeReorderRequest,
+    ValueDragMode,
     add_menu_section,
     apply_standard_control_style,
     confirm_items_near,
@@ -98,13 +99,25 @@ class _NamespaceCombo(qt.QComboBox):
 
 
 @dataclass(frozen=True, slots=True)
-class _MultiplierEdit:
+class _ValueDragEdit:
     """ドラッグ中の表示更新と確定に使う対象を押下時に固定する。"""
 
     panel: ShapeAttributes
     controllers: tuple[str, ...]
     attributes: tuple[str, ...]
-    edit: ctrl_shp.ValueScaleEdit
+    edit: ctrl_shp.ValueDragEdit | ctrl_shp.ValueScaleEdit
+    increments: dict[str, int | float] | None
+
+    def preview(self, value: int | float | bool | None) -> None:
+        """共通部品の通知を、押下時に固定した本体と属性へ仮反映する。"""
+        if isinstance(self.edit, ctrl_shp.ValueScaleEdit):
+            assert isinstance(value, float)
+            self.edit.preview(value)
+        elif value is None or isinstance(value, bool):
+            self.edit.preview_bool(value)
+        else:
+            assert isinstance(value, int)
+            self.edit.preview_steps(value, increments=self.increments)
 
 
 class CtrlShpEditorWindow(MayaDockableWindow):
@@ -178,7 +191,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.color_attributes,
         )
         self._slider_warning = ""
-        self._multiplier: _MultiplierEdit | None = None
+        self._value_drag: _ValueDragEdit | None = None
         controls = (
             self.namespace_combo,
             self.search_target_combo,
@@ -258,11 +271,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 partial(self._apply_attributes, panel)
             )
             panel.slider_edit.finished.connect(self._clear_slider_warning)
-            drag = panel.multiplier_drag
-            drag.started.connect(partial(self._begin_multiplier, panel))
-            drag.factor_changed.connect(self._preview_multiplier)
-            drag.finished.connect(partial(self._end_multiplier, panel, True))
-            drag.cancelled.connect(partial(self._end_multiplier, panel, False))
+            drag = panel.value_drag
+            drag.started.connect(partial(self._begin_value_drag, panel))
+            drag.steps_changed.connect(self._preview_value_drag)
+            drag.bool_changed.connect(self._preview_value_drag)
+            drag.factor_changed.connect(self._preview_value_drag)
+            drag.finished.connect(partial(self._end_value_drag, panel, True))
+            drag.cancelled.connect(partial(self._end_value_drag, panel, False))
         self.tabs.currentChanged.connect(self._sync_shape)
         self.shape_combo.activated.connect(self._apply_shape)
         self.namespace_combo.opening.connect(self.refresh)
@@ -487,7 +502,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             om.MSceneMessage.kBeforeExport,
         ):
             self._callbacks.register(
-                om.MSceneMessage.addCallback(message, self._cancel_multiplier)
+                om.MSceneMessage.addCallback(message, self._cancel_value_drag)
             )
         for message in (
             om.MSceneMessage.kAfterNew,
@@ -705,50 +720,64 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             if slider:
                 self._slider_warning = details
 
-    def _begin_multiplier(self, panel: ShapeAttributes, source: str) -> None:
-        """開始値と編集対象を固定し、表示と入力に同じ倍率制限を設定する。"""
-        drag = panel.multiplier_drag
-        attributes = panel.numeric_input_names(source)
+    def _begin_value_drag(
+        self, panel: ShapeAttributes, source: str, mode: ValueDragMode
+    ) -> None:
+        """対象と開始値を固定し、数値操作の刻み幅または倍率の範囲を決める。"""
+        drag = panel.value_drag
+        attributes = panel.drag_input_names(source, mode)
         names = self._edit_controllers(panel, attributes)
         if not names or not drag.is_active:
             drag.cancel()
             return
         try:
             panel.slider_edit.finish()
-            edit = self.editor.begin_scale_edit(*names, names=attributes)
+            increments = None
+            if mode == "multiply":
+                edit = self.editor.begin_scale_edit(*names, names=attributes)
+                drag.set_factor_range(
+                    minimum=edit.minimum, maximum=edit.maximum
+                )
+            else:
+                if mode == "step":
+                    increments = panel.drag_increments(attributes)
+                edit = self.editor.begin_value_drag_edit(
+                    *names, names=attributes
+                )
             self._warn_skipped(edit.skipped)
             if not edit.has_targets:
                 drag.cancel()
                 return
-            self._multiplier = _MultiplierEdit(panel, names, attributes, edit)
-            drag.set_factor_range(minimum=edit.minimum, maximum=edit.maximum)
+            self._value_drag = _ValueDragEdit(
+                panel, names, attributes, edit, increments
+            )
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             drag.cancel()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
-    def _preview_multiplier(self, factor: float) -> None:
-        """現在の倍率を各開始値に適用し、表示用の代表の値も更新する。"""
-        active = self._multiplier
+    def _preview_value_drag(self, value: int | float | bool | None) -> None:
+        """移動量を各開始値に適用し、代表の値と関連行の表示を更新する。"""
+        active = self._value_drag
         if active is None:
             return
         try:
-            active.edit.preview(factor)
+            active.preview(value)
             active.panel.refresh_values(active.attributes)
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
-            active.panel.multiplier_drag.cancel()
+            active.panel.value_drag.cancel()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
-    def _cancel_multiplier(self, *_args: object) -> None:
+    def _cancel_value_drag(self, *_args: object) -> None:
         """未確定の値が保存や書き出しに入らないよう、開始値に戻す。"""
-        if self._multiplier is not None:
-            self._multiplier.panel.multiplier_drag.cancel()
+        if self._value_drag is not None:
+            self._value_drag.panel.value_drag.cancel()
 
-    def _end_multiplier(self, panel: ShapeAttributes, commit: bool) -> None:
+    def _end_value_drag(self, panel: ShapeAttributes, commit: bool) -> None:
         """同じ対象での解放だけを確定し、Escや選択変更時は仮反映を戻す。"""
-        active = self._multiplier
+        active = self._value_drag
         if active is None or active.panel is not panel:
             return
-        self._multiplier = None
+        self._value_drag = None
         try:
             try:
                 if commit and active.controllers == self._edit_controllers(
@@ -761,6 +790,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 panel.refresh_values(active.attributes)
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+        finally:
+            panel.finish_drag_rows()
 
     def _apply_attributes(
         self,
@@ -777,7 +808,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         names = self._edit_controllers(panel, attributes)
         if not names:
             return
-        panel.multiplier_drag.cancel()
+        panel.value_drag.cancel()
         binding = panel.rows[attributes[0]].binding
         session = panel.slider_edit
         if not isinstance(edit, MayaAttributeEdit) or edit.kind != "slider":

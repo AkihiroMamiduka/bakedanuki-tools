@@ -99,6 +99,16 @@ assert_type(
     ctrl_shp.AttributeEditResult,
 )
 assert_type(editor.can_negate_values(group, names="geoOffsetX"), bool)
+drag_edit = editor.begin_value_drag_edit(group, names=("geoScaleX", "size"))
+assert_type(drag_edit, ctrl_shp.ValueDragEdit)
+assert_type(
+    drag_edit.preview_steps(2, increments={"geoScaleX": 0.1, "size": 0.5}),
+    None,
+)
+assert_type(drag_edit.cancel(), None)
+bool_edit = editor.begin_value_drag_edit("arm", names="fin")
+assert_type(bool_edit.preview_bool(None), None)
+assert_type(bool_edit.commit(), ctrl_shp.AttributeEditResult)
 scale_edit = editor.begin_scale_edit(group, names=("geoScaleX", "size"))
 assert_type(scale_edit, ctrl_shp.ValueScaleEdit)
 assert_type(scale_edit.preview(1.25), float)

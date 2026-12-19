@@ -533,7 +533,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     - [x] **4-7-4（util）**　属性名・値欄での中ボタンドラッグと倍率表示を`bd_util.ui.MultiplierDrag`に共通化。
     - [x] **4-7-5（tools・util）**　bdCtrlShpEditorの形状・描画・カラーに[倍率ドラッグ](bd_ctrl_shp_editor.md#4-7-5-中ボタンドラッグによる倍率編集)を組み込み、即時反映、取消、1回のUndo／Redoに対応。
     - [x] **4-7-6（util）**　[属性名のドラッグ操作](bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)を`bd_util.ui.ValueDrag`に共通化。方向判定、数値・Enumの段数、Boolの切替・復元、倍率の通知に対応。
-    - [ ] **4-7-7（tools・util）**　[bdCtrlShpEditorの形状・描画・カラー](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)に共通操作を導入し、ドラッグ編集の開始場所を属性名に限定する。
+    - [x] **4-7-7（tools・util）**　[bdCtrlShpEditorの形状・描画・カラー](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)に`ValueDrag`を導入。属性名からのStep加減算、Bool・Enumの切り替え、倍率編集に対応。
     - [ ] **4-7-8（tools・util）**　[bdChannelBox](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の数値欄と一括入力欄に四則演算を組み込む。
     - [ ] **4-7-9（tools・util）**　bdChannelBoxの値編集モードに属性名のドラッグ編集と「正負を反転する」を追加する。
   - [ ] **4-8. 総合確認（tools・util）**　削除と再作成時の設定復元、Undo／Redoと外部変更への追従、

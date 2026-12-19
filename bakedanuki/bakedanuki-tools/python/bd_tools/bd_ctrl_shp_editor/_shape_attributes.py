@@ -33,6 +33,7 @@ from bd_util.maya.ui import (
 from bd_util.ui import (
     ArithmeticOperator,
     AttributeRowSelection,
+    BoolCheckBox,
     BoolComboBox,
     CollapsibleGroup,
     EnumComboBox,
@@ -42,8 +43,10 @@ from bd_util.ui import (
     FloatUnitKind,
     FloatValueStepSpinBox,
     IntSliderSpinBox,
-    MultiplierDrag,
     UiStateManager,
+    ValueDrag,
+    ValueDragField,
+    ValueDragMode,
     add_menu_section,
     qt,
     use_row_context_menu,
@@ -193,8 +196,9 @@ class ShapeAttributes(qt.QScrollArea):
         self._retyped: tuple[str, float | int] | None = None
         self.selection = AttributeRowSelection(self)
         self.selection.selection_changed.connect(self._close_menu)
-        self.multiplier_drag = MultiplierDrag(self)
-        self.selection.selection_changed.connect(self.multiplier_drag.cancel)
+        self.value_drag = ValueDrag(self)
+        self.selection.selection_changed.connect(self.value_drag.cancel)
+        self._drag_rows_pending = False
         self.step_profile = step_profile
         self.step_profile.changed.connect(self._sync_steps)
         self.slider_edit = MayaEditSession(self, chunk_name="bdCtrlShpEditor")
@@ -248,7 +252,8 @@ class ShapeAttributes(qt.QScrollArea):
     def clear_selection(self) -> None:
         """入力先を先に無効にし、再利用する行から古い本体の監視を外す。"""
         self._names = ()
-        self.multiplier_drag.set_rows({})
+        self.value_drag.set_rows({})
+        self._drag_rows_pending = False
         self.slider_edit.finish()
         self._main = None
         self._retyped = None
@@ -289,13 +294,13 @@ class ShapeAttributes(qt.QScrollArea):
         )
         if not active:
             self._close_menu()
-            self.multiplier_drag.cancel()
+            self.value_drag.cancel()
             self.slider_edit.finish()
             if not same_cube or names != self._names:
                 self.clear_selection()
             return
         if not same_cube or names != self._names:
-            self.multiplier_drag.cancel()
+            self.value_drag.cancel()
         if same_cube:
             if names != self._names:
                 self._names = ()
@@ -500,17 +505,21 @@ class ShapeAttributes(qt.QScrollArea):
             and self.groups[self._attributes[name].group_name].is_expanded()
         }
         self._active_names = set(active)
-        self.selection.set_rows(active)
-        # 表示対象の数値行だけを登録し、Step欄やSliderの操作は奪わない
-        self.multiplier_drag.set_rows(
-            {
-                name: (label, editor.spin_box)
-                for name, label in active.items()
-                if isinstance(
-                    editor := self.rows[name].editor, _NUMERIC_EDITORS
-                )
-            }
-        )
+        # 方式の仮反映で行が入れ替わっても、ドラッグと開始時の選択を保つ
+        self._drag_rows_pending = self.value_drag.is_active
+        if not self._drag_rows_pending:
+            self.selection.set_rows(active)
+            targets: dict[str, tuple[qt.QWidget, ValueDragField]] = {}
+            for name, label in active.items():
+                editor = self.rows[name].editor
+                if isinstance(editor, _NUMERIC_EDITORS):
+                    targets[name] = (label, editor.spin_box)
+                elif isinstance(
+                    editor, (BoolCheckBox, BoolComboBox, EnumComboBox)
+                ):
+                    targets[name] = (label, editor)
+            # 後から取り付けた監視が左押下の方向を先に判定する
+            self.value_drag.set_rows(targets)
         if self._retyped is not None and self._retyped[0] not in active:
             self._retyped = None
 
@@ -520,6 +529,11 @@ class ShapeAttributes(qt.QScrollArea):
                 self.rows[name].setEnabled(name not in inactive)
             if self.rows[name].isHidden() != (name in hidden):
                 self.rows[name].setVisible(name not in hidden)
+
+    def finish_drag_rows(self) -> None:
+        """仮反映中に入れ替わった行を、確定または復元した状態で登録し直す。"""
+        if self._drag_rows_pending:
+            self._sync_visible_rows()
 
     def _input_names(self, source: str) -> tuple[str, ...]:
         """未選択の行から始めた入力は、その行だけに適用する。"""
@@ -549,6 +563,40 @@ class ShapeAttributes(qt.QScrollArea):
             for name in self._input_names(source)
             if isinstance(self.rows[name].editor, _NUMERIC_EDITORS)
         )
+
+    def drag_input_names(
+        self, source: str, mode: ValueDragMode
+    ) -> tuple[str, ...]:
+        """数値の加減算は同じ型と単位、倍率は全数値、真偽・列挙は同じ型を選ぶ。"""
+        if source not in self._active_names:
+            return ()
+        if mode == "multiply":
+            return self.numeric_input_names(source)
+        if mode == "step":
+            return self._matching_names(source)
+
+        # 相対移動では列挙の項目定義や真偽値の表示形式が異なっても扱える
+        return tuple(
+            name
+            for name in self._input_names(source)
+            if self._attributes[name].attr_type == mode
+        )
+
+    def drag_increments(
+        self, names: tuple[str, ...]
+    ) -> dict[str, int | float]:
+        """各値欄のホイール1段分を、開始時の表示単位から公開単位へ戻す。"""
+        increments: dict[str, int | float] = {}
+        for name in names:
+            row = self.rows[name]
+            editor = row.editor
+            if not isinstance(editor, _NUMERIC_EDITORS):
+                raise TypeError(f"数値属性を指定してください。{name}")
+            step = editor.spin_box.singleStep()
+            if isinstance(row.binding, MayaFloatPlugsBinding):
+                step = row.binding.view_model.presentation.from_display(step)
+            increments[name] = step
+        return increments
 
     def refresh_values(self, names: tuple[str, ...]) -> None:
         """仮反映・確定・取消後の実値で代表の入力欄を更新する。"""

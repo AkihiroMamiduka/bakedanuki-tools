@@ -567,6 +567,17 @@ class Editor:
             *self._target_nodes(items), values=values
         )
 
+    def begin_value_drag_edit(
+        self, *items: str | Group, names: Iterable[str]
+    ) -> ctrl_shp.ValueDragEdit:
+        """登録先の開始値を控え、段数や真偽値を仮反映する操作を作る。
+
+        数値は `preview_steps()` に各属性の1段分の増分を渡し、列挙は段数だけを
+        渡す。真偽値は `preview_bool(None)` で対象ごとの開始値に戻せる。
+        最後に `commit()` で差分を確定するか、`cancel()` で復元する。
+        """
+        return ctrl_shp.ValueDragEdit(*self._target_nodes(items), names=names)
+
     def begin_scale_edit(
         self, *items: str | Group, names: Iterable[str]
     ) -> ctrl_shp.ValueScaleEdit:

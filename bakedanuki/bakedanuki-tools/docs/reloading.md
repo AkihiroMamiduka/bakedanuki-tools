@@ -145,7 +145,7 @@ workspaceControlとWindowを破棄します。Maya側のcloseも `dock_closed` �
 子維持・姿勢維持の独立ツールも各UI moduleの`dispose()`を登録し、開いていた
 dockだけをreload後に再表示します。
 bdCtrlShpEditorは保留中のリスト更新を取り消し、描画・カラータブで操作中のSliderの編集を終了します。
-中ボタンで倍率を調整中の場合は編集を取り消し、開始時の値に戻します。
+属性名の左・中ボタンドラッグで編集中の場合は操作を取り消し、各本体の開始値に戻します。
 RGBのカラーピッカーを開いている場合は、未確定の色を適用せずに閉じます。
 代表の本体の属性と、Mayaの選択・改名・ノード増減・Undo／Redo・シーン切替の監視を解除します。
 登録したコントローラーと本体の[形状名・色見本](bd_ctrl_shp_editor.md#工程4-6-ツリーの形状と色見本)を
@@ -153,7 +153,7 @@ RGBのカラーピッカーを開いている場合は、未確定の色を適�
 登録情報と属性選択はウィンドウ内で保持するため、reload後のリストは空になります。
 [各グループの開閉状態と形状・描画タブのStep](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)は
 個人設定から復元します。選択中のタブは保存しません。
-[倍率ドラッグ](bd_ctrl_shp_editor.md#4-7-5-中ボタンドラッグによる倍率編集)に対応した工程4-7-5以降のutilが必要です。
+[属性名のドラッグ編集](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)に対応した工程4-7-7以降のutilが必要です。
 utilも更新する場合は`bd_tools.reload_package(reload_util=True)`を実行してください。
 対応版のutilをすでに読み込んでいてtoolsだけを更新した場合は`bd_tools.reload_package()`を使います。
 個別moduleやclass instanceを変数へ保持した場合は、必要に応じて取り直してください。

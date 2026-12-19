@@ -619,7 +619,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   Sliderのドラッグ中は指定値をその都度反映し、`MayaEditSession`で一連の変更を1回のUndoにまとめます。
 - **カラータブ**　`category`が`"color"`の`DrawOverride`を使います。`MayaAttributeRow`の
   `bool_labels`で`overrideRGBColors`を`BoolComboBox`に表示します。`overrideEnabled`と
-  `overrideRGBColors`はどちらもboolですが、片方の入力で他方を変更しません。
+  `overrideRGBColors`は値欄では個別に操作し、両方の属性名を選んで左ボタンで横にドラッグした場合だけ
+  Bool同士として連動します。
   RGBの各行に`slider_range=(0.0, 1.0)`を指定し、数値欄は属性本来の範囲を保ちます。
   `overrideColor`は0～31の整数、`overrideColorA`は0～1の実数を扱います。
 - **パレットとRGBの色見本**　`bd_util.maya.ui.ColorIndexPalette`はMayaの色番号を表示し、
@@ -628,7 +629,7 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   `Editor.set_values()`の1回の呼び出しにまとめます。RGBの確定時はAを渡さず、
   各本体のAを維持します。キャンセルや対象変更で閉じたピッカーからは入力を受け付けません。
 - **[複数行の編集と右クリックメニュー](bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)**
-  絶対値や増減量は同じタブで型・単位・enum定義が一致する選択行に渡します。
+  値欄からの絶対値や増減量は同じタブで型・単位・enum定義が一致する選択行に渡します。
   乗除算と正負反転では同じタブの数値行を単位を問わずまとめて編集します。
   「表示されている値に揃える」では代表の選択属性を行ごとに丸めずに取得します。
   「初期値に戻す」では、右クリックした場所に応じて選択行またはグループ全体の属性名を
@@ -716,14 +717,21 @@ Enum（`QComboBox`）を判別し、属性名からだけドラッグ編集を�
   `factor_changed(float)`は開始値に掛ける倍率を通知します。
 - `finished`で確定、`cancelled`で取消を通知します。値の反映とUndoは各ツールが担当します。
 
-**各ツールへの導入予定**
+工程4-7-7で[`bdCtrlShpEditor`](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)の
+`MultiplierDrag`を`ValueDrag`に置き換えました。`AttributeRowSelection`を先に登録し、
+クリックや縦ドラッグが確定したときだけ保留した押下を選択処理に渡します。
+横ドラッグでは同じタブの対象行とコントローラーを開始時に決めます。
+行の表示・有効状態や色見本は仮反映に追従し、選択対象の再登録は操作終了まで保留します。
 
-- **4-7-7**　[`bdCtrlShpEditor`](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)は
-  同じタブの対象行とコントローラーを決め、各行のStepや項目順を使って入力を解釈します。
-  シーンの照会・書き込みとUndoはQtに依存しない`ctrl_shp`側で扱います。
-- **4-7-8・4-7-9**　[`bdChannelBox`](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)には
-  四則演算入力、次に属性名のドラッグ編集と正負反転を導入します。
-  通常時間カーブ・Animation Layer・SDKなどの既存の編集経路を使います。
+- 左ボタンでは`Editor.begin_value_drag_edit()`で`ctrl_shp.ValueDragEdit`を作成します。
+  数値は型と単位が一致する行の刻み幅を`preview_steps()`に渡します。
+  Enumでは段数だけを渡し、属性ごとの定義順で移動します。Boolは`preview_bool()`を使います。
+- 中ボタンでは引き続き`Editor.begin_scale_edit()`を使います。
+  どちらの操作でもシーンの照会・仮反映・取消と1回のUndoへの確定はQtに依存しない`ctrl_shp`が担当します。
+
+工程4-7-8・4-7-9で[`bdChannelBox`](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)にも
+四則演算入力、次に属性名のドラッグ編集と正負反転を導入します。
+通常時間カーブ・Animation Layer・SDKなどの既存の編集経路を使います。
 
 ## UI Lifecycle
 

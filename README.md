@@ -244,7 +244,7 @@ TemplateとDrawの2グループで、クリック選択できる部分や線幅�
 複数のCubeに色を適用しても、1回のUndoでそれぞれの元の設定へ戻せます。
 有効・無効を変えずに色を調整するときは、数値欄かSliderを使います。
 
-属性名をCtrlクリックやドラッグで[複数選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)できます。
+属性名をCtrlクリックするか、左ボタンで縦にドラッグして[複数選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)できます。
 例えばOffsetを2行選んで数値を入力すると、各Cubeの両方の面が同じ値になります。値欄の上下ボタンを
 押すと、各面の現在値から操作した行のStep分だけ増減します。選択した行を右クリックすると、
 最後に選んだCubeの値に揃えたり、各属性を初期値に戻したりできます。
@@ -295,10 +295,12 @@ UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選
 形状・描画・カラーの数値欄では[四則演算と正負反転](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)が使えます。
 例えば2と5の値を持つCubeを選び、値欄に`*=1.5`と入力してEnterを押すと、それぞれ3と7.5になります。
 属性行を右クリックして「正負を反転する」を選ぶと、反転できる項目だけ符号を変えます。
-属性名や値欄を[中ボタンで左右にドラッグ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-5-中ボタンドラッグによる倍率編集)すると、
-各Cubeの値に同じ倍率を掛けて調整できます。Shiftで微調整し、中ボタンを離すと確定、Escで取り消します。
+[属性名を左ボタンで横にドラッグ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)すると、
+数値は各行のStepで増減し、Boolは左右でOFF／ON、Enumは項目順に切り替わります。
+数値の倍率を調整するときは、属性名を中ボタンで左右にドラッグします。
+ボタンを離すとまとめて確定し、ドラッグ中にEscを押すと各Cubeの開始値に戻ります。
 
-倍率ドラッグに対応した工程4-7-5以降の`bakedanuki-util`を使用してください。
+`ValueDrag`と`ValueDragEdit`に対応した工程4-7-7以降の`bakedanuki-util`を使用してください。
 旧版の`bdUtilCommands.py`をロード済みなら、シーンを保存してMayaを再起動してください。
 `bd_util.ui.MiddleDragReorderTreeWidget`には、
 自動展開前の点滅と、非表示行を考慮した挿入位置の判定が必要です。

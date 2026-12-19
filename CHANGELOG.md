@@ -9,11 +9,14 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`で[ドラッグによる値編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)を
+  属性名から開始するように変更しました。倍率を調整するときは、数値行の属性名を中ボタンでドラッグしてください。
+  左ボタンで範囲選択するときは属性名を縦にドラッグします。値欄では引き続き文字を選択できます。
 - **破壊的変更**　`bdCtrlShpEditor`の`Editor`と`bd_util.maya.ctrl_shp`で
   [値操作API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)の名前を揃え、旧名を廃止しました。
   `attribute_values()`は`get_values()`、`reset_attributes()`は`reset_values()`に置き換えてください。
   `set_attributes()`は`relative`引数を外し、省略時・`False`時は`set_values()`、`True`時は
-  `add_values()`を使います。`bakedanuki-util`も工程4-7-5以降の版へ更新し、起動中のMayaには
+  `add_values()`を使います。`bakedanuki-util`も工程4-7-7以降の版へ更新し、起動中のMayaには
   `bd_tools.reload_package(reload_util=True)`で反映してください。設定・シーンの移行は不要です。
 - `bdChannelBox`の値編集行に共通部品`bd_util.maya.ui.MayaAttributeRow`を採用しました。
   行の配置や操作方法は従来どおりです。`bakedanuki-util`もこの部品を含む版へ更新してください。
@@ -265,11 +268,14 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の形状・描画・カラーで[属性名を左ボタンで横にドラッグ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)して値を編集できます。
+  数値は各行のStepで加減算し、Boolは左右でOFF／ON、Enumは各行の項目順で切り替えます。
+  `Editor.begin_value_drag_edit()`でPythonからも仮反映・確定・取消ができます。
+  工程4-7-7以降の`bakedanuki-util`が必要です。設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`の形状・描画・カラーに[中ボタンドラッグによる倍率編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-5-中ボタンドラッグによる倍率編集)を追加しました。
-  数値行の属性名や値欄で左右にドラッグすると、各Cubeの開始値に同じ倍率を掛けて即時反映します。
+  数値行の属性名を左右にドラッグすると、各Cubeの開始値に同じ倍率を掛けて即時反映します。
   Shiftで微調整、Escで取消、中ボタンを離して確定できます。複数行・複数本体でも1回でUndoできます。
   `Editor.begin_scale_edit()`を使うと、Pythonからも倍率を仮反映・確定・取消できます。
-  工程4-7-5以降の`bakedanuki-util`が必要です。設定・シーンの移行は不要です。
 - `bdCtrlShpEditor`の形状・描画・カラーに[四則演算入力と「正負を反転する」](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)を追加しました。
   値欄に`+=2`や`*=1.5`などを入力すると、各本体・各属性の現在値から一括計算します。
   属性行の右クリックからは反転できる項目だけ符号を変えられます。
