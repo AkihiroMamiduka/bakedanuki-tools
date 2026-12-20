@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` で、Partを閉じたときやOFFにしたとき、Draw Overrideを閉じたときは
+  表示方式の監視も休止し、再表示時に最新の設定を読み込みます。描画方式はDrawとTemplateの
+  両方を閉じたときに監視を休止します。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` の形状タブで、Fin・Part・Wide が OFF のときは各グループのチェック行だけを
   表示します。詳細の値は保持され、ON に戻すと非表示中の変更も反映されます。
   設定やシーンの移行は不要です。起動中の Maya には `bd_tools.reload_package()` で反映できます。

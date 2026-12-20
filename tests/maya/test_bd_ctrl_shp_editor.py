@@ -2010,6 +2010,11 @@ def _offset_editor(window: CtrlShpEditorWindow) -> FloatValueStepSpinBox:
     return editor
 
 
+def _watched_names(rows: dict[str, MayaAttributeRow]) -> set[str]:
+    """再利用のために行だけ残した属性を除き、監視中の属性名を返す。"""
+    return {name for name, row in rows.items() if not row.binding.is_disposed}
+
+
 def test_shape_attributes_follow_only_the_last_controller(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -2070,17 +2075,17 @@ def test_shape_attributes_layout_and_axis_edits(
         "Offset Line",
         "Transform",
     )
-    # OFFの3区画は先頭行だけを表示し、種類を監視するpartTypeは隠す
-    assert len(panel.rows) == 47
+    # OFFの3区画では先頭行だけを作り、partTypeの監視も開始しない
+    assert len(panel.rows) == 46
     assert tuple(panel.rows) == tuple(
         attr.name
         for group in groups
         for attr in group.attributes
         if group.name not in ("Fin", "Part", "Wide")
-        or attr.name in ("fin", "part", "partType", "wide")
+        or attr.name in ("fin", "part", "wide")
     )
-    assert panel.rows["partType"].isHidden()
-    assert sum(row.isVisible() for row in panel.rows.values()) == 46
+    assert all(row.isVisible() for row in panel.rows.values())
+    assert _watched_names(panel.rows) == set(panel.rows)
 
     # ONにした区画の詳細を定義順に挿入し、両端用の行はAtEndsまで作らない
     window.editor.set_values(
@@ -2109,17 +2114,14 @@ def test_shape_attributes_layout_and_axis_edits(
             assert row.isVisible()
             assert row.editor.height() == maya_standard_control_height(row)
 
-    # 全行を作成済みでも、OFFに戻せば表示行とpartTypeだけが監視を続ける
+    # 全行を作成済みでも、OFFに戻せば表示行だけが監視を続ける
     window.editor.set_values(
         "hand", values={"fin": False, "part": False, "wide": False}
     )
     _events()
     visible = {name for name, row in panel.rows.items() if row.isVisible()}
-    watched = {
-        name for name, row in panel.rows.items() if not row.binding.is_disposed
-    }
     assert len(visible) == 46 and "partType" not in visible
-    assert watched == visible | {"partType"}
+    assert _watched_names(panel.rows) == visible
 
     axis = panel.rows["axis1"].editor
     other = panel.rows["axis2"].editor
@@ -2669,7 +2671,7 @@ def test_shape_groups_follow_representative_part_type(
     panel = window.shape_attributes
     rows = panel.rows
     assert "partMainSize" not in rows and "partSubSize" not in rows
-    assert rows["partType"].isHidden()
+    assert "partType" not in rows
     _set_scalar("handBDMainShape.part", True)
     _events()
     kind = rows["partType"].editor
@@ -2710,12 +2712,65 @@ def test_shape_groups_follow_representative_part_type(
     assert main.isHidden() and sub.isHidden()
     assert main.binding.is_disposed and sub.binding.is_disposed
     assert rows["partType"].isHidden()
+    assert rows["partType"].binding.is_disposed
     assert rows["part"].isVisible() and rows["part"].isEnabled()
     _set_scalar("armBDMainShape.part", True)
     _events()
     assert kind.isVisible() and kind.currentText() == "AtEnds"
     assert main.isVisible() and sub.isVisible()
     assert size.spin_box.value() == 3.5
+
+
+def test_shape_groups_part_type_only_while_expanded_and_on(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Partを閉じた間とOFFの間は方式を監視せず、表示時に最新の方式を読む。"""
+    panel = window.shape_attributes
+    for name, group in panel.groups.items():
+        group.set_expanded(name in ("Axis", "Offset"))
+    _select_cubes(window)
+    rows = panel.rows
+    base = set(rows)
+    assert len(base) == 9 and "partType" not in base
+    assert _watched_names(rows) == base
+
+    # 初展開前にONにしても、開くまではチェック行も方式も作らない
+    part = panel.groups["Part"]
+    _set_scalar("handBDMainShape.part", True)
+    _events()
+    assert set(rows) == base
+    part.set_expanded(True)
+    _events()
+    kind = rows["partType"].editor
+    assert isinstance(kind, EnumComboBox) and kind.currentText() == "AtEnd"
+    assert "partMainSize" not in rows and "partSubSize" not in rows
+
+    # ONのまま畳み、外部から両端用に変更して再展開する
+    previous = rows["partType"].binding
+    part.set_expanded(False)
+    _set_scalar("handBDMainShape.partType", 1)
+    _events()
+    assert _watched_names(rows) == base
+    assert rows["partType"].binding is previous
+    part.set_expanded(True)
+    _events()
+    assert kind.currentText() == "AtEnds"
+    assert rows["partMainSize"].isVisible() and rows["partSubSize"].isVisible()
+
+    # 展開中でもOFFならチェック行だけを残し、ONに戻したときに読み直す
+    previous = rows["partType"].binding
+    _set_scalar("handBDMainShape.part", False)
+    _events()
+    _set_scalar("handBDMainShape.partType", 0)
+    _events()
+    assert _watched_names(rows) == base | {"part"}
+    assert rows["partType"].binding is previous
+    _set_scalar("handBDMainShape.part", True)
+    _events()
+    assert kind.isVisible() and kind.currentText() == "AtEnd"
+    assert rows["partMainSize"].isHidden() and rows["partSubSize"].isHidden()
+    assert rows["partMainSize"].binding.is_disposed
+    assert rows["partSubSize"].binding.is_disposed
 
 
 def test_shape_groups_reset_includes_inactive_part_details(
@@ -2735,7 +2790,7 @@ def test_shape_groups_reset_includes_inactive_part_details(
     _events()
     assert "partMainSize" not in panel.rows
     assert "partShape" not in panel.rows
-    assert panel.rows["partType"].isHidden()
+    assert "partType" not in panel.rows
     menu = panel.groups["Part"].create_context_menu()
     cmds.flushUndo()
     _attribute_action(menu, "初期値に戻す").trigger()
@@ -3936,6 +3991,7 @@ def test_draw_folded_style_keeps_template_visibility(
     style = panel.rows["drawStyle"].binding
     assert not style.is_disposed
     assert "drawWidth" not in panel.rows and "rateTmp" not in panel.rows
+    assert "invertTmp" not in panel.rows
 
     # 折りたたんだ区画にある属性の外部変更で別の区画が更新される
     _set_scalar("handBDMainShape.rateTmp", 0.25)
@@ -3943,12 +3999,73 @@ def test_draw_folded_style_keeps_template_visibility(
     _events()
     assert panel.rows["drawStyle"].binding is style
     assert "drawWidth" not in panel.rows
+    assert panel.rows["invertTmp"].isVisible()
     rate = panel.rows["rateTmp"].editor
     assert isinstance(rate, FloatSliderSpinBox)
     assert rate.isVisible() and rate.spin_box.value() == 0.25
     cmds.undo()
     _events()
     assert panel.rows["rateTmp"].binding.is_disposed and not rate.isVisible()
+    assert panel.rows["invertTmp"].binding.is_disposed
+
+
+def test_draw_style_watched_until_last_group_closes(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """描画の開閉4通りを通り、全閉で監視を外して新しい代表の方式で再開する。"""
+    _select_cubes(window)
+    panel = window.draw_attributes
+    draw = panel.groups["Draw"]
+    template = panel.groups["Template"]
+    draw.set_expanded(False)
+    template.set_expanded(False)
+    _show_draw_tab(window)
+    rows = panel.rows
+    assert not rows
+
+    # DrawだけをFillで開き、外部変更で線幅を追加する
+    _set_scalar("handBDMainShape.drawStyle", 1)
+    _events()
+    assert not rows
+    draw.set_expanded(True)
+    _events()
+    assert tuple(rows) == ("drawOnTop", "transparency", "drawStyle")
+    assert _watched_names(rows) == set(rows)
+    style = rows["drawStyle"].binding
+    _set_scalar("handBDMainShape.drawStyle", 0)
+    _events()
+    assert rows["drawWidth"].isVisible() and len(rows) == 4
+
+    # Templateを開いた後でDrawを閉じても、方式の監視は付け替えない
+    template.set_expanded(True)
+    _events()
+    assert len(_watched_names(rows)) == 11
+    assert rows["drawStyle"].binding is style
+    draw.set_expanded(False)
+    _events()
+    visible = {name for name, row in rows.items() if row.isVisible()}
+    assert len(visible) == 7 and "drawStyle" not in visible
+    assert _watched_names(rows) == visible | {"drawStyle"}
+    assert rows["drawStyle"].binding is style
+
+    # 両方を閉じてから代表を変更し、Templateだけを開いて方式を取り直す
+    template.set_expanded(False)
+    _events()
+    assert not _watched_names(rows)
+    _set_scalar("armBDMainShape.drawStyle", 1)
+    cmds.select("arm", replace=True)
+    _events()
+    assert panel.controller_names == ("arm",)
+    assert not _watched_names(rows) and rows["drawStyle"].binding is style
+    template.set_expanded(True)
+    _events()
+    linear = {"rateTmp", "invertTmp"}
+    assert _watched_names(rows) == (visible - linear) | {"drawStyle"}
+    assert all(not rows[name].isVisible() for name in linear)
+    _set_scalar("armBDMainShape.drawStyle", 0)
+    _events()
+    assert all(rows[name].isVisible() for name in linear)
+    assert _watched_names(rows) == visible | {"drawStyle"}
 
 
 def test_draw_value_drag_survives_hidden_selected_rows(
@@ -4446,28 +4563,79 @@ def test_color_first_open_rgb_and_insert_index(
     group = panel.groups["DrawOverride"]
     group.set_expanded(False)
     _show_color_tab(window)
-    assert panel.colors is None
+    assert panel.colors is None and not panel.rows
+
+    # 右側の監視がなくても、左のツリーはシェイプの色変更に追従する
+    _set_scalar("handBDMainShape.overrideEnabled", True)
     _set_scalar("handBDMainShape.overrideRGBColors", True)
     _set_scalar("handBDMainShape.overrideColorG", 1.0)
     _events()
-    assert "overrideColorG" not in panel.rows
+    assert not panel.rows
+    hand = window.controller_tree.topLevelItem(1)
+    assert qt.QColor("#00FF00") in _swatch_line(hand)
     group.set_expanded(True)
     _events()
     colors = panel.colors
     assert colors is not None and colors.swatch.isVisible()
     assert colors.swatch.text() == "#00FF00"
-    assert "overrideColor" not in panel.rows
+    rgb_names = set(_color_attribute_names()) - {"overrideColor"}
+    assert set(panel.rows) == _watched_names(panel.rows) == rgb_names
     layout = group.content_widget.layout()
     assert isinstance(layout, qt.QVBoxLayout)
     assert layout.indexOf(colors) == 2
 
-    _set_scalar("handBDMainShape.overrideColor", 12)
-    _set_scalar("handBDMainShape.overrideRGBColors", False)
+    # 折りたたみ中に代表が変わっても、方式を含めて監視を再開しない
+    previous = panel.rows["overrideRGBColors"].binding
+    group.set_expanded(False)
     _events()
+    assert not _watched_names(panel.rows)
+    _set_scalar("armBDMainShape.overrideColor", 12)
+    cmds.select("arm", replace=True)
+    _events()
+    assert panel.controller_names == ("arm",)
+    assert not _watched_names(panel.rows)
+    assert panel.rows["overrideRGBColors"].binding is previous
+    assert "overrideColor" not in panel.rows
+
+    # 新しい代表のインデックスカラーに必要な3行だけを接続する
+    group.set_expanded(True)
+    _events()
+    assert _watched_names(panel.rows) == set(_color_attribute_names()[:3])
     assert layout.indexOf(panel.rows["overrideColor"]) == 2
     assert layout.indexOf(colors) == 3
     assert colors.index_palette.current_index() == 12
     assert tuple(panel.rows) == _color_attribute_names()
+
+
+def test_color_reset_while_folded_before_first_open(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """監視も行もない状態で初期化とUndoを行い、初展開で復元した色を表示する。"""
+    _select_cubes(window)
+    panel = window.color_attributes
+    group = panel.groups["DrawOverride"]
+    group.set_expanded(False)
+    window.editor.set_values(
+        "arm", "hand", values={"overrideRGBColors": True, "overrideColorR": 1}
+    )
+    _show_color_tab(window)
+    assert not panel.rows
+    menu = group.create_context_menu()
+    cmds.flushUndo()
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    for node in ("arm", "hand"):
+        assert not cmds.getAttr(node + "BDMainShape.overrideRGBColors")
+        assert cmds.getAttr(node + "BDMainShape.overrideColorR") == 0
+    assert not panel.rows
+    cmds.undo()
+    _events()
+    assert not panel.rows and cmds.undoInfo(query=True, undoQueueEmpty=True)
+    group.set_expanded(True)
+    _events()
+    assert panel.colors is not None and panel.colors.swatch.isVisible()
+    assert panel.colors.swatch.text() == "#FF0000"
+    assert len(_watched_names(panel.rows)) == 6
 
 
 def test_color_modes_retain_values(window: CtrlShpEditorWindow) -> None:

@@ -232,6 +232,13 @@ class ShapeAttributes(qt.QScrollArea):
             rows.setSpacing(2)
             self._layouts[group.name] = rows
             self._attributes.update((a.name, a) for a in group.attributes)
+
+        # 描画方式だけは手前のTemplateにも影響する。表示順は定義のまま保つ
+        self._binding_order = list(self._attributes.values())
+        if category == "draw":
+            style = self._attributes["drawStyle"]
+            self._binding_order.remove(style)
+            self._binding_order.insert(0, style)
         layout.addStretch(1)
         self.hide()
 
@@ -335,7 +342,7 @@ class ShapeAttributes(qt.QScrollArea):
         self.show()
 
     def _hidden_names(self) -> tuple[str, ...]:
-        """見出しの開閉とは独立に、代表の方式で隠す行を決める。"""
+        """接続済みの方式から、この後の行で表示を省くものを決める。"""
         driver = self.rows[_VISIBILITY_DRIVERS[self._category]]
         value = driver.binding.view_model.value.value
         if self._category == "color":
@@ -368,21 +375,21 @@ class ShapeAttributes(qt.QScrollArea):
         count = len(self.rows)
         path = new_path
         with shared_scalar_plug_nodes(), shared_plugs_events():
-            # Drawを閉じてもTemplateの行はdrawStyleに追従する
-            if path is not None:
-                self._bind_row(path, self._attributes[driver])
-            hidden = set(self._hidden_names())
+            hidden: set[str] = set()
             off_groups: set[str] = set()
-            for name, attr in self._attributes.items():
+            for attr in self._binding_order:
                 # 各グループの先頭で読んだ代表のチェック状態を詳細行に適用する
+                name = attr.name
                 group = attr.group_name
                 if group in off_groups:
                     hidden.add(name)
-                # PartがOFFでも方式判定用のpartTypeは接続したまま行だけ隠す
-                if name == driver:
-                    continue
+
+                # Drawを閉じていてもTemplateの表示判定には描画方式が必要
+                for_template = name == "drawStyle" and "Template" in expanded
                 row = self.rows.get(name)
-                if group not in expanded or name in hidden:
+                if name in hidden or (
+                    group not in expanded and not for_template
+                ):
                     if row is not None and not row.binding.is_disposed:
                         row.discard_pending_input()
                         row.binding.dispose()
@@ -397,7 +404,10 @@ class ShapeAttributes(qt.QScrollArea):
                         node = om.MFnDagNode(main.object())
                         path = cast(str, node.fullPathName())
                     self._bind_row(path, attr)
-                if (
+                # 展開時は新しく接続した代表の方式で、後続の行の要否を決める
+                if name == driver:
+                    hidden.update(self._hidden_names())
+                elif (
                     name == _GROUP_SWITCHES.get(group)
                     and not self.rows[name].binding.view_model.value.value
                 ):
@@ -584,7 +594,7 @@ class ShapeAttributes(qt.QScrollArea):
             and self._attributes[name].group_name in expanded
         }
         self._active_names = set(active)
-        if self.colors is not None:
+        if self.colors is not None and "overrideRGBColors" in active:
             self.colors.set_rgb_mode("overrideColor" in hidden)
             self._sync_color()
         # 方式の仮反映で行が入れ替わっても、ドラッグと開始時の選択を保つ
