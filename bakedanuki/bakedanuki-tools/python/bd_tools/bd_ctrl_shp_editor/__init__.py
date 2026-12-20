@@ -14,12 +14,13 @@ if TYPE_CHECKING:
         MovePreview,
     )
     from ._search import SearchTarget
-    from .editor import Editor
+    from .editor import ControllerQuery, Editor
     from .ui import WORKSPACE_CONTROL_NAME, close, dispose, restore, show
     from .window import CtrlShpEditorWindow
 
 __all__ = [
     "ControllerEntry",
+    "ControllerQuery",
     "CtrlShpEditorWindow",
     "Editor",
     "Group",
@@ -50,7 +51,7 @@ def __getattr__(name: str) -> object:
         module_name = "._hierarchy"
     elif name == "SearchTarget":
         module_name = "._search"
-    elif name == "Editor":
+    elif name in {"ControllerQuery", "Editor"}:
         module_name = ".editor"
     elif name == "CtrlShpEditorWindow":
         module_name = ".window"

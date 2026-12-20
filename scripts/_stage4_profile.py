@@ -141,6 +141,13 @@ class Recorder:
 
                 watch(ControllerTree, "_apply_selection")
                 watch(Editor, "_registered", "shape_states", "preview_shape")
+                if hasattr(Editor, "controller_query"):
+                    from bd_tools.bd_ctrl_shp_editor.editor import (
+                        ControllerQuery,
+                    )
+
+                    watch(ControllerTree, "_sync_rows")
+                    watch(ControllerQuery, "shape_states", "preview_shape")
                 watch(_shape_attributes, "_binding")
                 watch(
                     _shape_attributes.ShapeAttributes,

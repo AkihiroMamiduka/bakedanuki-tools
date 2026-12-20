@@ -43,7 +43,7 @@ from ._search import SearchTarget
 from ._shape_attributes import ArithmeticEdit, ShapeAttributes
 from ._shape_combo import ShapeComboBox
 from .controller_tree import ControllerTree
-from .editor import Editor, Group
+from .editor import ControllerQuery, Editor, Group
 from .move_dialog import choose_move_conflict, save_move_conflict
 
 __all__ = ["CtrlShpEditorWindow"]
@@ -132,6 +132,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._namespaces: tuple[str, ...] = ()
         self._tree_pending = False
         self._selection_pending = False
+        self._shape_pending = False
         self._last_selection: tuple[str, ...] | None = None
         self._reopen_token = object()
 
@@ -292,7 +293,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._controller_visibility_changed
         )
         self.controller_tree.selection_requested.connect(self._select)
-        self.controller_tree.targets_changed.connect(self._sync_shape)
+        self.controller_tree.targets_changed.connect(self._sync_targets)
         self.controller_tree.reorder_requested.connect(self._reorder)
         self.controller_tree.itemChanged.connect(self._name_changed)
         self.controller_tree.customContextMenuRequested.connect(
@@ -444,7 +445,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
     def _filter_tree(self) -> None:
         """Mayaの選択通知が先に届いていれば、変更前の検索条件で反映する。"""
         if self._selection_pending:
-            self.refresh()
+            self._flush_updates()
         target = _SEARCH_TARGETS[self.search_target_combo.currentIndex()][0]
         self.controller_tree.set_search(self.search_edit.text(), target)
         self._sync_shape()
@@ -452,7 +453,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
     def _controller_visibility_changed(self, show: bool) -> None:
         """直前のMaya選択を反映してから、リストでの表示だけを切り替える。"""
         if self._selection_pending:
-            self.refresh()
+            self._flush_updates()
         self.controller_tree.set_show_controllers(show)
         if not save_preference(
             "show_controllers", "true" if show else "false"
@@ -528,13 +529,17 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             or ctrl_shp.definition_for_node_type(node_type) is not None
         ):
             self.controller_tree.appearance.child_changed(parent)
+            self._shape_pending = True
             if not self._timer.isActive():
                 self._timer.start(0)
 
     def _maya_selected(self, *_args: object) -> None:
         """同じ操作中の選択通知をまとめ、確定した選択との照合を予約する。"""
+        if self.is_disposed:
+            return
         self._selection_pending = True
-        self._schedule()
+        if not self._timer.isActive():
+            self._timer.start(0)
 
     @staticmethod
     def _scene_selection() -> tuple[str, ...]:
@@ -558,7 +563,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._schedule()
 
     def _schedule(self, *_args: object) -> None:
-        """選択やUndoなどの通知があれば、形状のみの更新を全体更新に切り替える。"""
+        """改名やUndoなどの構成変更では、選択だけの更新より全体更新を優先する。"""
         if self.is_disposed:
             return
         self._tree_pending = True
@@ -569,7 +574,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """同じ操作で届いた通知をまとめ、必要な範囲だけを更新する。"""
         if self._tree_pending:
             self.refresh()
-        else:
+        elif self._selection_pending:
+            self._refresh_tree(selection_only=True)
+        elif self._shape_pending:
             self._sync_shape()
 
     def _update_namespaces(self) -> None:
@@ -602,6 +609,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
 
     def refresh(self, *, edited: bool = False) -> None:
         """登録ツリーの表示を更新し、シーンへの選択の書き戻しを防ぐ。"""
+        self._refresh_tree(edited=edited, selection_only=False)
+
+    def _refresh_tree(
+        self, *, selection_only: bool, edited: bool = False
+    ) -> None:
+        """手動更新や構成変更では全行を照合し、選択通知だけなら対象を絞る。"""
         if self.is_disposed:
             return
         self._timer.stop()
@@ -614,7 +627,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             if selection != self._last_selection:
                 self._last_selection = selection
                 self.controller_tree.invalidate_maya_selection()
-        self.controller_tree.sync(self.editor, edited=edited)
+        self.controller_tree.sync(
+            self.editor, edited=edited, selection_only=selection_only
+        )
 
     def _add(self) -> None:
         """グループ単独選択時はその中へ、それ以外は最上位へ登録する。"""
@@ -641,17 +656,27 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         return self.controller_tree.selected_controllers()
 
     def _sync_shape(self) -> None:
-        """選択状態から形状欄を更新し、照会失敗時に古い表示を残さない。"""
+        """タブ変更や本体の更新時は登録を取り直して表示を同期する。"""
+        self._sync_targets(None)
+
+    def _sync_targets(self, query: ControllerQuery | None) -> None:
+        """ツリーと同じ登録を使い、照会失敗時に古い表示を残さない。"""
         if self.is_disposed:
             return
+        self._shape_pending = False
         self.controller_tree.appearance.flush()
         # コンボ確定直後の再照会で自分の変更通知を消化し、全体更新は残す
-        if not self._tree_pending:
+        if not self._tree_pending and not self._selection_pending:
             self._timer.stop()
         try:
             names = self.selected_controllers()
-            states = self.editor.shape_states(*names)
-            self.shape_combo.sync(self.editor, names, states)
+            if query is None:
+                query = self.editor.controller_query()
+                # クリック中のQt行を破棄せず、Pythonからの階層編集も操作後に反映する
+                if not self.controller_tree.matches_hierarchy(query):
+                    self._schedule()
+            states = query.shape_states(*names)
+            self.shape_combo.sync(query, names, states)
         except (ValueError, RuntimeError, TypeError) as error:
             self.shape_combo.clear_selection(str(error))
             for panel in self._panels:
@@ -869,8 +894,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
     def _apply_shape(self, index: int) -> None:
         """利用者の確定時だけ選択分を編集し、失敗した場合も実際の形状を示す。"""
         # 直前のMaya選択や登録先の改名・削除を、対象の確定より先に反映する
-        if self._tree_pending:
-            self.refresh()
+        if self._tree_pending or self._selection_pending:
+            self._flush_updates()
         if self.is_disposed or not self.shape_combo.isEnabled():
             return
         try:
@@ -886,10 +911,22 @@ class CtrlShpEditorWindow(MayaDockableWindow):
     def _select(self) -> None:
         """明示的に外した行を含めず、有効なコントローラーだけを同期する。"""
         try:
-            self.editor.select_controllers(*self.selected_controllers())
+            requested = self.editor.select_with_paths(
+                *self.selected_controllers()
+            )
+            # 他の選択コールバックが選び直した場合は、実際の選択を次の同期で読む
+            selection = self._scene_selection()
+            if selection != requested:
+                # 操作前と同じ選択に戻された場合もツリーには反映し直す
+                self.controller_tree.invalidate_maya_selection()
+                self._maya_selected()
+                return
             self.controller_tree.record_maya_selection()
-            self._last_selection = self._scene_selection()
+            self._last_selection = selection
+            # 自分で反映した選択の再通知だけを消化し、同時に届いた構成変更は残す
             self._selection_pending = False
+            if not self._tree_pending and not self._shape_pending:
+                self._timer.stop()
         except (ValueError, RuntimeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             self.refresh()

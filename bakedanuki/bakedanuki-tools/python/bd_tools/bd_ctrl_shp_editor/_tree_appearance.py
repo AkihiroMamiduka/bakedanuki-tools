@@ -14,7 +14,7 @@ from bd_util.maya.ui import MayaCallbackRegistry, color_index_rgb
 from bd_util.ui import qt
 
 from ._shape_combo import shape_label
-from .editor import ControllerEntry, Editor
+from .editor import ControllerEntry, ControllerQuery
 
 __all__ = ["Appearance", "TreeAppearance"]
 
@@ -133,7 +133,7 @@ class TreeAppearance(qt.QObject):
 
     def sync(
         self,
-        editor: Editor,
+        query: ControllerQuery,
         entries: Iterable[ControllerEntry],
         *,
         rebuilt: bool,
@@ -158,7 +158,7 @@ class TreeAppearance(qt.QObject):
             if key not in self._targets
         }
         if added:
-            for state in editor.shape_states(*added):
+            for state in query.shape_states(*added):
                 key = added[state.controller_name.rpartition(":")[2]]
                 selection = om.MSelectionList()
                 selection.add(state.controller_path)

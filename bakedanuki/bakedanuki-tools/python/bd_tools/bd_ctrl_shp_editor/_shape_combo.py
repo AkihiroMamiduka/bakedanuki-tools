@@ -8,7 +8,7 @@ from typing import cast
 from bd_util.maya.ctrl_shp import ShapeState
 from bd_util.ui import qt
 
-from .editor import Editor
+from .editor import ControllerQuery
 
 __all__ = ["ShapeComboBox", "shape_label"]
 
@@ -68,7 +68,7 @@ class ShapeComboBox(qt.QComboBox):
 
     def sync(
         self,
-        editor: Editor,
+        query: ControllerQuery,
         names: tuple[str, ...],
         states: tuple[ShapeState, ...],
     ) -> None:
@@ -91,7 +91,7 @@ class ShapeComboBox(qt.QComboBox):
             if index == current:
                 item.setEnabled(True)
                 continue
-            preview = editor.preview_shape(*names, shape_type=shape)
+            preview = query.preview_shape(*names, shape_type=shape)
             item.setEnabled(preview.can_apply)
             enabled |= preview.would_change
             if preview.errors:

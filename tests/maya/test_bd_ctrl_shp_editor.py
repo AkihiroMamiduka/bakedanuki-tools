@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 import pytest
 from maya import cmds
@@ -23,6 +24,7 @@ from bd_tools.bd_ctrl_shp_editor import (
 )
 from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
+from bd_tools.bd_ctrl_shp_editor.editor import ControllerQuery
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import (
     MayaAttributeBinding,
@@ -1349,6 +1351,141 @@ def test_shape_tab_layout_and_preferences(
         _events()
 
 
+def test_selection_refresh_shares_registration_lookup(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択だけの更新では登録を一度照合し、全行と色見本の監視を更新しない。"""
+    editor = window.editor
+    editor.add_controllers("arm", "hand")
+    editor.set_shape("arm", shape_type="Cube")
+    window.refresh()
+    _events()
+    tree = window.controller_tree
+    appearance = tree.appearance
+
+    with (
+        patch.object(
+            editor, "refresh_names", wraps=editor.refresh_names
+        ) as lookup,
+        patch.object(appearance, "sync", wraps=appearance.sync) as rows,
+        patch.object(
+            window.shape_combo, "sync", wraps=window.shape_combo.sync
+        ) as display,
+    ):
+        # Mixedでは両候補を照会するが、登録を照合し直す必要はない
+        cmds.select("hand", "arm", replace=True)
+        _events()
+        _assert_synced(window, "hand", "arm")
+        assert window.shape_combo.placeholderText() == "Mixed"
+        lookup.assert_called_once()
+        display.assert_called_once()
+        rows.assert_not_called()
+
+        # ツリーからの選択は表示とMayaへの反映で別々に検証し、再通知は消化する
+        lookup.reset_mock()
+        display.reset_mock()
+        _click_row(tree, tree.topLevelItem(1))
+        _assert_synced(window, "hand")
+        assert window.shape_combo.currentText() == "None"
+        assert lookup.call_count == 2
+        display.assert_called_once()
+        rows.assert_not_called()
+
+        # 明示更新では階層・監視・選択・表示を一度の照合で同期する
+        lookup.reset_mock()
+        window.refresh()
+        rows.assert_called_once()
+        lookup.assert_called_once()
+
+
+def test_selection_refresh_tracks_direct_hierarchy_edits(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Pythonだけで行った改名と同数の登録入れ替えも次の選択で反映する。"""
+    editor = window.editor
+    group = editor.create_group("Arm")
+    editor.add_controllers("arm", parent=group)
+    window.refresh()
+    tree = window.controller_tree
+    _events()
+
+    group.rename("Body")
+    cmds.select("arm", replace=True)
+    _events()
+    assert tree.topLevelItem(0).text(0) == "Body"
+    _assert_synced(window, "arm")
+
+    editor.remove_controllers("arm")
+    editor.add_controllers("hand", parent=group)
+    cmds.select("hand", replace=True)
+    _events()
+    assert tree.topLevelItem(0).child(0).text(0) == "hand"
+    _assert_synced(window, "hand")
+
+    # ツリーから選ぶ場合も、自分で発生させたMaya通知と一緒に追加登録を捨てない
+    editor.add_controllers("arm")
+    _click_row(tree, tree.topLevelItem(0))
+    assert tree.topLevelItem(1).text(0) == "arm"
+    _assert_synced(window, "hand")
+
+
+def test_selection_refresh_honors_another_selection_callback(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """ツリーからの選択を別の処理が変更した場合は最後のMaya選択に合わせる。"""
+    window.editor.add_controllers("arm", "hand")
+    cmds.select("hand", replace=True)
+    window.refresh()
+    _assert_synced(window, "hand")
+    tree = window.controller_tree
+
+    def redirect(*_args: object) -> None:
+        """別ツールからの選び直しを再現する。"""
+        if cmds.ls(selection=True) == ["arm"]:
+            cmds.select("hand", replace=True)
+
+    callback = om.MEventMessage.addEventCallback("SelectionChanged", redirect)
+    try:
+        _click_row(tree, tree.topLevelItem(0))
+        _assert_synced(window, "hand")
+    finally:
+        om.MMessage.removeCallback(callback)
+
+
+def test_selection_refresh_keeps_group_in_relative_namespace(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """相対名モードのリグでも自分の選択通知でグループを解除しない。"""
+    editor = window.editor
+    editor.set_namespace("Rig:Sub")
+    editor.add_controllers("arm")
+    group = editor.group_items("arm")
+    window.refresh()
+    tree = window.controller_tree
+    cmds.namespace(setNamespace=":Rig")
+    try:
+        cmds.namespace(relativeNames=True)
+        _click_row(tree, tree.topLevelItem(0))
+        assert tree.single_group() is group
+        assert window.selected_controllers() == ("arm",)
+        assert cmds.ls(selection=True) == ["Sub:arm"]
+    finally:
+        cmds.namespace(relativeNames=False)
+        cmds.namespace(setNamespace=":")
+
+
+def test_selection_refresh_survives_tab_change(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択通知を処理する前に別タブを表示しても、最新の代表に接続する。"""
+    _select_cubes(window)
+    cmds.select("arm", replace=True)
+    window.tabs.setCurrentIndex(1)
+    _events()
+    _assert_synced(window, "arm")
+    assert window.draw_attributes.controller_names == ("arm",)
+
+
 def test_shape_combo_follows_registered_selection(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -1639,13 +1776,13 @@ def test_shape_combo_coalesces_notifications_and_stops_on_close(
     sync = window.shape_combo.sync
 
     def record(
-        editor: Editor,
+        query: ControllerQuery,
         names: tuple[str, ...],
         states: tuple[ctrl_shp.ShapeState, ...],
     ) -> None:
         """通知ごとにシーンを再照会していないことを確認する。"""
         seen.append(names)
-        sync(editor, names, states)
+        sync(query, names, states)
 
     monkeypatch.setattr(window.shape_combo, "sync", record)
     cmds.createNode("locator", parent="arm", skipSelect=True)
@@ -1681,6 +1818,29 @@ def test_shape_combo_uses_pending_maya_selection(
     assert ctrl_shp.main_shape("arm") is None
     assert cmds.objExists("handBDMainShape")
     assert window.shape_combo.currentText() == "Cube"
+
+
+def test_selection_refresh_after_undo_before_shape_commit(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """削除のUndo直後に選択して確定した形状を、復帰した登録だけに適用する。"""
+    _select_cubes(window)
+    cmds.select("arm", replace=True)
+    cmds.delete("hand")
+    _events()
+    _assert_synced(window, "arm")
+    tree = window.controller_tree
+    assert tree.topLevelItem(1).isDisabled()
+
+    # 復帰と選択の通知が未処理の間に、形状欄でNoneを確定する
+    cmds.undo()
+    cmds.select("hand", replace=True)
+    _activate_shape(window, 0)
+    _assert_synced(window, "hand")
+    assert not tree.topLevelItem(1).isDisabled()
+    assert tree.topLevelItem(1).text(1) == "None"
+    assert ctrl_shp.main_shape("hand") is None
+    assert cmds.objExists("armBDMainShape")
 
 
 @pytest.mark.parametrize("shape", ("Sphere", "DeformableCube"))
@@ -4699,6 +4859,35 @@ def test_tree_appearance_shape_lifecycle(window: CtrlShpEditorWindow) -> None:
     assert not root.icon(0).isNull()
 
 
+def test_selection_refresh_rebinds_recreated_controller(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択名と順序が同じでも、同名で作り直した親と本体の値や色を監視する。"""
+    _select_cubes(window)
+    cmds.delete("hand")
+    cmds.createNode("joint", name="hand", skipSelect=True)
+    cmds.createNode(
+        "bdCtrlShp_Cube",
+        name="handBDMainShape",
+        parent="hand",
+        skipSelect=True,
+    )
+    _set_scalar("handBDMainShape.offset1P", 3.0)
+    cmds.select("arm", "hand", replace=True)
+    _events()
+    _assert_synced(window, "arm", "hand")
+    assert _offset_editor(window).spin_box.value() == 3
+
+    # 復帰後に変更した親の色と本体の値が、それぞれの表示に届く
+    _set_scalar("hand.overrideEnabled", True)
+    _set_scalar("hand.overrideColor", 13)
+    _set_scalar("handBDMainShape.offset1P", 4.0)
+    _events()
+    row = window.controller_tree.topLevelItem(1)
+    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+    assert _offset_editor(window).spin_box.value() == 4
+
+
 def test_tree_appearance_reparent_and_multiple(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -7442,6 +7631,41 @@ def test_tree_search_handles_queued_maya_selection(
     _events()
     assert window.selected_controllers() == ("hand",)
     assert cmds.ls(selection=True) == ["arm", "hand"]
+
+
+def test_selection_refresh_renamed_match_before_search_clear(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """検索中のグループ選択を、改名後に検索条件と一致したMaya選択で置き換える。"""
+    arm = _register_search_arms(window)
+    window.editor.set_shape(arm, shape_type="Cube")
+    _events()
+    tree = window.controller_tree
+    window.search_edit.setText("L_")
+    window.show_controllers_check.setChecked(False)
+    _click_row(tree, tree.topLevelItem(0))
+    _assert_synced(window, "L_shoulder", "L_elbow", "L_hand")
+
+    # 改名と選択の通知を処理する前に、検索を解除する
+    cmds.rename("R_hand", "L_finger")
+    mixed = ("L_elbow", "R_elbow", "L_finger")
+    cmds.select(*mixed, replace=True)
+    window.search_edit.clear()
+    _events()
+    assert window.selected_controllers() == ("L_elbow", "L_finger")
+    assert not tree.selection()
+    assert tuple(cmds.ls(selection=True)) == mixed
+
+    # 元のグループの残りと、選択時に検索対象外だった右肘は編集しない
+    _offset_editor(window).spin_box.setValue(2)
+    _events()
+    values = window.editor.get_values(arm, names="offset1P")
+    assert {n for n, v in values.items() if v["offset1P"] == 2} == {
+        "L_elbow",
+        "L_finger",
+    }
+    window.show_controllers_check.setChecked(True)
+    assert tree.selection() == ("L_elbow", "L_finger")
 
 
 def test_tree_search_repeated_selection_notification(

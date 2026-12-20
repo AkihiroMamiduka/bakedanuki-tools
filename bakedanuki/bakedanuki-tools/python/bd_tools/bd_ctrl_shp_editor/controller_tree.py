@@ -12,7 +12,7 @@ from bd_util.ui import MiddleDragReorderTreeWidget, TreeReorderRequest, qt
 from ._hierarchy import MoveConflict, MovePreview
 from ._search import SearchTarget, matching_items
 from ._tree_appearance import Appearance, TreeAppearance
-from .editor import ControllerEntry, Editor, Group
+from .editor import ControllerEntry, ControllerQuery, Editor, Group
 
 __all__ = ["ControllerTree"]
 
@@ -127,7 +127,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
     selection_requested = qt.Signal()
     # 空グループや右クリックでも編集対象は変わるため、Maya選択の要求と分ける
-    targets_changed = qt.Signal()
+    targets_changed = qt.Signal(object)
 
     def __init__(self, parent: qt.QWidget) -> None:
         """グループのインライン編集と範囲選択を有効にする。"""
@@ -158,6 +158,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.appearance = TreeAppearance(self, self._apply_appearance)
         self._layout: tuple[tuple[Group | None, object], ...] = ()
         self._editor: Editor | None = None
+        self._revision: object | None = None
         # 確定した選択を順序と直接選択の区別ごと保持し、検索表示からは独立させる
         self._selected: dict[object, bool] = {}
         self._modifiers: qt.Qt.KeyboardModifier | None = None
@@ -373,7 +374,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 self.setFocus(qt.Qt.FocusReason.MouseFocusReason)
                 self._selected.clear()
                 self._apply_selection()
-                self.targets_changed.emit()
+                self.targets_changed.emit(None)
             super().mousePressEvent(event)
         finally:
             self._selecting_for_menu = False
@@ -405,6 +406,16 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self, keys: set[object], *, include_filtered: bool = False
     ) -> dict[object, bool]:
         """親から順にたどり、指定行とその配下の有効行を重複なく返す。"""
+        # コントローラー1件の追加・解除には配下の探索も並べ替えも必要ない
+        if len(keys) == 1:
+            key = next(iter(keys))
+            if not isinstance(key, Group):
+                row = self._rows.get(key)
+                if row is None or row.isDisabled():
+                    return {}
+                if not include_filtered and not self._in_search(key):
+                    return {}
+                return {key: True}
         result: dict[object, bool] = {}
         for parent, key in self._layout:
             if key in keys or parent in result:
@@ -452,7 +463,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         # 以前の部分選択や検索で隠れた選択を引き継がず、配下は自動選択にする
         self._selected = self._branches(roots)
         self._apply_selection()
-        self.targets_changed.emit()
+        self.targets_changed.emit(None)
         if self.selected_controllers():
             self.selection_requested.emit()
 
@@ -502,7 +513,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
         # 空グループの選択と、最後の有効な行を明示的に外す操作を区別する
         self._changed_on_click = True
-        self.targets_changed.emit()
+        self.targets_changed.emit(None)
         if not self._selecting_for_menu:
             cleared = toggle and any(
                 not isinstance(key, Group) for key in removed
@@ -522,7 +533,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         else:
             # 1件だけが表示されている状態の再クリックも新しい選択として扱う
             self._commit_search_selection()
-        self.targets_changed.emit()
+        self.targets_changed.emit(None)
         if self.selected_controllers():
             self.selection_requested.emit()
 
@@ -766,62 +777,30 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         finally:
             self.blockSignals(blocked)
 
+    def matches_hierarchy(self, query: ControllerQuery) -> bool:
+        """表示中の階層が、今回照合したリグとその編集結果に対応するか返す。"""
+        return query.revision is self._revision
+
     def sync(
-        self, editor: Editor, *, edited: bool = False, merged: bool = False
+        self,
+        editor: Editor,
+        *,
+        edited: bool = False,
+        merged: bool = False,
+        selection_only: bool = False,
     ) -> None:
-        """所属と表示名を更新し、統合では移動元の選択を残る行に引き継ぐ。"""
+        """階層と選択を同期し、この更新で照合した登録を形状欄にも渡す。"""
         self._editor = editor
-        rows = editor.tree_rows()
-        layout = tuple((parent, _key(entry)) for parent, entry in rows)
+        query = editor.controller_query()
         blocked = self.blockSignals(True)
         try:
-            rebuilt = (
-                self._namespace != editor.namespace or layout != self._layout
-            )
-            if rebuilt:
-                # 登録や移動が成立したときだけ、変更前後の表示範囲で選択を確定する
-                if edited:
-                    self._commit_search_selection()
-                # 統合で選択中の親が消えた枝だけ、最上位に残った選択行を直接選択にする
-                if merged:
-                    for parent, key in layout:
-                        if (
-                            key in self._selected
-                            and parent not in self._selected
-                        ):
-                            self._selected[key] = True
-                self._layout = layout
-                self._rebuild(rows, editor.namespace)
-                if edited:
-                    self._commit_search_selection()
-            else:
-                changed = False
-                for _, entry in rows:
-                    row = self._rows[_key(entry)]
-                    if row.entry != entry or row.text(0) != entry.name:
-                        changed = True
-                        row.update_entry(entry)
-                        if row.isDisabled() and not self.is_searching:
-                            self._selected.pop(_key(entry), None)
-                if changed and self.is_searching:
-                    self._filter_rows(restart=False)
+            # Pythonから直接登録やグループの編集を行った場合も構成を先に反映する
+            if not selection_only or not self.matches_hierarchy(query):
+                self._sync_rows(editor, query, edited=edited, merged=merged)
+                self._revision = query.revision
 
-            self.appearance.sync(
-                editor,
-                (
-                    entry
-                    for _, entry in rows
-                    if isinstance(entry, ControllerEntry)
-                ),
-                rebuilt=rebuilt,
-            )
-            # グループ整理中は同じMaya選択の再通知でグループ行を選び直さない
-            by_name = {
-                entry.name: entry.key
-                for _, entry in rows
-                if isinstance(entry, ControllerEntry) and entry.exists
-            }
-            active = tuple(by_name[name] for name in editor.selected_names())
+            # 同じ選択の再通知ではグループや部分選択を維持する
+            active = query.selected_keys()
             if active and active != self._maya_selection:
                 matched = tuple(key for key in active if self._in_search(key))
                 if matched:
@@ -829,7 +808,50 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self._maya_selection = active
         finally:
             self.blockSignals(blocked)
-        self.targets_changed.emit()
+        self.targets_changed.emit(query)
+
+    def _sync_rows(
+        self,
+        editor: Editor,
+        query: ControllerQuery,
+        *,
+        edited: bool,
+        merged: bool,
+    ) -> None:
+        """所属・名前・欠損と色見本の監視を更新し、統合先へ選択を引き継ぐ。"""
+        rows = query.tree_rows()
+        layout = tuple((parent, _key(entry)) for parent, entry in rows)
+        rebuilt = self._namespace != editor.namespace or layout != self._layout
+        if rebuilt:
+            # 登録や移動が成立したときだけ、変更前後の表示範囲で選択を確定する
+            if edited:
+                self._commit_search_selection()
+            # 統合で選択中の親が消えた枝だけ、最上位に残った選択行を直接選択にする
+            if merged:
+                for parent, key in layout:
+                    if key in self._selected and parent not in self._selected:
+                        self._selected[key] = True
+            self._layout = layout
+            self._rebuild(rows, editor.namespace)
+            if edited:
+                self._commit_search_selection()
+        else:
+            changed = False
+            for _, entry in rows:
+                row = self._rows[_key(entry)]
+                if row.entry != entry or row.text(0) != entry.name:
+                    changed = True
+                    row.update_entry(entry)
+                    if row.isDisabled() and not self.is_searching:
+                        self._selected.pop(_key(entry), None)
+            if changed and self.is_searching:
+                self._filter_rows(restart=False)
+
+        self.appearance.sync(
+            query,
+            (entry for _, entry in rows if isinstance(entry, ControllerEntry)),
+            rebuilt=rebuilt,
+        )
 
     def _select_controllers(self, keys: tuple[object, ...]) -> None:
         """Mayaの選択を取り込み、行を表示する場合だけ選択先まで移動する。"""
@@ -862,7 +884,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
                 self._refilter_groups()
             self._selected = self._branches({group})
             self._apply_selection()
-            self.targets_changed.emit()
+            self.targets_changed.emit(None)
         self._reveal(row)
         self.setCurrentItem(
             row, 0, qt.QItemSelectionModel.SelectionFlag.NoUpdate
@@ -883,7 +905,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
             self._commit_search_selection()
             self._refilter_groups()
             self._commit_search_selection()
-            self.targets_changed.emit()
+            self.targets_changed.emit(None)
 
     def _refilter_groups(self) -> None:
         """名前入力に伴う表示変更をツリーからの選択操作として扱わない。"""
@@ -898,6 +920,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.cancel_reorder()
         self.appearance.clear()
         self._editor = None
+        self._revision = None
         self._namespace = ":"
         self._views.clear()
         self._matches.clear()

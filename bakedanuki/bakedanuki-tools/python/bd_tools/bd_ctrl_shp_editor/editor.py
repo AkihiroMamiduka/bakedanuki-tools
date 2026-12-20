@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import cast
 
 from maya.api import OpenMaya as om
@@ -23,7 +25,7 @@ from ._hierarchy import (
 )
 from ._search import SearchTarget, matching_items
 
-__all__ = ["ControllerEntry", "Editor", "Group"]
+__all__ = ["ControllerEntry", "ControllerQuery", "Editor", "Group"]
 
 
 def _namespace_of(name: str) -> str:
@@ -56,6 +58,30 @@ def _selected_transforms() -> Iterator[om.MObject]:
             node = _transform(path)
             if node is not None:
                 yield node
+
+
+@dataclass(frozen=True, slots=True)
+class ControllerQuery:
+    """1回の表示更新で照合済みの登録を共有する。次の操作には持ち越さない。"""
+
+    revision: object
+    tree_rows: Callable[
+        [], tuple[tuple[Group | None, Group | ControllerEntry], ...]
+    ]
+    selected_keys: Callable[[], tuple[object, ...]]
+    _nodes: Callable[[tuple[str, ...]], tuple[om.MObject, ...]]
+
+    def shape_states(self, *names: str) -> tuple[ctrl_shp.ShapeState, ...]:
+        """ツリーの行と形状欄に表示するシェイプを照会する。"""
+        return ctrl_shp.shape_states(*self._nodes(names))
+
+    def preview_shape(
+        self, *names: str, shape_type: str | None
+    ) -> ctrl_shp.ShapePreview:
+        """同じ登録から、候補の可否と変更できない理由を照会する。"""
+        return ctrl_shp.preview_shape(
+            *self._nodes(names), shape_type=shape_type
+        )
 
 
 class Editor:
@@ -133,6 +159,8 @@ class Editor:
             if old != new:
                 outgoing[old].add(entry)
                 incoming[new].append(entry)
+            else:
+                self._trees[old].mark_changed()
             entry.name = name
 
         # 名前空間をまたぐ変更だけをまとめ、元のリグでの所属をUndo用に保つ
@@ -155,8 +183,25 @@ class Editor:
                 replacement = _transform(entry.name)
                 if replacement is not None:
                     self._handles[entry] = om.MObjectHandle(replacement)
+                    self._tree.mark_changed()
             current[entry.name] = entry
         return current
+
+    def controller_query(self) -> ControllerQuery:
+        """ツリー・選択・形状の照会を1回の登録照合にまとめる。"""
+        current = self._registered()
+
+        @lru_cache(maxsize=1)
+        def nodes(names: tuple[str, ...]) -> tuple[om.MObject, ...]:
+            """形状表示と各候補で同じ短名の並びを一度だけ実体へ変換する。"""
+            return tuple(self._target_nodes(names, current))
+
+        return ControllerQuery(
+            self._tree.revision,
+            lambda: tuple(self._iter_rows(None, current)),
+            lambda: tuple(row.key for row in self._selected(current)),
+            nodes,
+        )
 
     def _snapshot(self, entry: Registration) -> ControllerEntry:
         """ツリー上の登録を公開用の短名と存在状態に変換する。"""
@@ -189,10 +234,9 @@ class Editor:
         )
 
     def _iter_rows(
-        self, parent: Group | None
+        self, parent: Group | None, current: dict[str, Registration]
     ) -> Iterator[tuple[Group | None, Group | ControllerEntry]]:
-        """シーンを一度照合し、指定した親の子孫を親から順にたどる。"""
-        current = self._registered()
+        """照合済みの登録から、指定した親の子孫を親から順にたどる。"""
         stack: list[tuple[Group | None, Group | ControllerEntry]] = [
             (parent, row) for row in reversed(self._children(parent, current))
         ]
@@ -207,7 +251,7 @@ class Editor:
         self,
     ) -> tuple[tuple[Group | None, Group | ControllerEntry], ...]:
         """シーンを一度照合し、直上の親と項目の組をツリー順に返す。"""
-        return tuple(self._iter_rows(None))
+        return tuple(self._iter_rows(None, self._registered()))
 
     def search_controllers(
         self,
@@ -226,7 +270,7 @@ class Editor:
         `include_missing=True`で欠損した登録も返す。
         """
         matches = matching_items(
-            self._iter_rows(parent),
+            self._iter_rows(parent, self._registered()),
             query,
             target=target,
             include_missing=include_missing,
@@ -244,7 +288,7 @@ class Editor:
         空欄は範囲内の全グループに一致する。
         """
         matches = matching_items(
-            self._iter_rows(parent), query, target="group"
+            self._iter_rows(parent, self._registered()), query, target="group"
         )
         return tuple(row for row in matches if isinstance(row, Group))
 
@@ -399,11 +443,11 @@ class Editor:
             self._tree.ungroup(groups)
 
     def _targets(
-        self, items: tuple[str | Group, ...]
+        self, items: tuple[str | Group, ...], current: dict[str, Registration]
     ) -> Iterator[Registration]:
         """個別指定とグループ配下を展開し、有効な登録を最初の出現順に返す。"""
         seen: set[Registration] = set()
-        for item in self._resolve(items, self._registered()):
+        for item in self._resolve(items, current):
             rows = (
                 self._tree.registrations(item)
                 if isinstance(item, Group)
@@ -415,16 +459,21 @@ class Editor:
                     yield row
 
     def _target_nodes(
-        self, items: tuple[str | Group, ...]
+        self,
+        items: tuple[str | Group, ...],
+        current: dict[str, Registration] | None = None,
     ) -> Iterator[om.MObject]:
-        """Mayaの現在の名前空間に左右されないよう登録先の実体を順に返す。"""
-        for row in self._targets(items):
+        """表示更新内だけ照合結果を共有し、独立した照会や編集では毎回取り直す。"""
+        if current is None:
+            current = self._registered()
+        for row in self._targets(items, current):
             yield cast(om.MObject, self._handles[row].object())
 
     def controller_names(self, *items: str | Group) -> tuple[str, ...]:
         """Mayaの選択を変更せずに指定項目の編集対象を短名で取得する。"""
         return tuple(
-            row.name.rpartition(":")[2] for row in self._targets(items)
+            row.name.rpartition(":")[2]
+            for row in self._targets(items, self._registered())
         )
 
     def shape_states(
@@ -629,24 +678,35 @@ class Editor:
             *self._target_nodes(items), names=names, groups=groups
         )
 
+    def _selected(
+        self, current: dict[str, Registration]
+    ) -> Iterator[Registration]:
+        """Maya選択から、照合済みの登録と実体が一致するものだけを返す。"""
+        for node in _selected_transforms():
+            entry = current.get(_absolute_name(node))
+            if entry is not None and self._handles[entry].object() == node:
+                yield entry
+
     def selected_names(self) -> tuple[str, ...]:
         """Maya選択と対象リグの登録の共通部分を選択順で返す。"""
-        current = self._registered()
-        selected: list[str] = []
-        for node in _selected_transforms():
-            name = _absolute_name(node)
-            entry = current.get(name)
-            if entry is not None and self._handles[entry].object() == node:
-                selected.append(name.rpartition(":")[2])
-        return tuple(selected)
+        return tuple(
+            row.name.rpartition(":")[2]
+            for row in self._selected(self._registered())
+        )
 
     def select_controllers(self, *items: str | Group) -> None:
         """有効な指定項目でMayaの選択を置き換える。空なら選択を解除する。"""
+        self.select_with_paths(*items)
+
+    def select_with_paths(self, *items: str | Group) -> tuple[str, ...]:
+        """選択を反映し、他の選択通知との照合用にMayaへ渡したパスを返す。"""
         selection = om.MSelectionList()
         for node in self._target_nodes(items):
             selection.add(om.MDagPath.getAPathTo(node))
 
         # 行の選択変更とクリックが続いても同じ操作をUndoに重複させない
         active = om.MGlobal.getActiveSelectionList()
-        if selection.getSelectionStrings() != active.getSelectionStrings():
+        requested = tuple(selection.getSelectionStrings())
+        if requested != tuple(active.getSelectionStrings()):
             om.MGlobal.selectCommand(selection)
+        return requested

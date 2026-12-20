@@ -6,6 +6,7 @@ from typing import Literal, assert_type
 from bd_tools import bd_ctrl_shp_editor
 from bd_tools.bd_ctrl_shp_editor import (
     ControllerEntry,
+    ControllerQuery,
     CtrlShpEditorWindow,
     Editor,
     Group,
@@ -49,6 +50,14 @@ assert_type(
 assert_type(editor.entries(), tuple[ControllerEntry, ...])
 assert_type(editor.entries()[0].name, str)
 assert_type(editor.entries()[0].exists, bool)
+query = editor.controller_query()
+assert_type(query, ControllerQuery)
+assert_type(query.selected_keys(), tuple[object, ...])
+assert_type(
+    query.tree_rows(), tuple[tuple[Group | None, Group | ControllerEntry], ...]
+)
+assert_type(query.shape_states("arm"), tuple[ctrl_shp.ShapeState, ...])
+assert_type(query.preview_shape("arm", shape_type=None), ctrl_shp.ShapePreview)
 assert_type(editor.entries()[0].key, object)
 assert_type(editor.controller_names(group, "arm"), tuple[str, ...])
 states = editor.shape_states("hand", group)
@@ -132,6 +141,7 @@ for target in targets:
     )
 assert_type(editor.search_groups("arm", parent=group), tuple[Group, ...])
 assert_type(editor.select_controllers(group, "arm"), None)
+assert_type(editor.select_with_paths(group, "arm"), tuple[str, ...])
 assert_type(editor.selected_names(), tuple[str, ...])
 assert_type(editor.rename_group(group, "L"), None)
 assert_type(editor.move_items("arm", parent=group, index=0), None)

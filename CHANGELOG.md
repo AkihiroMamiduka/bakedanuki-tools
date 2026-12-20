@@ -9,6 +9,8 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`で選択だけを変更したとき、ツリーの全行と色見本の照合を省き、
+  画面更新ごとに登録情報を一度だけ取得するようにしました。操作や設定、シーンの移行は不要です。
 - `bdCtrlShpEditor`で別のCubeを選択したとき、属性行の再利用判定と入力元の切り替えを
   まとめました。`MayaAttributeRow.try_set_binding()` を含む `bakedanuki-util` と
   組み合わせてください。シーンや個人設定の移行は不要です。
@@ -274,6 +276,9 @@
 
 ### Added
 
+- `bdCtrlShpEditor`の`Editor.controller_query()`を追加しました。同じ表示更新で
+  ツリー・選択・形状・変更可否をまとめて照会できます。選択時に要求したパスも取得できる
+  `Editor.select_with_paths()` を追加しました。既存のPython APIはそのまま利用できます。
 - `bdChannelBox`の値編集モードで[属性名からのドラッグ編集](bakedanuki/bakedanuki-tools/docs/help/tool/bd-channel-box/index.md#属性名をドラッグして値を変える)と
   右クリックの「正負を反転する」に対応しました。左の横ドラッグで数値・真偽値・列挙を、
   中ドラッグで数値の倍率を変更できます。工程4-7-9以降の`bakedanuki-util`が必要です。

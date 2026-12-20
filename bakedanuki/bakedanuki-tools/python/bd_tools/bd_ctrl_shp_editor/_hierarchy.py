@@ -76,6 +76,7 @@ class Group:
         """所属先で名前を検証し、同じグループのまま改名する。"""
         self._owner.check_rename(self, name)
         self._name = name
+        self._owner.mark_changed()
 
 
 @dataclass(eq=False, slots=True)
@@ -204,11 +205,17 @@ class Hierarchy:
         """最上位だけを用意する。"""
         self._children: _Children = {None: []}
         self._group_parents: dict[Group, Group | None] = {}
+        self.revision = object()
+
+    def mark_changed(self) -> None:
+        """Pythonから直接行った編集も含め、表示中の階層と区別する。"""
+        self.revision = object()
 
     def _replace_groups(self, updated: _Children) -> None:
         """検証済みの階層と、ロングネーム取得用の親の対応を同時に更新する。"""
         self._children = updated
         self._group_parents = _index_group_parents(updated)
+        self.mark_changed()
 
     def validate(self, group: object) -> None:
         """他のリグや解除済みのグループを使った操作を拒否する。"""
@@ -233,6 +240,7 @@ class Hierarchy:
         if parent is not None:
             self.validate(parent)
         self._children[parent].extend(entries)
+        self.mark_changed()
 
     def _without(self, removed: set[_Item]) -> _Children:
         """一括操作の検証用に、対象項目を取り外した仮の並びを返す。"""
@@ -244,6 +252,7 @@ class Hierarchy:
     def remove(self, entries: Iterable[Registration]) -> None:
         """グループを残したまま指定された登録を外す。"""
         self._children = self._without(set(entries))
+        self.mark_changed()
 
     def detach(self, entries: set[Registration]) -> None:
         """別リグに移る登録の元の位置を、一括改名で順番がずれる前に記録する。"""
@@ -312,6 +321,7 @@ class Hierarchy:
         self._children[parent].append(group)
         self._children[group] = []
         self._group_parents[group] = parent
+        self.mark_changed()
         return group
 
     def _parents(self) -> dict[_Item, Group | None]:
