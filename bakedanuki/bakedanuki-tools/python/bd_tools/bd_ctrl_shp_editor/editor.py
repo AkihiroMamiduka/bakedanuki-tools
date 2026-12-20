@@ -69,19 +69,17 @@ class ControllerQuery:
         [], tuple[tuple[Group | None, Group | ControllerEntry], ...]
     ]
     selected_keys: Callable[[], tuple[object, ...]]
-    _nodes: Callable[[tuple[str, ...]], tuple[om.MObject, ...]]
+    _shapes: Callable[[tuple[str, ...]], ctrl_shp.ShapeQuery]
 
     def shape_states(self, *names: str) -> tuple[ctrl_shp.ShapeState, ...]:
         """ツリーの行と形状欄に表示するシェイプを照会する。"""
-        return ctrl_shp.shape_states(*self._nodes(names))
+        return self._shapes(names).states
 
     def preview_shape(
         self, *names: str, shape_type: str | None
     ) -> ctrl_shp.ShapePreview:
-        """同じ登録から、候補の可否と変更できない理由を照会する。"""
-        return ctrl_shp.preview_shape(
-            *self._nodes(names), shape_type=shape_type
-        )
+        """表示した形状から、候補の可否と変更できない理由を照会する。"""
+        return self._shapes(names).preview_shape(shape_type=shape_type)
 
 
 class Editor:
@@ -192,15 +190,15 @@ class Editor:
         current = self._registered()
 
         @lru_cache(maxsize=1)
-        def nodes(names: tuple[str, ...]) -> tuple[om.MObject, ...]:
-            """形状表示と各候補で同じ短名の並びを一度だけ実体へ変換する。"""
-            return tuple(self._target_nodes(names, current))
+        def shapes(names: tuple[str, ...]) -> ctrl_shp.ShapeQuery:
+            """同じ順の対象を表示する間だけ、形状と各候補で親直下の照会を共有する。"""
+            return ctrl_shp.ShapeQuery(*self._target_nodes(names, current))
 
         return ControllerQuery(
             self._tree.revision,
             lambda: tuple(self._iter_rows(None, current)),
             lambda: tuple(row.key for row in self._selected(current)),
-            nodes,
+            shapes,
         )
 
     def _snapshot(self, entry: Registration) -> ControllerEntry:

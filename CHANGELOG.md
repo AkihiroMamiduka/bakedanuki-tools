@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`の形状欄で、現在の形状と各候補の変更可否を調べる際に親直下の照会を
+  1回にまとめました。`bd_util.maya.ctrl_shp.ShapeQuery` を含む `bakedanuki-util` と
+  組み合わせてください。シーンや個人設定の移行は不要です。
 - `bdCtrlShpEditor`で選択だけを変更したとき、ツリーの全行と色見本の照合を省き、
   画面更新ごとに登録情報を一度だけ取得するようにしました。操作や設定、シーンの移行は不要です。
 - `bdCtrlShpEditor`で別のCubeを選択したとき、属性行の再利用判定と入力元の切り替えを

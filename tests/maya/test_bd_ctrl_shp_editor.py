@@ -26,6 +26,7 @@ from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
 from bd_tools.bd_ctrl_shp_editor.editor import ControllerQuery
 from bd_util.maya import ctrl_shp
+from bd_util.maya.ctrl_shp import inspection
 from bd_util.maya.ui import (
     MayaAttributeBinding,
     MayaAttributeRow,
@@ -1398,6 +1399,53 @@ def test_selection_refresh_shares_registration_lookup(
         lookup.assert_called_once()
 
 
+def test_selection_refresh_shares_shape_inspection(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """形状表示と候補の可否を合わせ、親の直下を更新ごとに一度だけ調べる。"""
+    window.editor.add_controllers("arm", "hand")
+    window.editor.set_shape("arm", shape_type="Cube")
+    window.refresh()
+    _events()
+    combo = window.shape_combo
+    seen: list[str] = []
+    inspect = cast(
+        Callable[..., ctrl_shp.ShapeState], getattr(inspection, "_inspect")
+    )
+
+    def record(*args: object, **kwargs: object) -> ctrl_shp.ShapeState:
+        """実際に直下を調べた親を照会順に記録する。"""
+        state = inspect(*args, **kwargs)
+        seen.append(state.controller_name)
+        return state
+
+    # 混在時は作成と削除の両方を判定しても、各親の照会は1回で済む
+    monkeypatch.setattr(inspection, "_inspect", record)
+    for names, label in (
+        (("arm",), "Cube"),
+        (("hand",), "None"),
+        (("hand", "arm"), "Mixed"),
+    ):
+        seen.clear()
+        cmds.select(*names, replace=True)
+        _events()
+        _assert_synced(window, *names)
+        assert tuple(seen) == names
+        assert (combo.currentText() or combo.placeholderText()) == label
+        assert combo.isEnabled()
+
+    # 同じ選択を再表示すると、ロックされた親への作成だけが禁止される
+    cmds.lockNode("hand", lock=True)
+    seen.clear()
+    window.refresh()
+    assert seen == ["hand", "arm"]
+    assert combo.isEnabled() and combo.placeholderText() == "Mixed"
+    enabled = qt.Qt.ItemFlag.ItemIsEnabled
+    assert combo.model().index(0, 0).flags() & enabled
+    assert not combo.model().index(1, 0).flags() & enabled
+    assert "hand" in combo.toolTip() and "ロック" in combo.toolTip()
+
+
 def test_selection_refresh_tracks_direct_hierarchy_edits(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -1889,6 +1937,31 @@ def test_shape_combo_restores_display_when_parent_locked(
     assert cmds.ls(long=True) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _assert_synced(window, "arm", "hand")
+
+
+def test_shape_combo_rechecks_replaced_body_before_delete(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """表示後に同名の未対応型へ差し替えた場合、全件の削除を中止する。"""
+    _select_cubes(window)
+    combo = window.shape_combo
+    assert combo.currentText() == "Cube" and combo.isEnabled()
+    cmds.delete("handBDMainShape")
+    cmds.createNode(
+        "bdCtrlShp_Sphere",
+        name="handBDMainShape",
+        parent="hand",
+        skipSelect=True,
+    )
+
+    # 変更通知を処理する前に、表示時には可能だった削除を確定する
+    before = cmds.ls("armBDMainShape", "handBDMainShape", uuid=True)
+    cmds.flushUndo()
+    _activate_shape(window, 0)
+    assert cmds.ls("armBDMainShape", "handBDMainShape", uuid=True) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert not combo.isEnabled() and combo.placeholderText() == "Mixed"
+    assert "Sphere" in combo.toolTip()
 
 
 def test_shape_combo_restricts_only_unavailable_change(
