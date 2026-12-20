@@ -23,7 +23,7 @@ def test_channel_selection_profile() -> None:
 
     nodes = [cmds.createNode("transform") for _ in range(3)]
     meter = Recorder(flush, samples=1, split_selection=True)
-    original = controller.selected_node_names
+    original = controller.inspect_node_selection
     try:
         with meter.profile(editor=False):
             panel = widget.ChannelBoxWidget()
@@ -46,7 +46,7 @@ def test_channel_selection_profile() -> None:
                 flush()
     finally:
         cmds.delete(*nodes)
-    assert controller.selected_node_names is original
+    assert controller.inspect_node_selection is original
 
     # 選択通知で旧行を破棄し、タイマーで行を再構築するときにも破棄処理を通る
     parts = cast(
@@ -57,5 +57,5 @@ def test_channel_selection_profile() -> None:
     assert calls["events.ChannelBoxController._refresh_pending"] == [1]
     assert calls["select.ChannelBoxController._dispose_rows"] == [1]
     assert calls["events.ChannelBoxController._dispose_rows"] == [1]
-    assert calls["events.controller.selected_node_names"] == [1]
-    assert calls["select.controller.selected_node_names"] == [0]
+    assert calls["events.controller.inspect_node_selection"] == [1]
+    assert calls["select.controller.inspect_node_selection"] == [0]

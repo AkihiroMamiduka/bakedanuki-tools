@@ -182,18 +182,24 @@ class Recorder:
                 from bd_tools.bd_channel_box.table import ChannelTableView
 
                 # ウィンドウ生成時に登録される選択通知とタイマーの両方を追う
+                # 工程4-10-1までは名前を取得した後、実体と経路を解決していた
                 watch(
                     controller,
-                    "selected_node_names",
+                    (
+                        "inspect_node_selection"
+                        if hasattr(controller, "inspect_node_selection")
+                        else "selected_node_names"
+                    ),
                     "inspect_scalar_attributes",
                 )
+                for name in ("_node_object", "_selected_dag_path"):
+                    if hasattr(controller.ChannelBoxController, name):
+                        watch(controller.ChannelBoxController, name)
                 watch(
                     controller.ChannelBoxController,
                     "_on_selection_changed",
                     "_refresh_pending",
                     "_dispose_rows",
-                    "_node_object",
-                    "_selected_dag_path",
                     "_watch_nodes",
                     "_create_rows",
                     "_read_row_structure",

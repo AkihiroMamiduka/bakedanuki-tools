@@ -20,10 +20,10 @@ from bd_util.maya.node.inspection import (
     ScalarAttributeKind,
     ScalarAttributeTypeInfo,
     filter_scalar_attribute_paths,
+    inspect_node_selection,
     inspect_scalar_attributes,
     inspect_scalar_attribute_types,
     matches_scalar_attribute_display_filter,
-    selected_node_names,
 )
 from bd_util.maya.mpx_cmd.round_transform import (
     round_joint_orient,
@@ -779,10 +779,9 @@ class ChannelBoxController(qt.QObject):
     def _watch_nodes(self) -> None:
         """表示中の基準ノードの名前と属性構成を監視する。"""
         self._unwatch_nodes()
-        name = self.representative_node_name
-        if name is None:
+        if not self._node_handles:
             return
-        node = self._node_object(name)
+        node = self._node_handles[-1].object()
         nodes = self._nodes = MayaCallbackRegistry(self)
         nodes.register(
             om.MNodeMessage.addAttributeChangedCallback(
@@ -819,34 +818,39 @@ class ChannelBoxController(qt.QObject):
             return
         self._filter_refresh_pending = False
         try:
-            names = selected_node_names()
+            selection = inspect_node_selection()
+            names = selection.names
+            handles = selection.handles
+            paths = selection.dag_paths
             if self._mode == "custom_filter_setup":
-                # 型別定義の見本だけを保持し、他ノードの属性・識別情報は取得しない
-                names = names[-1:]
+                # 型別定義の見本だけを保持し、他ノードの属性・UUIDは取得しない
+                names, handles, paths = names[-1:], handles[-1:], paths[-1:]
             self.selection_limit_exceeded = False
             attributes = tuple(
                 inspect_scalar_attributes(n) for n in names[-1:]
             )
             if self._undo_refresh_pending and self._can_reuse_rows(
-                names, attributes
+                names, handles, attributes
             ):
                 # 値・編集可否の最終同期は、各BindingのUndo通知へ委譲する
                 self._undo_refresh_pending = False
                 return
             self._dispose_rows()
-            if self._events is not events:
+            if self._events is not events or self._timer.isActive():
                 return
-            self.node_names = names
+            # 入力終了の通知で対象が消えた場合は、同名の別ノードへ接続しない
+            if not all(h.isValid() and h.isAlive() for h in handles):
+                self._timer.start(0)
+                return
+
+            # UUIDと監視には選択時の実体を使い、編集時の再検証には経路も残す
             self.node_ids = tuple(
-                om.MFnDependencyNode(self._node_object(name)).uuid().asString()
-                for name in names
+                om.MFnDependencyNode(handle.object()).uuid().asString()
+                for handle in handles
             )
-            self._node_handles = tuple(
-                om.MObjectHandle(self._node_object(name)) for name in names
-            )
-            self._node_paths = tuple(
-                self._selected_dag_path(name) for name in names
-            )
+            self.node_names = names
+            self._node_handles = handles
+            self._node_paths = paths
             self._watch_nodes()
             # 同時に作る表示用Bindingの固定通知だけを共有し、対象と検証は分離する
             with (
@@ -895,6 +899,7 @@ class ChannelBoxController(qt.QObject):
     def _can_reuse_rows(
         self,
         names: tuple[str, ...],
+        handles: tuple[om.MObjectHandle, ...],
         attributes: tuple[tuple[ScalarAttributeInfo, ...], ...],
     ) -> bool:
         """同名の別実体や破棄済みBindingを除き、表示構成の一致を確認する。"""
@@ -902,11 +907,11 @@ class ChannelBoxController(qt.QObject):
             return False
         if len(names) != len(self._node_handles):
             return False
-        for name, handle in zip(names, self._node_handles, strict=True):
+        for current, handle in zip(handles, self._node_handles, strict=True):
             if (
                 not handle.isValid()
                 or not handle.isAlive()
-                or self._node_object(name) != handle.object()
+                or current.object() != handle.object()
             ):
                 return False
         for row in self.rows:
@@ -1219,22 +1224,6 @@ class ChannelBoxController(qt.QObject):
         rows, self.rows = self.rows, ()
         for row in rows:
             self._dispose_row(row)
-
-    @staticmethod
-    def _node_object(name: str) -> om.MObject:
-        """改名に依存しない選択識別子を取得するためnodeを解決する。"""
-        selection = om.MSelectionList()
-        selection.add(name)
-        return selection.getDependNode(0)
-
-    @staticmethod
-    def _selected_dag_path(name: str) -> om.MDagPath | None:
-        """DAG instanceの選択pathを改名へ追従する実体参照として保持する。"""
-        selection = om.MSelectionList()
-        selection.add(name)
-        if not selection.getDependNode(0).hasFn(om.MFn.kDagNode):
-            return None
-        return selection.getDagPath(0)
 
     def _invalidate_bulk_value_cache(self, *_args: object) -> None:
         """構成変更のcallback内では破棄せず、次の入力で旧対象を拒否する。"""

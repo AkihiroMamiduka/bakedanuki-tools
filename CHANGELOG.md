@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdChannelBox` の複数選択時に、UUIDの取得や監視のために同じ名前からノードを
+  解決し直す処理を省きました。`bd_util.maya.node.inspection.inspect_node_selection()` を含む
+  `bakedanuki-util` と組み合わせてください。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` で、Partを閉じたときやOFFにしたとき、Draw Overrideを閉じたときは
   表示方式の監視も休止し、再表示時に最新の設定を読み込みます。描画方式はDrawとTemplateの
   両方を閉じたときに監視を休止します。設定やシーンの移行は不要です。

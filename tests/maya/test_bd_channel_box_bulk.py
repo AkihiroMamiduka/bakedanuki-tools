@@ -1724,32 +1724,50 @@ def test_secondary_range_violation_rejects_the_whole_multirow_edit(
 def test_renamed_secondary_node_remains_an_edit_target(
     editor: ChannelBoxWidget,
 ) -> None:
-    """常時監視しない後続ノードが改名されても、現在の同じ対象へ適用する。"""
+    """非基準ノードの旧名が再利用されても、選択時の実体だけへ適用する。"""
+    selected_ids = editor.controller.node_ids
     renamed = cmds.rename("bulkOther", "bulkRenamed")
+    other = cmds.createNode("transform", name="bulkOther", skipSelect=True)
+    cmds.addAttr(other, longName="free", attributeType="double", keyable=True)
     _events()
     assert editor.controller.apply_numeric_values(_keys(editor, "free"), 7)
+    assert editor.controller.node_ids == selected_ids
     assert cmds.getAttr(renamed + ".free") == 7
     assert cmds.getAttr("bulkReference.free") == 7
+    assert cmds.getAttr(other + ".free") == 0
 
 
 def test_selected_instance_path_survives_operations_and_parent_rename(
     editor: ChannelBoxWidget,
 ) -> None:
-    """同じDAG実体の先頭pathへ置き換えず、選択したinstance経路を保つ。"""
+    """非DAGと複数のinstanceを混ぜても、実体ごとの初出順と経路を保つ。"""
     first_parent = cmds.createNode("transform", name="bulkFirstParent")
     second_parent = cmds.createNode("transform", name="bulkSecondParent")
     cmds.parent("bulkOther", first_parent)
     cmds.parent("|bulkFirstParent|bulkOther", second_parent, addObject=True)
+    dg = cmds.createNode("network", name="bulkNetwork")
+    cmds.addAttr(dg, longName="free", attributeType="double", keyable=True)
+
+    # 同じ実体の別経路を最後に加えても基準はbulkReferenceのまま
     selected = "|bulkSecondParent|bulkOther"
-    cmds.select(selected, "bulkReference", replace=True)
+    expected = (dg, selected, "|bulkReference")
+    selection = om.MSelectionList()
+    for name in (*expected, "|bulkFirstParent|bulkOther"):
+        selection.add(name)
+    om.MGlobal.setActiveSelectionList(selection)
     _events()
-    assert editor.controller.node_names[0] == selected
+    assert editor.controller.node_names == expected
+    assert editor.controller.node_ids == tuple(
+        cmds.ls(name, uuid=True)[0] for name in expected
+    )
+    assert editor.controller.representative_node_name == "|bulkReference"
     assert editor.controller.apply_numeric_values(_keys(editor, "free"), 7)
-    assert editor.controller.node_names[0] == selected
+    assert editor.controller.node_names == expected
+    assert cmds.getAttr(dg + ".free") == 7
     cmds.rename(second_parent, "bulkRenamedParent")
     _events()
     assert editor.controller.apply_numeric_values(_keys(editor, "free"), 8)
-    assert editor.controller.node_names[0] == "|bulkRenamedParent|bulkOther"
+    assert editor.controller.node_names[1] == "|bulkRenamedParent|bulkOther"
     assert cmds.getAttr("|bulkFirstParent|bulkOther.free") == 8
 
 
@@ -1849,6 +1867,33 @@ def test_connected_slider_keeps_animation_and_undo_rules(
         cmds.keyframe(node + ".count", query=True, keyframeCount=True) == 2
         for node in ("bulkOther", "bulkReference")
     )
+
+
+def test_selection_changes_while_disposing_rows(
+    editor: ChannelBoxWidget,
+) -> None:
+    """入力終了中に選択が変わった場合、変更前の行を一度も再接続しない。"""
+    controller = editor.controller
+    updates: list[tuple[str, ...]] = []
+
+    def switch_target() -> None:
+        """最初の破棄通知でだけ対象を切り替える。"""
+        controller.rows_about_to_change.disconnect(switch_target)
+        cmds.select("bulkOther", replace=True)
+
+    def remember_targets() -> None:
+        """実際に画面へ渡した選択順を記録する。"""
+        updates.append(controller.node_names)
+
+    controller.rows_about_to_change.connect(switch_target)
+    controller.rows_changed.connect(remember_targets)
+    try:
+        controller.refresh()
+        _events()
+        assert updates == [("|bulkOther",)]
+        assert _row(editor, "free").row.binding.value == 1
+    finally:
+        controller.rows_changed.disconnect(remember_targets)
 
 
 def test_selection_change_discards_old_numeric_draft(
