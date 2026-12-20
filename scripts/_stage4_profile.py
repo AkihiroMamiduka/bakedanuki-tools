@@ -300,6 +300,9 @@ def _watch_binding(watch: Callable[..., None]) -> None:
         group="resolve_plug",
     )
     watch(_scalar_plug_nodes._ScalarPlugNodes, "resolve")
+    # 工程4-10-3以前の比較対象には、名前検索だけを分けた関数がない
+    if hasattr(_scalar_plug_nodes._ScalarPlugNodes, "_resolve_by_name"):
+        watch(_scalar_plug_nodes._ScalarPlugNodes, "_resolve_by_name")
     for resolver in (
         bool_plug_resolver,
         enum_plug_resolver,

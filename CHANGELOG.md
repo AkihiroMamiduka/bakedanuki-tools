@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の代表変更時に、同じ本体の監視と属性行の再接続の重複を減らしました。
+  `shared_plugs_events(share_node_callbacks=True)` に対応した `bakedanuki-util` と
+  組み合わせてください。設定やシーンの移行は不要です。
 - `bdChannelBox` の複数選択時に、UUIDの取得や監視のために同じ名前からノードを
   解決し直す処理を省きました。`bd_util.maya.node.inspection.inspect_node_selection()` を含む
   `bakedanuki-util` と組み合わせてください。設定やシーンの移行は不要です。

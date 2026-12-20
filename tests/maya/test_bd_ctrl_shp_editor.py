@@ -2483,6 +2483,72 @@ def test_shape_attributes_switch_locked_representative(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def test_shape_attributes_repeated_representative_changes(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """2件選択の代表だけを往復し、監視が増えず入力が一度だけ届くことを調べる。"""
+    cmds.createNode("transform", name="other", skipSelect=True)
+    names = ("arm", "hand", "other")
+    window.editor.add_controllers(*names)
+    window.editor.set_shape(*names, shape_type="Cube")
+    shapes = om.MSelectionList()
+    for index, name in enumerate(names):
+        shapes.add(name + "BDMainShape")
+        _set_scalar(name + "BDMainShape.offset1P", float(index + 1))
+
+    def counts() -> tuple[int, ...]:
+        """監視の分け方に依存せず、同じ選択時の各本体の登録数を比較する。"""
+        result: list[int] = []
+        for index in range(len(names)):
+            node = shapes.getDependNode(index)
+            ids = cast(om.MCallbackIdArray, om.MMessage.nodeCallbacks(node))
+            result.append(len(ids))
+        return tuple(result)
+
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    _events()
+    field = _offset_editor(window)
+    field.setSingleStep(0.25)
+    baseline = {"hand": counts()}
+    for name, value in (("other", 3), ("hand", 2)) * 2:
+        # Undoで旧代表の再読込を予約し、イベント処理の前に表示を切り替える
+        _type_attribute(field.step_spin_box, "9")
+        previous = window.selected_controllers()[-1]
+        _set_scalar(previous + "BDMainShape.offset1P", 7.0)
+        cmds.undo()
+        assert field.step_spin_box.text().startswith("9")
+        cmds.select("arm", name, replace=True)
+        window.refresh()
+        _events()
+        _assert_synced(window, "arm", name)
+        assert _offset_editor(window) is field
+        assert field.step_spin_box.isEnabled()
+        _press(field.step_spin_box, qt.Qt.Key.Key_Return)
+        assert field.singleStep() == field.step_spin_box.value() == 0.25
+        assert field.spin_box.isEnabled() and field.spin_box.value() == value
+        current = counts()
+        baseline.setdefault(name, current)
+        assert current == baseline[name]
+
+    # 旧代表の外部変更で現代表の表示を上書きせず、Stepは選択中の2件だけに適用する
+    _set_scalar("handBDMainShape.offset1P", 4.0)
+    _set_scalar("otherBDMainShape.offset1P", 8.0)
+    _events()
+    assert field.spin_box.value() == 4
+    cmds.flushUndo()
+    field.spin_box.stepBy(1)
+    _events()
+    assert cmds.getAttr("armBDMainShape.offset1P") == 1.25
+    assert cmds.getAttr("handBDMainShape.offset1P") == 4.25
+    assert cmds.getAttr("otherBDMainShape.offset1P") == 8
+    cmds.undo()
+    _events()
+    assert field.spin_box.value() == 4
+    assert cmds.getAttr("armBDMainShape.offset1P") == 1
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_shape_attributes_keep_bindings_with_same_representative(
     window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

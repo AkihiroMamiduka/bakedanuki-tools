@@ -374,7 +374,11 @@ class ShapeAttributes(qt.QScrollArea):
         }
         count = len(self.rows)
         path = new_path
-        with shared_scalar_plug_nodes(), shared_plugs_events():
+        # 同時に接続する行では、同じ本体の監視もまとめる
+        with (
+            shared_scalar_plug_nodes(),
+            shared_plugs_events(share_node_callbacks=True),
+        ):
             hidden: set[str] = set()
             off_groups: set[str] = set()
             for attr in self._binding_order:

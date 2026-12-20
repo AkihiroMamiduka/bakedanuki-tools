@@ -69,6 +69,11 @@ def test_editor_binding_profile() -> None:
             assert parts[label]["calls"] == expected, (name, label)
         assert parts["events"]["calls"] == [1]
         assert parts["ShapeAttributes._create_row"]["calls"] == [0]
+        # 全46属性を検証しつつ、同じ本体の名前検索は初回だけにする
+        assert parts["_ScalarPlugNodes.resolve"]["calls"] == expected
+        assert parts["_ScalarPlugNodes._resolve_by_name"]["calls"] == (
+            [0] if name == "same_2" else [1]
+        )
         # 監視やシグナルの本数は今後の改善に備えて固定しない
         for label in (
             "MayaCallbackRegistry.register",
