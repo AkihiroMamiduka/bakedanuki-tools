@@ -1,5 +1,5 @@
 # coding: utf-8
-"""工程4-9の計測区間とstandalone専用の処理別計測。"""
+"""第4段階の操作時間と、専用プロセスでの処理別計測。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from functools import wraps
+import gc
 from statistics import median
 from time import perf_counter_ns
 from typing import TypeVar
@@ -45,7 +46,13 @@ def _summary(readings: list[_Reading], names: set[str]) -> dict[str, object]:
 class Recorder:
     """操作と直後のイベント処理を記録し、結果照合やUndoは区間から外す。"""
 
-    def __init__(self, flush: Callable[[], None], samples: int) -> None:
+    def __init__(
+        self,
+        flush: Callable[[], None],
+        samples: int,
+        *,
+        split_selection: bool = False,
+    ) -> None:
         """ツールごとに試行を分け、初回表示以外は先頭2回を除外する。"""
         self._flush = flush
         self.samples = samples
@@ -53,18 +60,54 @@ class Recorder:
         self._current: _Reading | None = None
         self._records: dict[str, list[_Reading]] = {}
         self._observed: set[str] = set()
+        self._split_selection = split_selection
+        self._phase = ""
+        self._gc_start = 0
+        if split_selection:
+            self._observed.update(("select", "events"))
+
+    def _observe_gc(self, phase: str, info: dict[str, int]) -> None:
+        """自動回収の設定を保ち、操作に重なったPythonのGCだけを世代別に測る。"""
+        reading = self._current
+        if reading is None:
+            return
+        if phase == "start":
+            self._gc_start = perf_counter_ns()
+        else:
+            elapsed = perf_counter_ns() - self._gc_start
+            key = f"{self._phase}gc.{info['generation']}"
+            self._observed.add(key)
+            reading.times[key] += elapsed
+            reading.calls[key] += 1
 
     def step(self, name: str, operation: Callable[[], _T]) -> _T:
         """イベント処理を終えた時点までを測り、失敗した試行は残さない。"""
         reading = _Reading()
-        self._current = reading
-        start = perf_counter_ns()
+        if self._split_selection:
+            self._phase = "select."
+            gc.callbacks.append(self._observe_gc)
         try:
+            start = perf_counter_ns()
+            self._current = reading
             value = operation()
+            boundary = perf_counter_ns() if self._split_selection else None
+            if boundary is not None:
+                self._phase = "events."
             self._flush()
-            reading.elapsed = perf_counter_ns() - start
+            end = perf_counter_ns()
         finally:
             self._current = None
+            if self._split_selection:
+                gc.callbacks.remove(self._observe_gc)
+            self._phase = ""
+
+        # 集計用のオブジェクト生成時に起きたGCを操作へ含めない
+        reading.elapsed = end - start
+        if boundary is not None:
+            reading.times.update(
+                select=boundary - start, events=end - boundary
+            )
+            reading.calls.update(select=1, events=1)
         self._records.setdefault(name, []).append(reading)
         return value
 
@@ -86,7 +129,10 @@ class Recorder:
         """操作区間内の呼び出しだけを集計し、戻り値と例外はそのまま渡す。"""
 
         # 最適化で全試行0回になった処理も、未計測の処理と区別する
-        self._observed.add(label)
+        if self._split_selection:
+            self._observed.update(("select." + label, "events." + label))
+        else:
+            self._observed.add(label)
 
         @wraps(original)
         def measured(*args: object, **kwargs: object) -> _T:
@@ -94,18 +140,19 @@ class Recorder:
             reading = self._current
             if reading is None:
                 return original(*args, **kwargs)
+            key = self._phase + label
             start = perf_counter_ns()
             try:
                 return original(*args, **kwargs)
             finally:
-                reading.times[label] += perf_counter_ns() - start
-                reading.calls[label] += 1
+                reading.times[key] += perf_counter_ns() - start
+                reading.calls[key] += 1
 
         return measured
 
     @contextmanager
     def profile(self, *, editor: bool, tabs: bool = False) -> Iterator[None]:
-        """専用mayapy内でのみ計測し、例外時もすべての関数を元に戻す。"""
+        """専用プロセス内で計測し、例外時もすべての関数を元に戻す。"""
         from bd_util.maya.ui.attribute_row import MayaAttributeRow
         from bd_util.maya.ui.binding._plugs_store import PlugsStore
 
@@ -117,6 +164,9 @@ class Recorder:
                 for name in names:
                     label = f"{prefix}.{name}"
                     wrapped = self._wrap(label, getattr(owner, name))
+                    # ノード解決の静的メソッドにはインスタンスを渡さない
+                    if isinstance(vars(owner).get(name), staticmethod):
+                        wrapped = staticmethod(wrapped)
                     stack.enter_context(patch.object(owner, name, wrapped))
 
             watch(MayaAttributeRow, "set_binding", "can_reuse_binding")
@@ -127,6 +177,34 @@ class Recorder:
             if hasattr(MayaAttributeRow, "discard_pending_input"):
                 watch(MayaAttributeRow, "discard_pending_input")
             watch(PlugsStore, "_register_callbacks", "dispose")
+            if self._split_selection:
+                from bd_tools.bd_channel_box import controller, widget
+                from bd_tools.bd_channel_box.table import ChannelTableView
+
+                # ウィンドウ生成時に登録される選択通知とタイマーの両方を追う
+                watch(
+                    controller,
+                    "selected_node_names",
+                    "inspect_scalar_attributes",
+                )
+                watch(
+                    controller.ChannelBoxController,
+                    "_on_selection_changed",
+                    "_refresh_pending",
+                    "_dispose_rows",
+                    "_node_object",
+                    "_selected_dag_path",
+                    "_watch_nodes",
+                    "_create_rows",
+                    "_read_row_structure",
+                )
+                watch(
+                    widget.ChannelBoxWidget,
+                    "_rebuild_rows",
+                    "_sync_node_name_editor",
+                )
+                watch(widget.AttributeRowWidget, "set_row")
+                watch(ChannelTableView, "set_rows", "paintEvent")
             if tabs:
                 watch(PlugsStore, "refresh")
             if editor:

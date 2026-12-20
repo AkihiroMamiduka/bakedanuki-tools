@@ -1,5 +1,5 @@
 # coding: utf-8
-"""専用のMaya本体で応答時間を、standaloneで処理の内訳を測る。"""
+"""専用のMaya本体とstandaloneで応答時間や処理の内訳を測る。"""
 
 from __future__ import annotations
 
@@ -53,6 +53,16 @@ def _launch() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--channel-only", action="store_true")
     mode.add_argument(
+        "--channel-selection",
+        choices=("maya", "channel"),
+        help="1,000件選択だけをツール未起動またはbdChannelBox表示中に測る",
+    )
+    parser.add_argument(
+        "--selection-detail",
+        action="store_true",
+        help="1,000件選択の通知と直後のイベント処理を区別して測る",
+    )
+    mode.add_argument(
         "--visibility",
         action="store_true",
         help="折りたたみ、Fin・Part・WideのON／OFFと描画方式による表示を計測する",
@@ -68,6 +78,8 @@ def _launch() -> int:
         help="mayapyとoffscreenのQtで各処理の時間と回数を記録する",
     )
     options = parser.parse_args()
+    if options.selection_detail and not options.channel_selection:
+        parser.error("--selection-detail には --channel-selection が必要です")
     version = options.version
     runtime = "standalone" if options.standalone else "maya"
     binary = "mayapy.exe" if options.standalone else "maya.exe"
@@ -115,6 +127,8 @@ def _launch() -> int:
         },
         "packages": list(map(str, packages)),
         "channel_only": options.channel_only,
+        "channel_selection": options.channel_selection,
+        "selection_detail": options.selection_detail,
         "visibility": options.visibility,
         "tabs": options.tabs,
     }
@@ -275,6 +289,36 @@ def _exercise(meter, nodes, spin, selected, attribute, *, panel=None):
     alternate("small_select_1", nodes[:1], nodes[1:2])
 
 
+def _exercise_selection(meter, nodes, widget=None) -> None:
+    """ツールの有無にかかわらず、同じ1,000件の選択変更だけを繰り返す。"""
+    from maya import cmds
+
+    groups = (nodes[:-1], nodes[1:])
+    values = (0.25, 0.75)
+    for group, value in zip(groups, values, strict=True):
+        cmds.setAttr(group[-1] + ".translateX", value)
+    _flush()
+
+    for index in meter.trials:
+        targets = groups[index % 2]
+        meter.step("select_1000", lambda: cmds.select(targets, replace=True))
+
+        # 計測区間の外でMayaの選択順と、対象を切り替えた後の表示を照合する
+        assert cmds.ls(selection=True) == targets
+        if widget is not None:
+            names = widget.controller.node_names
+            assert [n.rsplit("|", 1)[-1] for n in names] == targets
+            assert _tx_spin(widget).value() == values[index % 2]
+
+
+def _tx_spin(widget):
+    """再利用または再生成されたX移動行から入力欄を取得する。"""
+    row = next(
+        r for r in widget.row_widgets if r.row.attribute.name == "translateX"
+    )
+    return row.editor.spin_box
+
+
 def _run(settings, result, meter):
     """Mayaが起動を終えた後、専用のシーンで2つのツールを順に検証する。"""
     from maya import cmds
@@ -325,6 +369,28 @@ def _run(settings, result, meter):
     cmds.select(nodes[-1], replace=True)
     _flush()
 
+    selection = settings["channel_selection"]
+    if selection:
+        result["channel_selection"] = selection
+        conditions.update(
+            scenario="4-10-1", selection_detail=settings["selection_detail"]
+        )
+        if settings["selection_detail"]:
+            conditions["python_gc"] = "observe"
+        conditions["selection"]["counts"] = [1000]
+        if selection == "maya":
+            _exercise_selection(meter, nodes)
+            result["selection"] = meter.report()
+            return
+
+    def show_channel_window(show):
+        """選択だけの比較ではウィンドウの初期化を計測から外す。"""
+        if not selection:
+            return meter.step("show", show)
+        window = show()
+        _flush()
+        return window
+
     def visible(window):
         """起動に成功したウィンドウを測定対象とする。"""
         assert window.isVisible()
@@ -339,29 +405,23 @@ def _run(settings, result, meter):
             channel.show()
             return channel
 
-        widget = meter.step("show", show_channel)
+        widget = show_channel_window(show_channel)
         visible(widget)
     else:
-        window = meter.step("show", bd_channel_box.show)
+        window = show_channel_window(bd_channel_box.show)
         visible(window)
         widget = window.widget
 
-    def tx_spin():
-        """再利用または再生成されたX移動行から入力欄を取得する。"""
-        row = next(
-            r
-            for r in widget.row_widgets
-            if r.row.attribute.name == "translateX"
+    if selection:
+        _exercise_selection(meter, nodes, widget)
+    else:
+        _exercise(
+            meter,
+            nodes,
+            lambda: _tx_spin(widget),
+            lambda: widget.controller.node_names,
+            lambda node: node + ".translateX",
         )
-        return row.editor.spin_box
-
-    _exercise(
-        meter,
-        nodes,
-        tx_spin,
-        lambda: widget.controller.node_names,
-        lambda node: node + ".translateX",
-    )
     if standalone:
         widget.dispose()
         widget.close()
@@ -370,6 +430,9 @@ def _run(settings, result, meter):
         bd_channel_box.dispose()
     _flush()
     assert widget.controller.is_disposed
+    if selection:
+        result["selection"] = meter.report()
+        return
     result["bdChannelBox"] = meter.report()
     if settings["channel_only"]:
         return
@@ -482,15 +545,20 @@ def _start(*, standalone: bool = False) -> None:
         previous = sys.excepthook
         sys.excepthook = record_error
         try:
-            meter = Recorder(_flush, 7 if standalone else 5)
-            profile = (
-                meter.profile(
+            selection = settings["channel_selection"]
+            samples = 7 if standalone else 5
+            detail = settings["selection_detail"]
+            meter = Recorder(
+                _flush, 15 if selection else samples, split_selection=detail
+            )
+            profile = nullcontext()
+            if detail and selection == "channel":
+                profile = meter.profile(editor=False)
+            elif standalone and not selection:
+                profile = meter.profile(
                     editor=not settings["channel_only"],
                     tabs=bool(settings["tabs"]),
                 )
-                if standalone
-                else nullcontext()
-            )
             with profile:
                 _run(settings, result, meter)
             # 計測用ノードの破棄とMaya自体の終了処理を分ける

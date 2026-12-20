@@ -1,7 +1,10 @@
 # coding: utf-8
-"""時計を固定して工程4-9の計測範囲と集計単位を検証する。"""
+"""時計を固定して第4段階の計測範囲と集計単位を検証する。"""
 
 from __future__ import annotations
+
+from collections.abc import Callable
+import gc
 
 import pytest
 
@@ -45,6 +48,56 @@ def test_incomplete_series() -> None:
         meter.step("input", lambda: 1 / 0)
     with pytest.raises(ValueError, match="input"):
         meter.report()
+
+
+def test_selection_timing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """選択中と選択後の境界を共用し、例外後に準備2回を除いた値を残す。"""
+    now = 0
+    callbacks: list[Callable[[str, dict[str, int]], None]] = []
+
+    def advance(ms: int) -> None:
+        """疑似的に経過時間を進める。"""
+        nonlocal now
+        now += ms * 1_000_000
+
+    monkeypatch.setattr(profile, "perf_counter_ns", lambda: now)
+    monkeypatch.setattr(gc, "callbacks", callbacks)
+    meter = profile.Recorder(
+        lambda: advance(7), samples=2, split_selection=True
+    )
+    with pytest.raises(ZeroDivisionError):
+        meter.step("select_1000", lambda: 1 / 0)
+    assert not callbacks
+    for duration in (100, 200, 5, 3):
+        meter.step("select_1000", lambda: advance(duration))
+        advance(500)
+    assert meter.report()["select_1000"] == {
+        "ms": [12.0, 10.0],
+        "median_ms": 11.0,
+        "parts": {
+            "select": {"ms": [5.0, 3.0], "calls": [1, 1]},
+            "events": {"ms": [7.0, 7.0], "calls": [1, 1]},
+        },
+    }
+    assert not callbacks
+
+    def select() -> None:
+        """選択処理の途中でGCが1回だけ起きたときの通知を再現する。"""
+        advance(2)
+        callbacks[0]("start", {"generation": 2})
+        advance(4)
+        callbacks[0]("stop", {"generation": 2})
+
+    for _ in meter.trials:
+        meter.step("select_1000", select)
+    result = meter.report()["select_1000"]
+    assert result["ms"] == [13.0, 13.0]
+    assert result["parts"] == {
+        "select": {"ms": [6.0, 6.0], "calls": [1, 1]},
+        "select.gc.2": {"ms": [4.0, 4.0], "calls": [1, 1]},
+        "events": {"ms": [7.0, 7.0], "calls": [1, 1]},
+    }
+    assert not callbacks
 
 
 def test_first_tab_visit() -> None:

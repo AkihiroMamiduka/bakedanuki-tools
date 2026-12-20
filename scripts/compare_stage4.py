@@ -1,5 +1,5 @@
 # coding: utf-8
-"""同じ条件で計測した工程4-9のresult.jsonを変更前・変更後の順に比較する。"""
+"""第4段階の同じ条件で計測した2つのresult.jsonを比較する。"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from statistics import median
 import sys
 
 _TOOLS = ("bdCtrlShpEditor", "bdChannelBox")
+_SELECTION_MODES = {"maya": "ツール未起動", "channel": "bdChannelBox"}
 
 
 def _time(value: object) -> bool:
@@ -74,6 +75,16 @@ def _load(path: Path) -> dict:
     samples = conditions.get("samples")
     if "samples" in conditions and (type(samples) is not int or samples < 1):
         raise ValueError(f"{path} の試行数が不正です")
+    if conditions.get("scenario") == "4-10-1":
+        # 未起動時と起動時のどちらも、同じ1,000件の選択操作を比較する
+        mode = result.get("channel_selection")
+        if not isinstance(mode, str) or mode not in _SELECTION_MODES:
+            raise ValueError(f"{path} のchannel_selectionが不正です")
+        if type(conditions.get("selection_detail")) is not bool:
+            raise ValueError(f"{path} のselection_detailが不正です")
+        metrics = result.get("selection")
+        if not isinstance(metrics, dict) or metrics.keys() != {"select_1000"}:
+            raise ValueError(f"{path} の選択指標にはselect_1000が必要です")
     revisions = result.get("revisions")
     if not isinstance(revisions, dict) or not all(
         isinstance(revisions.get(key), str) and revisions[key].strip()
@@ -133,14 +144,24 @@ def _compare(before, after, *, parts: bool) -> str:
             )
 
     # 両方の結果にある全指標を検証してから、一括で出力する
-    tools = [tool for tool in _TOOLS if tool in before or tool in after]
+    selection = a.get("scenario") == "4-10-1"
+    tools = (
+        ["selection"]
+        if selection
+        else [tool for tool in _TOOLS if tool in before or tool in after]
+    )
     if not tools:
         raise ValueError("比較するツールがありません")
     lines = [f"Maya {a['version']}  {a['runtime']}"]
+    if selection:
+        lines[0] += "  詳細計測" if a["selection_detail"] else "  通常計測"
     for name, result in (("Before", before), ("After", after)):
         rev = result["revisions"]
         policy = result.get("tab_policy")
         suffix = f"  tabs={policy}" if policy else ""
+        if selection:
+            mode = result["channel_selection"]
+            suffix = f"  selection={mode} ({_SELECTION_MODES[mode]})"
         lines.append(
             f"{name}  tools={rev['tools']}  util={rev['util']}{suffix}"
         )

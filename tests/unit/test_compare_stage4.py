@@ -1,5 +1,5 @@
 # coding: utf-8
-"""工程4-9の比較CLIをMayaやQtに依存しないデータで検証する。"""
+"""第4段階の比較CLIをMayaやQtに依存しないデータで検証する。"""
 
 from __future__ import annotations
 
@@ -90,6 +90,59 @@ def test_compare_tab_policies(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert "tabs=keep" in result.stdout and "tabs=release" in result.stdout
     assert "first_return" in result.stdout
+
+
+def _selection(mode: str, *, detail: bool = False) -> dict[str, object]:
+    """ツールの有無にかかわらず1,000件を選択した結果を作る。"""
+    sample: dict[str, object] = {"ms": [40], "median_ms": 40}
+    if detail:
+        sample["parts"] = {"select": {"ms": [32], "calls": [1]}}
+    data = _result(
+        1,
+        conditions={
+            **_CONDITIONS,
+            "scenario": "4-10-1",
+            "samples": 1,
+            "selection_detail": detail,
+        },
+        channel_selection=mode,
+        selection={"select_1000": sample},
+    )
+    del data["bdCtrlShpEditor"]
+    return data
+
+
+def test_compare_selection(tmp_path: Path) -> None:
+    """未起動との差も、異なる版のbdChannelBox同士の差も比較できる。"""
+    result = _compare(tmp_path, _selection("maya"), _selection("channel"))
+    assert result.returncode == 0
+    assert "通常計測" in result.stdout and "select_1000" in result.stdout
+    assert "selection=maya (ツール未起動)" in result.stdout
+    assert "selection=channel (bdChannelBox)" in result.stdout
+
+    old = _selection("channel", detail=True)
+    new = dict(old, revisions={"tools": "xyz", "util": "new"})
+    result = _compare(tmp_path, old, new, "--parts")
+    assert result.returncode == 0
+    assert "詳細計測" in result.stdout and "1 -> 1" in result.stdout
+    assert result.stdout.count("selection=channel") == 2
+
+
+@pytest.mark.parametrize(
+    ("after", "reason"),
+    [
+        (_selection("channel", detail=True), "selection_detail"),
+        (_selection("other"), "channel_selection"),
+        (dict(_selection("channel"), selection={}), "select_1000"),
+    ],
+)
+def test_reject_invalid_selection(
+    tmp_path: Path, after: dict[str, object], reason: str
+) -> None:
+    """詳細と通常の混在や、計測対象の分からない結果を拒否する。"""
+    result = _compare(tmp_path, _selection("maya"), after)
+    assert result.returncode == 2
+    assert not result.stdout and reason in result.stderr
 
 
 def test_compare_parts(tmp_path: Path) -> None:
