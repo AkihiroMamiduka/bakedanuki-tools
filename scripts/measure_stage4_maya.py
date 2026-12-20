@@ -1,13 +1,13 @@
 # coding: utf-8
-"""専用のMaya本体で属性行の選択・入力・外部変更の応答時間を測る。"""
+"""専用のMaya本体で応答時間を、standaloneで処理の内訳を測る。"""
 
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
-from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -15,8 +15,31 @@ import time
 import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "build" / "stage48"
+OUTPUT = ROOT / "build" / "stage49"
 OUTPUT_KEY = "BD_STAGE4_MEASURE_DIR"
+COUNTS = (1, 100, 1000)
+SMALL = 10
+
+
+def _revision(root: Path) -> str:
+    """利用するパッケージの版を記録し、展開した過去版に親のGit情報を付けない。"""
+    if not (root / ".git").exists():
+        return f"archive ({root})"
+    git = ["git", "-C", str(root)]
+    head = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True)
+    # ドキュメントと計測スクリプトだけの編集はパッケージの変更に含めない
+    changed = subprocess.check_output(
+        [
+            *git,
+            "status",
+            "--porcelain",
+            "--",
+            "bakedanuki/modules",
+            "bakedanuki/*/python/**",
+            "bakedanuki/*/plug-ins/**",
+        ]
+    )
+    return head.strip() + ("+dirty" if changed else "")
 
 
 def _launch() -> int:
@@ -28,9 +51,16 @@ def _launch() -> int:
         "--util", type=Path, default=ROOT.parent / "bakedanuki-util"
     )
     parser.add_argument("--channel-only", action="store_true")
+    parser.add_argument(
+        "--standalone",
+        action="store_true",
+        help="mayapyとoffscreenのQtで各処理の時間と回数を記録する",
+    )
     options = parser.parse_args()
     version = options.version
-    maya = Path(f"C:/Program Files/Autodesk/Maya{version}/bin/maya.exe")
+    runtime = "standalone" if options.standalone else "maya"
+    binary = "mayapy.exe" if options.standalone else "maya.exe"
+    maya = Path(f"C:/Program Files/Autodesk/Maya{version}/bin") / binary
     roots = (options.tools.resolve(), options.util.resolve())
     modules = [root / "bakedanuki/modules" for root in roots]
     packages = [
@@ -43,9 +73,9 @@ def _launch() -> int:
 
     # 起動中のMayaや通常のMaya.env、ユーザーごとの設定から分離する
     OUTPUT.mkdir(exist_ok=True, parents=True)
-    output = Path(tempfile.mkdtemp(prefix=f"run{version}-", dir=OUTPUT))
+    output = Path(tempfile.mkdtemp(prefix=f"{runtime}{version}-", dir=OUTPUT))
     env = os.environ.copy()
-    for key in ("QT_QPA_PLATFORM", "BAKEDANUKI_CONFIG_FILE"):
+    for key in ("QT_QPA_PLATFORM", "BAKEDANUKI_CONFIG_FILE", "PYTHONOPTIMIZE"):
         env.pop(key, None)
     for key, name in (
         ("MAYA_APP_DIR", "prefs"),
@@ -60,21 +90,42 @@ def _launch() -> int:
         MAYA_DISABLE_ADP="1",
         PYTHONDONTWRITEBYTECODE="1",
         PYTHONNOUSERSITE="1",
-        PYTHONPATH=os.pathsep.join(map(str, packages)),
+        PYTHONPATH=os.pathsep.join(map(str, [*packages, ROOT / "scripts"])),
         MAYA_MODULE_PATH=os.pathsep.join(map(str, modules)),
         BAKEDANUKI_UTIL_ROOT=str(roots[1]),
     )
     env[OUTPUT_KEY] = str(output)
     settings = {
         "version": version,
+        "runtime": runtime,
+        "revisions": {
+            "tools": _revision(roots[0]),
+            "util": _revision(roots[1]),
+        },
         "packages": list(map(str, packages)),
         "channel_only": options.channel_only,
     }
     (output / "run.json").write_text(json.dumps(settings), encoding="utf-8")
     script = Path(__file__).resolve().as_posix()
-    startup = output / "startup.mel"
-    call = f"import runpy; runpy.run_path({script!r}, run_name='__stage4__')"
-    startup.write_text(f"python({json.dumps(call)});\n", encoding="utf-8")
+    if options.standalone:
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        args = [str(maya), "-B", script, "--worker"]
+    else:
+        startup = output / "startup.mel"
+        call = (
+            f"import runpy; runpy.run_path({script!r}, run_name='__stage4__')"
+        )
+        startup.write_text(f"python({json.dumps(call)});\n", encoding="utf-8")
+        args = [
+            str(maya),
+            "-noAutoloadPlugins",
+            "-proj",
+            env["MAYA_PROJECT"],
+            "-log",
+            str(output / "maya.log"),
+            "-script",
+            str(startup),
+        ]
 
     # 専用プロセスの結果が出た後は、通常終了の待ち時間を別に計る
     info = subprocess.STARTUPINFO()
@@ -83,16 +134,7 @@ def _launch() -> int:
     path = output / "result.json"
     with (output / "process.log").open("wb") as log:
         process = subprocess.Popen(
-            [
-                str(maya),
-                "-noAutoloadPlugins",
-                "-proj",
-                env["MAYA_PROJECT"],
-                "-log",
-                str(output / "maya.log"),
-                "-script",
-                str(startup),
-            ],
+            args,
             cwd=output,
             env=env,
             startupinfo=info,
@@ -117,7 +159,22 @@ def _launch() -> int:
     result = (
         json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     )
-    print(json.dumps({"exit": code, **result}), flush=True)
+    # 操作の成功とプロセス終了は別に保存する。終了待ちだけ失敗しても測定値は残す
+    if not result:
+        result = {"success": False, "error": "結果を保存する前に停止しました"}
+    result["exit"] = code
+    path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(
+        json.dumps(
+            {
+                "exit": code,
+                "success": result["success"],
+                "error": result.get("error"),
+                "result": str(path),
+            }
+        ),
+        flush=True,
+    )
     return 0 if result.get("success") and code == 0 else 1
 
 
@@ -130,31 +187,9 @@ def _flush() -> None:
         qt.QApplication.sendPostedEvents(None, qt.QEvent.Type.DeferredDelete)
 
 
-def _measure(result, name, operation, check, *, samples=5):
-    """応答時間に検証自体を含めず、各回の結果が正しい場合だけ記録する。"""
-    readings = []
-    warmup = 0 if samples == 1 else 2
-    for index in range(warmup + samples):
-        start = time.perf_counter()
-        value = operation(index)
-        _flush()
-        elapsed = (time.perf_counter() - start) * 1000
-        check(value)
-        if index >= warmup:
-            readings.append(round(elapsed, 3))
-    result[name] = {"median_ms": median(readings), "ms": readings}
-    return value
-
-
-def _exercise(result, nodes, spin, selected, attribute):
+def _exercise(meter, nodes, spin, selected, attribute, *, panel=None):
     """同じ型への切替、件数別の選択、小数欄の連続入力と外部変更を比較する。"""
     from maya import cmds
-
-    def select(index):
-        """同じ件数でも代表と選択順の異なる2組を交互に選ぶ。"""
-        targets = nodes[index % 2 : index % 2 + count]
-        cmds.select(targets, replace=True)
-        return targets
 
     def check_selection(targets):
         """選択数と表示基準が新しい対象に切り替わったことを検証する。"""
@@ -164,60 +199,112 @@ def _exercise(result, nodes, spin, selected, attribute):
             actual[-1:],
             targets[-1:],
         )
+        assert spin().value() == cmds.getAttr(attribute(targets[-1]))
 
-    def edit(index):
-        """ホイールの増減と区別して、値欄へ絶対値を連続入力する。"""
-        value = 1.25 + index * 0.25
-        spin().setValue(value)
-        return value
+    def alternate(name, first, second):
+        """同数の2組を交互に選択し、代表が変わるときは表示の切替も検証する。"""
+        cmds.setAttr(attribute(first[-1]), 0.25)
+        cmds.setAttr(attribute(second[-1]), 0.75)
+        _flush()
+        for index in meter.trials:
+            targets = (first, second)[index % 2]
+            meter.step(name, lambda: cmds.select(targets, replace=True))
+            check_selection(targets)
+        return targets
 
-    def check_edit(value):
-        """先頭と末尾への書込みと、表示値への追従を検証する。"""
-        for node in (nodes[0], nodes[count - 1]):
+    for count in COUNTS:
+        active = alternate(
+            f"select_{count}", nodes[:count], nodes[1 : count + 1]
+        )
+        for index in meter.trials:
+            value = 1.25 + index * 0.25
+            meter.step(f"input_{count}", lambda: spin().setValue(value))
+            for node in (active[0], active[-1]):
+                assert cmds.getAttr(attribute(node)) == value, (node, value)
+            assert spin().value() == value
+        for node in active:
             assert cmds.getAttr(attribute(node)) == value, (node, value)
-        assert spin().value() == value
 
-    def external(index):
-        """入力欄を経由せずMaya側で代表の属性を変更する。"""
-        value = 10.5 + index
-        cmds.setAttr(attribute(nodes[count - 1]), value)
-        return value
+        # 再選択やスクリプトからのUI更新を挟まずに、代表の最新値を読み取る
+        for index in meter.trials:
+            value = 10.5 + index
+            meter.step(
+                f"external_{count}",
+                lambda: cmds.setAttr(attribute(active[-1]), value),
+            )
+            assert spin().value() == value, (spin().value(), value)
 
-    def check_external(value):
-        """再選択せずに代表の最新値を読み取れることを検証する。"""
-        assert spin().value() == value, (spin().value(), value)
+    if panel is None:
+        return
 
-    for count in (1, 100, 1000):
-        _measure(result, f"select_{count}", select, check_selection)
-        final = _measure(result, f"input_{count}", edit, check_edit)
-        # 連続入力の最後だけ、計測区間の外で中間のノードも漏れなく調べる
-        for node in nodes[:count]:
-            assert cmds.getAttr(attribute(node)) == final, (node, final)
-        _measure(result, f"external_{count}", external, check_external)
+    from _stage4_drag import exercise_drags
+
+    # 末尾の本体を固定し、先頭の1件だけを交互に入れ替える
+    alternate("same_2", [nodes[0], nodes[2]], [nodes[1], nodes[2]])
+    for count in COUNTS:
+        targets = nodes[:count]
+        cmds.select(targets, replace=True)
+        _flush()
+        check_selection(targets)
+
+        def time_step(key, operation):
+            """1ジェスチャー内の3区間を同じ件数の別指標に分ける。"""
+            meter.step(f"{key}_{count}", operation)
+
+        for _ in meter.trials:
+            exercise_drags(panel, targets, time_step, _flush)
+
+    # シーンと選択先は同じで、登録数による照合コストだけを切り分ける
+    panel.editor.remove_controllers(*nodes[SMALL:])
+    panel.refresh()
+    _flush()
+    assert len(panel.editor.entries()) == SMALL
+    alternate("small_select_1", nodes[:1], nodes[1:2])
 
 
-def _run(output, settings, result):
+def _run(settings, result, meter):
     """Mayaが起動を終えた後、専用のシーンで2つのツールを順に検証する。"""
     from maya import cmds
     import bd_tools
     import bd_util
     from bd_tools import bd_channel_box
 
+    standalone = settings["runtime"] == "standalone"
     if (
-        cmds.about(batch=True)
+        bool(cmds.about(batch=True)) != standalone
         or cmds.about(version=True) != settings["version"]
     ):
-        raise RuntimeError("指定されたバージョンのMaya本体で実行してください")
+        raise RuntimeError("Mayaのバージョンか実行環境が異なります")
     for module, root in zip(
         (bd_tools, bd_util), settings["packages"], strict=True
     ):
         assert (
             Path(module.__file__).resolve().is_relative_to(root)
         ), module.__file__
-    result["version"] = cmds.about(version=True)
+    result["version"] = settings["version"]
     result["packages"] = settings["packages"]
+    conditions = result["conditions"] = {
+        "scenario": "4-9-1",
+        "version": settings["version"],
+        "api_version": cmds.about(apiVersion=True),
+        "runtime": settings["runtime"],
+        "channel_only": settings["channel_only"],
+        "preferences": "fresh",
+        "units": ["cm", "deg"],
+        "nodes": 1001,
+        "selection": {"counts": COUNTS, "order": "sample[i:i+count], i=0,1"},
+        "warmup": 2,
+        "samples": meter.samples,
+        "channel_attribute": "translateX",
+    }
     cmds.file(new=True, force=True)
     cmds.currentUnit(linear="cm", angle="deg")
+    if not standalone:
+        from maya import utils
+
+        # 新規シーンのHumanIKなどのscriptJobをドラッグのUndo検査へ持ち越さない
+        utils.processIdleEvents()
+        conditions["scene_idle"] = "processIdleEvents"
     nodes = [
         cmds.createNode("transform", name=f"sample{i:04d}", skipSelect=True)
         for i in range(1001)
@@ -229,11 +316,22 @@ def _run(output, settings, result):
         """起動に成功したウィンドウを測定対象とする。"""
         assert window.isVisible()
 
-    channel = result["bdChannelBox"] = {}
-    window = _measure(
-        channel, "show", lambda _: bd_channel_box.show(), visible, samples=1
-    )
-    widget = window.widget
+    if standalone:
+        from bd_tools.bd_channel_box.widget import ChannelBoxWidget
+
+        def show_channel():
+            """workspaceControlのないmayapyでは中身のWidgetを直接表示する。"""
+            channel = ChannelBoxWidget()
+            channel.resize(380, 650)
+            channel.show()
+            return channel
+
+        widget = meter.step("show", show_channel)
+        visible(widget)
+    else:
+        window = meter.step("show", bd_channel_box.show)
+        visible(window)
+        widget = window.widget
 
     def tx_spin():
         """再利用または再生成されたX移動行から入力欄を取得する。"""
@@ -245,15 +343,21 @@ def _run(output, settings, result):
         return row.editor.spin_box
 
     _exercise(
-        channel,
+        meter,
         nodes,
         tx_spin,
         lambda: widget.controller.node_names,
         lambda node: node + ".translateX",
     )
-    bd_channel_box.dispose()
+    if standalone:
+        widget.dispose()
+        widget.close()
+        widget.deleteLater()
+    else:
+        bd_channel_box.dispose()
     _flush()
     assert widget.controller.is_disposed
+    result["bdChannelBox"] = meter.report()
     if settings["channel_only"]:
         return
 
@@ -270,25 +374,59 @@ def _run(output, settings, result):
             skipSelect=True,
         )
     _flush()
-    shape = result["bdCtrlShpEditor"] = {}
-    panel = _measure(shape, "show", lambda _: tool.show(), visible, samples=1)
+    if standalone:
+        from bd_util.ui import qt
+
+        def show_editor():
+            """実際の編集Windowを初期化し、ドックへの接続通知を送る。"""
+            window = tool.CtrlShpEditorWindow()
+            qt.QWidget.setVisible(window, True)
+            window.dock_attached.emit()
+            return window
+
+        panel = meter.step("show", show_editor)
+    else:
+        panel = meter.step("show", tool.show)
+    visible(panel)
     panel.editor.add_controllers(*nodes)
     panel.refresh()
     _flush()
+    assert len(panel.editor.entries()) == len(nodes)
+    assert panel.tabs.currentIndex() == 0
+    conditions["editor"] = {
+        "shape": "bdCtrlShp_Cube",
+        "attribute": "offset1P",
+        "tab": panel.tabs.currentIndex(),
+        "expanded": {
+            key: group.is_expanded()
+            for key, group in panel.shape_attributes.groups.items()
+        },
+        "registered": [len(nodes), SMALL],
+        "same_2": [[0, 2], [1, 2]],
+        "drag_dx": {"left": [6, 16], "middle": [150]},
+        "step": 1,
+    }
     _exercise(
-        shape,
+        meter,
         nodes,
         lambda: panel.shape_attributes.rows["offset1P"].editor.spin_box,
         panel.selected_controllers,
         lambda node: node + "BDMainShape.offset1P",
+        panel=panel,
     )
-    tool.dispose()
+    if standalone:
+        panel.dock_closed.emit()
+        panel.deleteLater()
+    else:
+        tool.dispose()
     _flush()
     assert panel.is_disposed
+    result["bdCtrlShpEditor"] = meter.report()
 
 
-def _start() -> None:
+def _start(*, standalone: bool = False) -> None:
     """検証プロセスであることを確認し、アイドル時に計測して結果を保存する。"""
+    from _stage4_profile import Recorder
     from maya import cmds, mel
 
     output = Path(os.environ[OUTPUT_KEY]).resolve()
@@ -296,7 +434,13 @@ def _start() -> None:
     if output.parent != OUTPUT or not prefs.is_relative_to(output / "prefs"):
         raise RuntimeError("検証用のMaya設定を確認できません")
     settings = json.loads((output / "run.json").read_text(encoding="utf-8"))
-    result = {"pid": os.getpid(), "success": False}
+    if standalone != (settings["runtime"] == "standalone") or not __debug__:
+        raise RuntimeError("計測モードとassertの有効化を確認してください")
+    result = {
+        "pid": os.getpid(),
+        "success": False,
+        "revisions": settings["revisions"],
+    }
     errors = []
 
     def record_error(kind, value, trace):
@@ -308,7 +452,14 @@ def _start() -> None:
         previous = sys.excepthook
         sys.excepthook = record_error
         try:
-            _run(output, settings, result)
+            meter = Recorder(_flush, 7 if standalone else 5)
+            profile = (
+                meter.profile(editor=not settings["channel_only"])
+                if standalone
+                else nullcontext()
+            )
+            with profile:
+                _run(settings, result, meter)
             # 計測用ノードの破棄とMaya自体の終了処理を分ける
             cmds.file(new=True, force=True)
             _flush()
@@ -322,18 +473,41 @@ def _start() -> None:
             (output / "result.json").write_text(
                 json.dumps(result, indent=2), encoding="utf-8"
             )
-            mel.eval(
-                'evalDeferred -lowestPriority "quit -force -exitCode 0;";'
-            )
+            if not standalone:
+                mel.eval(
+                    'evalDeferred -lowestPriority "quit -force -exitCode 0;";'
+                )
 
     from bd_util.ui import qt
 
-    qt.QTimer.singleShot(
-        20000 if settings["version"] == "2027" else 5000, finish
-    )
+    if standalone:
+        finish()
+    else:
+        qt.QTimer.singleShot(
+            20000 if settings["version"] == "2027" else 5000, finish
+        )
 
 
-if __name__ == "__main__":
+def _standalone() -> None:
+    """専用mayapyでQtをstandaloneより先に生成し、終了まで寿命を保つ。"""
+    if OUTPUT_KEY not in os.environ:
+        raise RuntimeError("計測スクリプトを --standalone で起動してください")
+    import maya.standalone
+    from bd_util.ui import qt
+
+    app = qt.QApplication([])
+    if app.platformName() != "offscreen":
+        raise RuntimeError("offscreenのQtが必要です")
+    maya.standalone.initialize(name="python")
+    try:
+        _start(standalone=True)
+    finally:
+        maya.standalone.uninitialize()
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--worker"]:
+    _standalone()
+elif __name__ == "__main__":
     raise SystemExit(_launch())
 elif __name__ == "__stage4__":
     _start()

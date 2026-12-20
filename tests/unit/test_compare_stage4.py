@@ -1,0 +1,133 @@
+# coding: utf-8
+"""工程4-9の比較CLIをMayaやQtに依存しないデータで検証する。"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from statistics import median
+import subprocess
+import sys
+
+import pytest
+
+_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "compare_stage4.py"
+_CONDITIONS = {"version": "2025", "runtime": "standalone", "count": 1001}
+
+
+def _result(
+    *ms: float, parts: dict[str, object] | None = None, **fields: object
+) -> dict[str, object]:
+    """比較可能な1指標の結果に、検証ごとの差異を加える。"""
+    return {
+        "success": True,
+        "exit": 0,
+        "conditions": _CONDITIONS,
+        "revisions": {"tools": "abc", "util": "def"},
+        "bdCtrlShpEditor": {
+            "select_1": {
+                "ms": ms,
+                "median_ms": median(ms),
+                "parts": parts or {},
+            }
+        },
+        **fields,
+    }
+
+
+def _compare(
+    folder: Path,
+    before: dict[str, object],
+    after: dict[str, object],
+    *options: str,
+) -> subprocess.CompletedProcess[str]:
+    """実際のコマンドに2ファイルを渡し、標準出力とエラーを分けて読む。"""
+    first, second = folder / "before.json", folder / "after.json"
+    for path, result in ((first, before), (second, after)):
+        path.write_text(json.dumps(result), encoding="utf-8")
+    return subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(_SCRIPT),
+            str(first),
+            str(second),
+            *options,
+        ],
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        encoding="utf-8",
+        timeout=30,
+    )
+
+
+def test_compare_results(tmp_path: Path) -> None:
+    """順序の異なる試行から中央値と範囲を求め、終了待ちの警告も残す。"""
+    before = _result(17, 10, 6, exit=None)
+    after = _result(7, 9, 4, revisions={"tools": "xyz", "util": "new"})
+    result = _compare(tmp_path, before, after)
+    assert result.returncode == 0
+    assert "警告" in result.stderr
+    assert "tools=xyz" in result.stdout
+    assert "util=def" in result.stdout
+    assert "10.000 [6.000..17.000]" in result.stdout
+    assert "7.000 [4.000..9.000]" in result.stdout
+    assert "-3.000" in result.stdout and "-30.0%" in result.stdout
+
+
+def test_compare_parts(tmp_path: Path) -> None:
+    """基準値がゼロの時間と比較先に存在しない内訳を区別する。"""
+    before = _result(
+        1,
+        parts={
+            "binding": {"ms": [0], "calls": [0]},
+            "lookup": {"ms": [0.5], "calls": [4]},
+        },
+    )
+    after = _result(2, parts={"binding": {"ms": [1], "calls": [59]}})
+    plain = _compare(tmp_path, before, after)
+    assert plain.returncode == 0 and "lookup" not in plain.stdout
+    result = _compare(tmp_path, before, after, "--parts")
+    assert result.returncode == 0
+    assert "+1.000 -- 0 -> 59" in " ".join(result.stdout.split())
+    assert "4 -> --" in result.stdout
+
+
+def test_short_series(tmp_path: Path) -> None:
+    """両方のファイルで同じ試行が欠けても、記録した条件との違いを検出する。"""
+    data = _result(1, 2, conditions={**_CONDITIONS, "samples": 3})
+    result = _compare(tmp_path, data, data)
+    assert result.returncode == 2
+    assert "試行数" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("after", "reason"),
+    [
+        (_result(1, success=False), "成功"),
+        ({"success": True, "version": "2025"}, "計測条件"),
+        (_result(1, conditions={**_CONDITIONS, "count": 10}), "count"),
+        (_result(1, conditions={**_CONDITIONS, "runtime": "maya"}), "runtime"),
+        (_result(1, bdCtrlShpEditor={"other": {}}), "指標"),
+        (_result(1, 2), "試行数"),
+        (_result(-1), "計測時間"),
+        (_result(float("nan")), "計測時間"),
+        (
+            _result(
+                1, bdCtrlShpEditor={"select_1": {"ms": [2], "median_ms": 1}}
+            ),
+            "中央値",
+        ),
+        (_result(1, parts={"row": {"ms": [1], "calls": [True]}}), "呼び出し"),
+        (_result(1, parts={"row": {"ms": [1], "calls": []}}), "呼び出し"),
+    ],
+)
+def test_reject_incompatible(
+    tmp_path: Path, after: dict[str, object], reason: str
+) -> None:
+    """比較できないときは途中の数値を一切出さず原因を伝える。"""
+    result = _compare(tmp_path, _result(1), after)
+    assert result.returncode == 2
+    assert not result.stdout
+    assert reason in result.stderr and "Traceback" not in result.stderr

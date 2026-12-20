@@ -1,0 +1,202 @@
+# coding: utf-8
+"""同じ条件で計測した工程4-9のresult.jsonを変更前・変更後の順に比較する。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from math import isfinite
+from pathlib import Path
+from statistics import median
+import sys
+
+_TOOLS = ("bdCtrlShpEditor", "bdChannelBox")
+
+
+def _time(value: object) -> bool:
+    """真偽値や非有限値を除いた経過時間だけを受け付ける。"""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and isfinite(value)
+        and value >= 0
+    )
+
+
+def _validate(name, sample, count=None) -> None:
+    """時間と中央値、内訳ごとの時間・回数が同じ試行を表すことを確認する。"""
+    if not name.strip() or not isinstance(sample, dict):
+        raise ValueError(f"不正な指標 {name!r}")
+    ms = sample.get("ms")
+    if not isinstance(ms, list) or not ms or not all(map(_time, ms)):
+        raise ValueError(f"{name} の計測時間が不正です")
+    if count is not None:
+        calls = sample.get("calls")
+        if (
+            len(ms) != count
+            or not isinstance(calls, list)
+            or len(calls) != count
+            or any(
+                type(n) is not int or n < 0 or (n == 0 and t != 0)
+                for n, t in zip(calls, ms)
+            )
+        ):
+            raise ValueError(
+                f"{name} の内訳の件数または呼び出し回数が不正です"
+            )
+        return
+
+    if not _time(sample.get("median_ms")) or sample["median_ms"] != median(ms):
+        raise ValueError(f"{name} の中央値と計測時間が一致しません")
+    parts = sample.get("parts", {})
+    if not isinstance(parts, dict):
+        raise ValueError(f"{name} の内訳が不正です")
+    for key, values in parts.items():
+        if not key.strip():
+            raise ValueError(f"{name} の内訳名がありません")
+        _validate(f"{name}/{key}", values, len(ms))
+
+
+def _load(path: Path) -> dict:
+    """比較に必要な情報が揃った成功結果だけを読み取る。"""
+    result = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(result, dict) or result.get("success") is not True:
+        raise ValueError(f"{path} の計測は成功していません")
+    conditions = result.get("conditions")
+    if (
+        not isinstance(conditions, dict)
+        or type(conditions.get("version")) not in (str, int)
+        or not str(conditions["version"]).strip()
+        or not isinstance(conditions.get("runtime"), str)
+        or not conditions["runtime"].strip()
+    ):
+        raise ValueError(f"{path} に有効な計測条件がありません")
+    samples = conditions.get("samples")
+    if "samples" in conditions and (type(samples) is not int or samples < 1):
+        raise ValueError(f"{path} の試行数が不正です")
+    revisions = result.get("revisions")
+    if not isinstance(revisions, dict) or not all(
+        isinstance(revisions.get(key), str) and revisions[key].strip()
+        for key in ("tools", "util")
+    ):
+        raise ValueError(f"{path} に両リポジトリの版が必要です")
+    if "exit" not in result or type(result["exit"]) not in (int, type(None)):
+        raise ValueError(f"{path} の終了状態が不明です")
+    if result["exit"] != 0:
+        print(
+            f"警告 {path} の正常終了は未確認です (exit={result['exit']})",
+            file=sys.stderr,
+        )
+    return result
+
+
+def _summary(ms) -> str:
+    """1回の操作の中央値と最小・最大をミリ秒で示す。"""
+    return f"{median(ms):.3f} [{min(ms):.3f}..{max(ms):.3f}]"
+
+
+def _row(name, before, after, *, part=False) -> str:
+    """前後の中央値から差分を求め、片側欠測や基準値ゼロを明示する。"""
+    left = _summary(before["ms"]) if before else "--"
+    right = _summary(after["ms"]) if after else "--"
+    change = rate = "--"
+    if before and after:
+        base = median(before["ms"])
+        delta = median(after["ms"]) - base
+        change = f"{delta:+.3f}"
+        if base:
+            rate = f"{delta / base:+.1%}"
+    line = f"{name:<30} {left:>28} {right:>28} {change:>10} {rate:>8}"
+    if part:
+        old = median(before["calls"]) if before else "--"
+        new = median(after["calls"]) if after else "--"
+        line += f"  {old} -> {new}"
+    return line
+
+
+def _compare(before, after, *, parts: bool) -> str:
+    """条件や試行数の異なる結果を混ぜずに比較表を作る。"""
+    a, b = before["conditions"], after["conditions"]
+    # キーの並びは無視し、真偽値と数値や欠損とnullは区別する
+    for key in sorted(a.keys() | b.keys()):
+        values = [
+            (
+                json.dumps(c[key], sort_keys=True, allow_nan=False)
+                if key in c
+                else "(missing)"
+            )
+            for c in (a, b)
+        ]
+        if values[0] != values[1]:
+            raise ValueError(
+                f"計測条件 {key} が異なります {values[0]} / {values[1]}"
+            )
+
+    # 両方の結果にある全指標を検証してから、一括で出力する
+    tools = [tool for tool in _TOOLS if tool in before or tool in after]
+    if not tools:
+        raise ValueError("比較するツールがありません")
+    lines = [f"Maya {a['version']}  {a['runtime']}"]
+    for name, result in (("Before", before), ("After", after)):
+        rev = result["revisions"]
+        lines.append(f"{name}  tools={rev['tools']}  util={rev['util']}")
+    for tool in tools:
+        old, new = before.get(tool), after.get(tool)
+        if not all(isinstance(d, dict) and d for d in (old, new)):
+            raise ValueError(f"{tool} の計測結果がありません")
+        missing = old.keys() ^ new.keys()
+        if missing:
+            raise ValueError(f"{tool} の指標が一致しません {sorted(missing)}")
+        lines.append(
+            f"\n{tool}   中央値 [最小..最大] (ms)   差分は変更後－変更前"
+        )
+        header = (
+            f"{'Metric':<30} {'Before':>28} {'After':>28}"
+            f" {'Delta':>10} {'Change':>8}"
+        )
+        lines.append(header + ("  Calls (median)" if parts else ""))
+        for name, left in old.items():
+            right = new[name]
+            for sample in (left, right):
+                _validate(name, sample)
+            expected = 1 if name == "show" else a.get("samples")
+            if len(left["ms"]) != len(right["ms"]) or (
+                expected is not None and len(left["ms"]) != expected
+            ):
+                raise ValueError(f"{tool}/{name} の試行数が一致しません")
+            lines.append(_row(name, left, right))
+            if parts:
+                x, y = left.get("parts", {}), right.get("parts", {})
+                for key in sorted(x.keys() | y.keys()):
+                    # 両方の全試行で未使用なら省き、変更後に0回になった処理は残す
+                    if (
+                        key in x
+                        and key in y
+                        and not (any(x[key]["calls"]) or any(y[key]["calls"]))
+                    ):
+                        continue
+                    lines.append(
+                        _row(f"  {key}", x.get(key), y.get(key), part=True)
+                    )
+    return "\n".join(lines)
+
+
+def _main() -> None:
+    """変更前後のresult.jsonを読み込み、比較できない場合は理由を返す。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument(
+        "--parts", action="store_true", help="内訳と呼び出し回数を表示"
+    )
+    args = parser.parse_args()
+    try:
+        print(
+            _compare(_load(args.before), _load(args.after), parts=args.parts)
+        )
+    except (OSError, ValueError, OverflowError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    _main()
