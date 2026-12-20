@@ -85,6 +85,30 @@ def _load(path: Path) -> dict:
         metrics = result.get("selection")
         if not isinstance(metrics, dict) or metrics.keys() != {"select_1000"}:
             raise ValueError(f"{path} の選択指標にはselect_1000が必要です")
+    elif conditions.get("scenario") == "4-10-3":
+        # 両ファイルで同じ条件が欠けていても、代表固定と変更を混同しない
+        detail = conditions.get("binding_detail")
+        if type(detail) is not bool:
+            raise ValueError(f"{path} のbinding_detailが不正です")
+        if samples != 15:
+            raise ValueError(f"{path} の代表変更の試行数は15回必要です")
+        metrics = result.get("bdCtrlShpEditor")
+        if (
+            not isinstance(metrics, dict)
+            or metrics.keys() != {"select_1", "same_2", "change_2"}
+            or "bdChannelBox" in result
+            or "selection" in result
+        ):
+            raise ValueError(f"{path} の代表変更の指標が不正です")
+        for name, sample in metrics.items():
+            if (
+                not isinstance(sample, dict)
+                or ("parts" in sample) != detail
+                or (detail and not sample["parts"])
+            ):
+                raise ValueError(
+                    f"{path} の{name}の内訳がbinding_detailと一致しません"
+                )
     revisions = result.get("revisions")
     if not isinstance(revisions, dict) or not all(
         isinstance(revisions.get(key), str) and revisions[key].strip()
@@ -155,6 +179,11 @@ def _compare(before, after, *, parts: bool) -> str:
     lines = [f"Maya {a['version']}  {a['runtime']}"]
     if selection:
         lines[0] += "  詳細計測" if a["selection_detail"] else "  通常計測"
+    elif a.get("scenario") == "4-10-3":
+        lines[0] += "  詳細計測" if a["binding_detail"] else "  通常計測"
+        lines.append(
+            "select_1=1件入替  same_2=2件代表固定  change_2=2件代表変更"
+        )
     for name, result in (("Before", before), ("After", after)):
         rev = result["revisions"]
         policy = result.get("tab_policy")

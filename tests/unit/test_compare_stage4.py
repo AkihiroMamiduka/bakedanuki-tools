@@ -145,6 +145,71 @@ def test_reject_invalid_selection(
     assert not result.stdout and reason in result.stderr
 
 
+def _bindings(
+    *, detail: bool = False, count: int = 15, **conditions: object
+) -> dict[str, object]:
+    """1件の入替と2件の代表固定・変更を測った結果を作る。"""
+    metrics: dict[str, object] = {}
+    for name in ("select_1", "same_2", "change_2"):
+        calls = 0 if name == "same_2" else 46
+        sample: dict[str, object] = {"ms": [40] * count, "median_ms": 40}
+        if detail:
+            sample["parts"] = {
+                "binding": {
+                    "ms": [calls / 2] * count,
+                    "calls": [calls] * count,
+                }
+            }
+        metrics[name] = sample
+    return _result(
+        1,
+        conditions={
+            **_CONDITIONS,
+            "scenario": "4-10-3",
+            "samples": 15,
+            "binding_detail": detail,
+            **conditions,
+        },
+        bdCtrlShpEditor=metrics,
+    )
+
+
+def test_compare_bindings(tmp_path: Path) -> None:
+    """代表固定での未使用を含め、3条件を区別して内訳を比較する。"""
+    plain = _compare(tmp_path, _bindings(), _bindings())
+    assert plain.returncode == 0 and "通常計測" in plain.stdout
+    detailed = _bindings(detail=True)
+    report = _compare(tmp_path, detailed, detailed, "--parts")
+    assert report.returncode == 0 and "詳細計測" in report.stdout
+    assert report.stdout.count("46 -> 46") == 2
+    for name in ("select_1", "same_2", "change_2"):
+        assert any(
+            line.startswith(name) for line in report.stdout.splitlines()
+        )
+    mixed = _compare(tmp_path, _bindings(), detailed)
+    assert mixed.returncode == 2 and "binding_detail" in mixed.stderr
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (_bindings(count=14), "試行数"),
+        (_bindings(count=14, samples=14), "試行数"),
+        (_bindings(binding_detail=0), "binding_detail"),
+        (_bindings(binding_detail=True), "内訳"),
+        (_bindings(detail=True, binding_detail=False), "内訳"),
+        (dict(_bindings(), bdCtrlShpEditor={"select_1": {}}), "指標"),
+    ],
+)
+def test_reject_invalid_bindings(
+    tmp_path: Path, data: dict[str, object], reason: str
+) -> None:
+    """両方の記録で同じ試行や指標が欠けても比較表を出さない。"""
+    result = _compare(tmp_path, data, data)
+    assert result.returncode == 2 and not result.stdout
+    assert reason in result.stderr and "Traceback" not in result.stderr
+
+
 def test_compare_parts(tmp_path: Path) -> None:
     """基準値がゼロの時間と比較先に存在しない内訳を区別する。"""
     before = _result(

@@ -53,6 +53,11 @@ def _launch() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--channel-only", action="store_true")
     mode.add_argument(
+        "--editor-binding",
+        choices=("normal", "detail"),
+        help="Cubeの代表を変更または固定し、選択時間と属性行の接続を測る",
+    )
+    mode.add_argument(
         "--channel-selection",
         choices=("maya", "channel"),
         help="1,000件選択だけをツール未起動またはbdChannelBox表示中に測る",
@@ -127,6 +132,7 @@ def _launch() -> int:
         },
         "packages": list(map(str, packages)),
         "channel_only": options.channel_only,
+        "editor_binding": options.editor_binding,
         "channel_selection": options.channel_selection,
         "selection_detail": options.selection_detail,
         "visibility": options.visibility,
@@ -369,6 +375,16 @@ def _run(settings, result, meter):
     cmds.select(nodes[-1], replace=True)
     _flush()
 
+    if settings["editor_binding"]:
+        # bdChannelBoxの操作や後片付けを挟まずに専用シーンを使う
+        conditions.pop("channel_attribute")
+        conditions.update(
+            scenario="4-10-3",
+            binding_detail=settings["editor_binding"] == "detail",
+        )
+        _run_editor(settings, result, meter, nodes)
+        return
+
     selection = settings["channel_selection"]
     if selection:
         result["channel_selection"] = selection
@@ -434,12 +450,17 @@ def _run(settings, result, meter):
         result["selection"] = meter.report()
         return
     result["bdChannelBox"] = meter.report()
-    if settings["channel_only"]:
-        return
+    if not settings["channel_only"]:
+        _run_editor(settings, result, meter, nodes)
 
-    # 同じ個数の通常版Cubeを用い、登録の時間と選択後の編集を分ける
+
+def _run_editor(settings, result, meter, nodes):
+    """通常版Cubeを登録し、初回表示と選択切り替え後の操作を区別する。"""
     from bd_tools import bd_ctrl_shp_editor as tool
+    from maya import cmds
 
+    conditions = result["conditions"]
+    standalone = settings["runtime"] == "standalone"
     cmds.select(clear=True)
     cmds.loadPlugin("bdUtilNodes.mll", quiet=True)
     for node in nodes:
@@ -460,10 +481,14 @@ def _run(settings, result, meter):
             window.dock_attached.emit()
             return window
 
-        panel = meter.step("show", show_editor)
     else:
-        panel = meter.step("show", tool.show)
-    visible(panel)
+        show_editor = tool.show
+    if settings["editor_binding"]:
+        panel = show_editor()
+        _flush()
+    else:
+        panel = meter.step("show", show_editor)
+    assert panel.isVisible()
     panel.editor.add_controllers(*nodes)
     panel.refresh()
     _flush()
@@ -478,7 +503,11 @@ def _run(settings, result, meter):
             for key, group in panel.shape_attributes.groups.items()
         },
     }
-    if settings["tabs"]:
+    if settings["editor_binding"]:
+        from _stage4_binding import exercise_binding
+
+        conditions["selection"] = exercise_binding(panel, nodes, meter, _flush)
+    elif settings["tabs"]:
         from _stage4_tabs import exercise_tabs
 
         conditions["scenario"] = "4-9-7-3"
@@ -546,15 +575,16 @@ def _start(*, standalone: bool = False) -> None:
         sys.excepthook = record_error
         try:
             selection = settings["channel_selection"]
-            samples = 7 if standalone else 5
+            binding = settings["editor_binding"]
+            samples = 15 if selection or binding else (7 if standalone else 5)
             detail = settings["selection_detail"]
-            meter = Recorder(
-                _flush, 15 if selection else samples, split_selection=detail
-            )
+            meter = Recorder(_flush, samples, split_selection=detail)
             profile = nullcontext()
-            if detail and selection == "channel":
+            if binding == "detail":
+                profile = meter.profile(editor=True, binding=True)
+            elif detail and selection == "channel":
                 profile = meter.profile(editor=False)
-            elif standalone and not selection:
+            elif standalone and not selection and not binding:
                 profile = meter.profile(
                     editor=not settings["channel_only"],
                     tabs=bool(settings["tabs"]),

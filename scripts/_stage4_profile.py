@@ -151,22 +151,33 @@ class Recorder:
         return measured
 
     @contextmanager
-    def profile(self, *, editor: bool, tabs: bool = False) -> Iterator[None]:
+    def profile(
+        self, *, editor: bool, tabs: bool = False, binding: bool = False
+    ) -> Iterator[None]:
         """専用プロセス内で計測し、例外時もすべての関数を元に戻す。"""
         from bd_util.maya.ui.attribute_row import MayaAttributeRow
         from bd_util.maya.ui.binding._plugs_store import PlugsStore
 
+        if binding and (not editor or self._split_selection):
+            raise ValueError(
+                "代表変更の計測とbdChannelBoxの計測は併用できません"
+            )
         with ExitStack() as stack:
 
-            def watch(owner, *names: str) -> None:
+            def watch(owner, *names: str, group: str | None = None) -> None:
                 """実際の呼び出し元が参照する属性に計測を取り付ける。"""
                 prefix = owner.__name__.rsplit(".", 1)[-1]
                 for name in names:
-                    label = f"{prefix}.{name}"
-                    wrapped = self._wrap(label, getattr(owner, name))
-                    # ノード解決の静的メソッドにはインスタンスを渡さない
-                    if isinstance(vars(owner).get(name), staticmethod):
-                        wrapped = staticmethod(wrapped)
+                    label = group or f"{prefix}.{name}"
+                    original = getattr(owner, name)
+                    # 読み取り専用の属性や静的メソッドの呼び出し方を保つ
+                    if isinstance(original, property):
+                        reader = self._wrap(label, original.fget)
+                        wrapped = original.getter(reader)
+                    else:
+                        wrapped = self._wrap(label, original)
+                        if isinstance(vars(owner).get(name), staticmethod):
+                            wrapped = staticmethod(wrapped)
                     stack.enter_context(patch.object(owner, name, wrapped))
 
             watch(MayaAttributeRow, "set_binding", "can_reuse_binding")
@@ -249,4 +260,127 @@ class Recorder:
                 watch(facade, "prepare_edits")
                 watch(mpx_command, "apply_edits")
                 watch(ValueEdit, "__init__", "_preview", "_write", "commit")
+            if binding:
+                _watch_binding(watch)
+                # 代表変更時のGCは、選択命令とイベント処理を合わせて記録する
+                gc.callbacks.append(self._observe_gc)
+                stack.callback(gc.callbacks.remove, self._observe_gc)
+                events = self._wrap("events", self._flush)
+                stack.enter_context(patch.object(self, "_flush", events))
             yield
+
+
+def _watch_binding(watch: Callable[..., None]) -> None:
+    """代表を替える際に通る属性の解決、監視、表示の処理を追う。"""
+    from bd_tools.bd_ctrl_shp_editor import _shape_attributes as shape
+    from bd_util import ui
+    from bd_util.maya.ui import attribute_row, callback
+    from bd_util.maya.ui.binding import (
+        _plugs_events,
+        _plugs_store,
+        _scalar_plug_nodes,
+        bool_plug_resolver,
+        enum_plug_resolver,
+        float_plug_resolver,
+        int_plug_resolver,
+        plugs_binding,
+    )
+    from bd_util.ui.binding._view_source import ViewSourceConnections
+    from maya import cmds
+
+    # 同じ役割の処理は入力形式をまたいで合計し、内側の照会は別に残す
+    watch(cmds, "select")
+    watch(shape.ShapeAttributes, "sync", "_sync_rows")
+    watch(
+        shape,
+        "resolve_float_plug",
+        "resolve_int_plug",
+        "resolve_enum_plug",
+        "resolve_bool_plug",
+        group="resolve_plug",
+    )
+    watch(_scalar_plug_nodes._ScalarPlugNodes, "resolve")
+    for resolver in (
+        bool_plug_resolver,
+        enum_plug_resolver,
+        float_plug_resolver,
+        int_plug_resolver,
+    ):
+        watch(resolver, "find_attribute_plug", group="find_attribute_plug")
+    for cls in (
+        shape.MayaFloatPlugsBinding,
+        shape.MayaIntPlugsBinding,
+        shape.MayaEnumPlugsBinding,
+        shape.MayaBoolPlugsBinding,
+    ):
+        watch(cls, "__init__", group="Binding.__init__")
+        watch(cls, "dispose", group="Binding.dispose")
+    for model in (
+        ui.FloatViewModel,
+        ui.IntViewModel,
+        ui.EnumViewModel,
+        ui.BoolViewModel,
+    ):
+        watch(model, "__init__", group="ViewModel.__init__")
+        watch(model, "attach_store", group="ViewModel.attach_store")
+    for value in (plugs_binding.FloatPlugValue, plugs_binding.IntPlugValue):
+        watch(value, "presentation", group="numeric.presentation")
+        watch(value, "hard_limits", group="numeric.hard_limits")
+    watch(plugs_binding.EnumPlugValue, "read_definition")
+    watch(
+        _plugs_store.PlugTarget,
+        "is_available",
+        "name",
+        "state",
+        "_unconnected_write_reason",
+    )
+    watch(_plugs_store, "_inspect_plug_input")
+    watch(
+        _plugs_store.PlugsStore,
+        "__init__",
+        "is_writable",
+        "read",
+        "_prepare_initial_snapshot",
+        "_read_initial_values",
+        "_read_state",
+        "_sync_input_callbacks",
+    )
+
+    # Store単位の監視と、同じ代表の行が共有するイベントを区別する
+    watch(_plugs_events._EventsPool, "_add_event", "subscribe", "release")
+    watch(callback.MayaCallbackRegistry, "__init__", "register", "dispose")
+    watch(callback, "_add_maya_exiting_callback", "_remove_callback")
+    watch(_plugs_store.FloatEditUndo, "__init__", "dispose")
+    watch(ViewSourceConnections, "connect", "clear")
+    watch(
+        attribute_row.MayaAttributeRow, "_connect_state", "_sync_input_state"
+    )
+    for editor in (
+        ui.FloatValueStepSpinBox,
+        ui.IntValueStepSpinBox,
+        ui.BoolCheckBox,
+        ui.EnumComboBox,
+    ):
+        watch(editor, "set_source", group="editor.set_source")
+
+    # 入力値と編集可否の反映を、Qtの描画イベントと区別する
+    for field in (
+        ui.FloatSpinBox,
+        ui.IntSpinBox,
+        ui.EnumComboBox,
+        ui.BoolCheckBox,
+    ):
+        render = "_update_checked" if field is ui.BoolCheckBox else "_render"
+        watch(field, render, group="field.render")
+        watch(field, "_update_enabled", group="field.enabled")
+        watch(field, "paintEvent", group="field.paintEvent")
+    watch(
+        shape.ShapeAttributes,
+        "_hidden_names",
+        "_update_visible_rows",
+        "_sync_steps",
+        "_sync_inputs",
+        "_sync_input",
+    )
+    watch(ui.AttributeNameLabel, "paintEvent")
+    watch(attribute_row._InputStateIndicator, "paintEvent")
