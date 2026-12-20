@@ -57,6 +57,7 @@ assert_type(
     query.tree_rows(), tuple[tuple[Group | None, Group | ControllerEntry], ...]
 )
 assert_type(query.shape_states("arm"), tuple[ctrl_shp.ShapeState, ...])
+assert_type(query.shape_summaries("arm"), tuple[ctrl_shp.ShapeSummary, ...])
 assert_type(query.preview_shape("arm", shape_type=None), ctrl_shp.ShapePreview)
 assert_type(editor.entries()[0].key, object)
 assert_type(editor.controller_names(group, "arm"), tuple[str, ...])

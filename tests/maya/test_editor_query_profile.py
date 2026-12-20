@@ -69,11 +69,18 @@ def test_editor_query_profile() -> None:
         parts = cast(dict[str, dict[str, list[int]]], result[name]["parts"])
         expected = {
             "Editor._registered": 1,
+            "editor.inspect_node_selection": 1,
+            "editor._transform": 0,
             "ControllerTree._sync_rows": 0,
-            "ControllerQuery.shape_states": 1,
+            "ControllerQuery.shape_states": 0,
+            "ControllerQuery.shape_summaries": 1,
             "ControllerQuery.preview_shape": 1,
+            "ShapeQuery.__init__": 1,
             "inspection._inspect": count,
             "operation._delete_error": count,
+            "_ExistingNodeAccessor.__call__": (
+                0 if name.endswith("_same") else 1
+            ),
             "ShapeAttributes._bind_row": 0 if name.endswith("_same") else 46,
         }
         for label, calls in expected.items():

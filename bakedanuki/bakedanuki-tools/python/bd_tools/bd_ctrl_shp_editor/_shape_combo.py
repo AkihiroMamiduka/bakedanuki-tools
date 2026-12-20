@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from bd_util.maya.ctrl_shp import ShapeState
+from bd_util.maya.ctrl_shp import ShapeSummary, definition_for_node_type
 from bd_util.ui import qt
 
 from .editor import ControllerQuery
@@ -16,13 +16,19 @@ _SHAPES = (None, "Cube")
 _HELP = "形状を選ぶとすぐに反映します。Noneを選ぶと本体を削除します。"
 
 
-def shape_label(state: ShapeState) -> str:
+def shape_label(state: ShapeSummary) -> str:
     """未対応の本体も通常版と区別し、現在の種類を表示する。"""
     if len(state.main_shapes) > 1:
         return "本体が複数"
-    if state.deformable:
-        return f"Deformable{state.shape_type}"
-    return state.shape_type or "None"
+    if not state.main_shapes:
+        return "None"
+    node_type = state.main_shapes[0].node_type
+    definition = definition_for_node_type(node_type)
+    if definition is None:
+        raise ValueError(f"未定義の形状です: {node_type}")
+    if node_type == definition.deformable_node_type:
+        return f"Deformable{definition.name}"
+    return definition.name
 
 
 class ShapeComboBox(qt.QComboBox):
@@ -70,7 +76,7 @@ class ShapeComboBox(qt.QComboBox):
         self,
         query: ControllerQuery,
         names: tuple[str, ...],
-        states: tuple[ShapeState, ...],
+        states: tuple[ShapeSummary, ...],
     ) -> None:
         """属性欄と同じ照会結果から、混在表示と候補の操作可否を更新する。"""
         labels = {shape_label(state) for state in states}

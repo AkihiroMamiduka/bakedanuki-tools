@@ -158,11 +158,9 @@ class TreeAppearance(qt.QObject):
             if key not in self._targets
         }
         if added:
-            for state in query.shape_states(*added):
+            for state in query.shape_summaries(*added):
                 key = added[state.controller_name.rpartition(":")[2]]
-                selection = om.MSelectionList()
-                selection.add(state.controller_path)
-                handle = om.MObjectHandle(selection.getDependNode(0))
+                handle = om.MObjectHandle(state.controller)
                 self._parents[handle] = key
                 self._targets[key] = _Target(handle)
                 self._update_shape(key, state)
@@ -197,7 +195,7 @@ class TreeAppearance(qt.QObject):
             if not self._timer.isActive():
                 self._timer.start(0)
 
-    def _update_shape(self, key: object, state: ctrl_shp.ShapeState) -> None:
+    def _update_shape(self, key: object, state: ctrl_shp.ShapeSummary) -> None:
         """本体を一つに特定できる登録だけで親と本体の色を監視する。"""
         target = self._targets[key]
         target.callbacks = ()
@@ -275,7 +273,9 @@ class TreeAppearance(qt.QObject):
         for key in shapes:
             parent = self._targets[key].parent
             if parent.isValid():
-                self._update_shape(key, ctrl_shp.shape_state(parent.object()))
+                self._update_shape(
+                    key, ctrl_shp.shape_summary(parent.object())
+                )
         for key in colors:
             target = self._targets[key]
             shape = target.shape

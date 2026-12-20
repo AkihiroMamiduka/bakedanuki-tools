@@ -1410,10 +1410,10 @@ def test_selection_refresh_shares_shape_inspection(
     combo = window.shape_combo
     seen: list[str] = []
     inspect = cast(
-        Callable[..., ctrl_shp.ShapeState], getattr(inspection, "_inspect")
+        Callable[..., ctrl_shp.ShapeSummary], getattr(inspection, "_inspect")
     )
 
-    def record(*args: object, **kwargs: object) -> ctrl_shp.ShapeState:
+    def record(*args: object, **kwargs: object) -> ctrl_shp.ShapeSummary:
         """実際に直下を調べた親を照会順に記録する。"""
         state = inspect(*args, **kwargs)
         seen.append(state.controller_name)
@@ -1826,7 +1826,7 @@ def test_shape_combo_coalesces_notifications_and_stops_on_close(
     def record(
         query: ControllerQuery,
         names: tuple[str, ...],
-        states: tuple[ctrl_shp.ShapeState, ...],
+        states: tuple[ctrl_shp.ShapeSummary, ...],
     ) -> None:
         """通知ごとにシーンを再照会していないことを確認する。"""
         seen.append(names)
@@ -1962,6 +1962,61 @@ def test_shape_combo_rechecks_replaced_body_before_delete(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     assert not combo.isEnabled() and combo.placeholderText() == "Mixed"
     assert "Sphere" in combo.toolTip()
+
+
+def test_shape_combo_rechecks_nonrepresentative_cube(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表を保ったまま、同名再作成した先頭の本体の削除可否と理由を追う。"""
+    _select_cubes(window)
+    names = ("arm", "hand")
+    combo = window.shape_combo
+    body = "armBDMainShape"
+
+    def check(blocked_by: str | None = None) -> None:
+        """選択中の表示と候補を、親から取り直した事前確認と照合する。"""
+        _events()
+        _assert_synced(window, *names)
+        expected = ctrl_shp.preview_shape(*names, shape_type=None)
+        assert expected.can_apply == (blocked_by is None)
+        assert combo.currentText() == "Cube"
+        assert combo.isEnabled() == expected.would_change
+        flags = combo.model().index(0, 0).flags()
+        assert bool(flags & qt.Qt.ItemFlag.ItemIsEnabled) == expected.can_apply
+        if blocked_by is not None:
+            (error,) = expected.errors
+            assert error.controller_name == "arm"
+            assert error.reason and blocked_by in error.reason
+            assert error.reason in combo.toolTip()
+
+    # 形状名が変わらなくても、新しい本体のロックを参照する
+    cmds.delete(body)
+    cmds.createNode("bdCtrlShp_Cube", name=body, parent="arm", skipSelect=True)
+    cmds.lockNode(body, lock=True)
+    check("ロック")
+    cmds.lockNode(body, lock=False)
+    window.refresh()
+    check()
+
+    # 表示後に非代表の本体へ接続した場合も、削除を全件中止する
+    before = cmds.ls(body, "handBDMainShape", uuid=True)
+    cmds.connectAttr("arm.visibility", body + ".visibility")
+    cmds.flushUndo()
+    _activate_shape(window, 0)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.ls(body, "handBDMainShape", uuid=True) == before
+    check(body + ".visibility")
+
+    # 改名と履歴の往復で、削除を禁止する接続名も更新する
+    cmds.rename(body, "renamedCube")
+    check("renamedCube.visibility")
+    cmds.undo()
+    check(body + ".visibility")
+    cmds.redo()
+    check("renamedCube.visibility")
+    cmds.disconnectAttr("arm.visibility", "renamedCube.visibility")
+    window.refresh()
+    check()
 
 
 def test_shape_combo_restricts_only_unavailable_change(

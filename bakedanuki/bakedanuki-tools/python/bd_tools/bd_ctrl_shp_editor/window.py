@@ -675,7 +675,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 # クリック中のQt行を破棄せず、Pythonからの階層編集も操作後に反映する
                 if not self.controller_tree.matches_hierarchy(query):
                     self._schedule()
-            states = query.shape_states(*names)
+            states = query.shape_summaries(*names)
             self.shape_combo.sync(query, names, states)
         except (ValueError, RuntimeError, TypeError) as error:
             self.shape_combo.clear_selection(str(error))

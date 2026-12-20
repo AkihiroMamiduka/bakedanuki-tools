@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の形状表示と候補判定で、各本体の操作オブジェクトの生成と
+  選択ノードの名前の再検索を省きました。`ShapeQuery.summaries` と `shape_summary()` を含む
+  `bakedanuki-util` と組み合わせてください。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` の代表変更時に、同じ本体の監視と属性行の再接続の重複を減らしました。
   `shared_plugs_events(share_node_callbacks=True)` に対応した `bakedanuki-util` と
   組み合わせてください。設定やシーンの移行は不要です。

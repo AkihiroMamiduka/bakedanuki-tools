@@ -252,6 +252,8 @@ class Recorder:
 
                     watch(ControllerTree, "_sync_rows")
                     watch(ControllerQuery, "shape_states", "preview_shape")
+                    if hasattr(ControllerQuery, "shape_summaries"):
+                        watch(ControllerQuery, "shape_summaries")
                 watch(_shape_attributes, "_binding")
                 watch(
                     _shape_attributes.ShapeAttributes,
@@ -290,7 +292,12 @@ def _watch_query(watch: Callable[..., None]) -> None:
     # Mayaの選択を登録と照合し、ツリーと編集欄を同期する
     watch(cmds, "select")
     watch(CtrlShpEditorWindow, "_refresh_tree", "_sync_targets")
-    watch(editor, "selected_node_names", "_transform")
+    selection = (
+        "inspect_node_selection"
+        if hasattr(editor, "inspect_node_selection")
+        else "selected_node_names"
+    )
+    watch(editor, selection, "_transform")
     watch(ControllerTree, "_select_controllers", "selected_controllers")
 
     # ジェネレーターは生成だけを測らず、列挙する側と各要素の処理を追う

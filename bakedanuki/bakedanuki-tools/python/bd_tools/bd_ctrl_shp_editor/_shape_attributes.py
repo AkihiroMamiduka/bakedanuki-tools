@@ -285,7 +285,7 @@ class ShapeAttributes(qt.QScrollArea):
     def sync(
         self,
         names: tuple[str, ...],
-        states: tuple[ctrl_shp.ShapeState, ...],
+        states: tuple[ctrl_shp.ShapeSummary, ...],
         *,
         active: bool,
     ) -> None:
@@ -296,8 +296,9 @@ class ShapeAttributes(qt.QScrollArea):
             self.clear_selection()
             return
         shapes = states[-1].main_shapes
-        if len(shapes) != 1 or not isinstance(
-            shapes[0], node_types.BdCtrlShpCube
+        if (
+            len(shapes) != 1
+            or shapes[0].node_type != node_types.BdCtrlShpCube.NODE_TYPE
         ):
             self.clear_selection()
             return
@@ -338,7 +339,8 @@ class ShapeAttributes(qt.QScrollArea):
         self._retyped = None
         self._close_menu()
         self.selection.clear()
-        self._sync_rows(names, new_path=cube.full_path)
+        path = om.MDagPath.getAPathTo(cube.m_obj)
+        self._sync_rows(names, new_path=cast(str, path.fullPathName()))
         self.show()
 
     def _hidden_names(self) -> tuple[str, ...]:

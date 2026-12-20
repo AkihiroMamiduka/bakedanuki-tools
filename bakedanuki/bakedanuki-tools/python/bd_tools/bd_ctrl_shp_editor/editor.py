@@ -13,7 +13,7 @@ from maya.api import OpenMaya as om
 
 from bd_util import node_types
 from bd_util.maya import ctrl_shp
-from bd_util.maya.node import selected_node_names
+from bd_util.maya.node.inspection import inspect_node_selection
 
 from ._hierarchy import (
     ControllerEntry,
@@ -52,12 +52,10 @@ def _absolute_name(node: om.MObject) -> str:
 
 
 def _selected_transforms() -> Iterator[om.MObject]:
-    """コンポーネントや属性を除いたMayaの選択からtransform系を取り出す。"""
-    for path in selected_node_names():
-        if path.startswith("|"):
-            node = _transform(path)
-            if node is not None:
-                yield node
+    """Mayaの選択を調べたときの経路から、名前を再検索せず親を取り出す。"""
+    for path in inspect_node_selection().dag_paths:
+        if path is not None and path.hasFn(om.MFn.kTransform):
+            yield path.node()
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +70,14 @@ class ControllerQuery:
     _shapes: Callable[[tuple[str, ...]], ctrl_shp.ShapeQuery]
 
     def shape_states(self, *names: str) -> tuple[ctrl_shp.ShapeState, ...]:
-        """ツリーの行と形状欄に表示するシェイプを照会する。"""
+        """同じ照会で取得したシェイプを操作オブジェクト付きで返す。"""
         return self._shapes(names).states
+
+    def shape_summaries(
+        self, *names: str
+    ) -> tuple[ctrl_shp.ShapeSummary, ...]:
+        """形状表示と候補判定で共有する親と子の実体、型を返す。"""
+        return self._shapes(names).summaries
 
     def preview_shape(
         self, *names: str, shape_type: str | None
@@ -531,17 +535,18 @@ class Editor:
     def _delete_cubes(self, nodes: tuple[om.MObject, ...]) -> None:
         """今回の削除に成功した本体だけ、直前の値で一時情報を更新する。"""
         # 接続のある本体などが含まれる場合は、入力を評価する前に全件を中止する
-        preview = ctrl_shp.preview_shape(*nodes, shape_type=None)
+        query = ctrl_shp.ShapeQuery(*nodes)
+        preview = query.preview_shape(shape_type=None)
         preview.raise_for_errors()
         if not preview.would_change:
             return
 
         pending: dict[om.MObjectHandle, ctrl_shp.CubeSettings] = {}
-        states = ctrl_shp.shape_states(*nodes)
-        for node, state in zip(nodes, states, strict=True):
+        # 事前確認で特定した本体から、親直下を再走査せずに設定を読む
+        for summary, state in zip(query.summaries, query.states, strict=True):
             main = state.main_shape
             if isinstance(main, node_types.BdCtrlShpCube):
-                handle = om.MObjectHandle(node)
+                handle = om.MObjectHandle(summary.controller)
                 pending[handle] = ctrl_shp.capture_cube_settings(main)
 
         # 実行直前にも全件を再確認し、失敗時は以前の設定を維持する
