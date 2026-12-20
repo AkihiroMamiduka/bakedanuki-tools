@@ -72,7 +72,8 @@ class Recorder:
         """区間ごとの試行数を確認し、初回表示と反復操作を集計する。"""
         result = {}
         for name, records in self._records.items():
-            expected = 1 if name == "show" else len(self.trials)
+            first = name == "show" or name.startswith("first_")
+            expected = 1 if first else len(self.trials)
             if len(records) != expected:
                 raise ValueError(f"{name} の計測回数が不正です")
             result[name] = _summary(records[-self.samples :], self._observed)
@@ -103,7 +104,7 @@ class Recorder:
         return measured
 
     @contextmanager
-    def profile(self, *, editor: bool) -> Iterator[None]:
+    def profile(self, *, editor: bool, tabs: bool = False) -> Iterator[None]:
         """専用mayapy内でのみ計測し、例外時もすべての関数を元に戻す。"""
         from bd_util.maya.ui.attribute_row import MayaAttributeRow
         from bd_util.maya.ui.binding._plugs_store import PlugsStore
@@ -126,6 +127,8 @@ class Recorder:
             if hasattr(MayaAttributeRow, "discard_pending_input"):
                 watch(MayaAttributeRow, "discard_pending_input")
             watch(PlugsStore, "_register_callbacks", "dispose")
+            if tabs:
+                watch(PlugsStore, "refresh")
             if editor:
                 from bd_tools.bd_ctrl_shp_editor import _shape_attributes
                 from bd_tools.bd_ctrl_shp_editor.controller_tree import (

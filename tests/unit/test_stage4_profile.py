@@ -45,3 +45,14 @@ def test_incomplete_series() -> None:
         meter.step("input", lambda: 1 / 0)
     with pytest.raises(ValueError, match="input"):
         meter.report()
+
+
+def test_first_tab_visit() -> None:
+    """タブの初回表示は1回だけ記録し、再訪を混ぜない。"""
+    meter = profile.Recorder(lambda: None, samples=3)
+    meter.step("first_color", lambda: None)
+    assert "first_color" in meter.report()
+    for _ in range(2):
+        meter.step("first_color", lambda: None)
+    with pytest.raises(ValueError, match="first_color"):
+        meter.report()

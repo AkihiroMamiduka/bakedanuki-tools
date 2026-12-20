@@ -57,6 +57,11 @@ def _launch() -> int:
         action="store_true",
         help="折りたたみ、Fin・Part・WideのON／OFFと描画方式による表示を計測する",
     )
+    mode.add_argument(
+        "--tabs",
+        choices=("keep", "release"),
+        help="同じ代表でタブを離れたときの監視の維持と解除を比較する",
+    )
     parser.add_argument(
         "--standalone",
         action="store_true",
@@ -111,6 +116,7 @@ def _launch() -> int:
         "packages": list(map(str, packages)),
         "channel_only": options.channel_only,
         "visibility": options.visibility,
+        "tabs": options.tabs,
     }
     (output / "run.json").write_text(json.dumps(settings), encoding="utf-8")
     script = Path(__file__).resolve().as_posix()
@@ -409,7 +415,15 @@ def _run(settings, result, meter):
             for key, group in panel.shape_attributes.groups.items()
         },
     }
-    if settings["visibility"]:
+    if settings["tabs"]:
+        from _stage4_tabs import exercise_tabs
+
+        conditions["scenario"] = "4-9-7-3"
+        result["tab_policy"] = settings["tabs"]
+        conditions["editor"].update(
+            exercise_tabs(panel, nodes[0], meter, _flush, settings["tabs"])
+        )
+    elif settings["visibility"]:
         from _stage4_visibility import exercise_visibility
 
         conditions["editor"].update(
@@ -470,7 +484,10 @@ def _start(*, standalone: bool = False) -> None:
         try:
             meter = Recorder(_flush, 7 if standalone else 5)
             profile = (
-                meter.profile(editor=not settings["channel_only"])
+                meter.profile(
+                    editor=not settings["channel_only"],
+                    tabs=bool(settings["tabs"]),
+                )
                 if standalone
                 else nullcontext()
             )

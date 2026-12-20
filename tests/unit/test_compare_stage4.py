@@ -76,6 +76,22 @@ def test_compare_results(tmp_path: Path) -> None:
     assert "-3.000" in result.stdout and "-30.0%" in result.stdout
 
 
+def test_compare_tab_policies(tmp_path: Path) -> None:
+    """初回表示は1回で比較し、同じ実装で試した2方式を区別する。"""
+    first = {"first_return": {"ms": [12], "median_ms": 12}}
+    data = _result(
+        1, conditions={**_CONDITIONS, "samples": 5}, bdCtrlShpEditor=first
+    )
+    result = _compare(
+        tmp_path,
+        dict(data, tab_policy="keep"),
+        dict(data, tab_policy="release"),
+    )
+    assert result.returncode == 0
+    assert "tabs=keep" in result.stdout and "tabs=release" in result.stdout
+    assert "first_return" in result.stdout
+
+
 def test_compare_parts(tmp_path: Path) -> None:
     """基準値がゼロの時間と比較先に存在しない内訳を区別する。"""
     before = _result(

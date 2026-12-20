@@ -139,7 +139,11 @@ def _compare(before, after, *, parts: bool) -> str:
     lines = [f"Maya {a['version']}  {a['runtime']}"]
     for name, result in (("Before", before), ("After", after)):
         rev = result["revisions"]
-        lines.append(f"{name}  tools={rev['tools']}  util={rev['util']}")
+        policy = result.get("tab_policy")
+        suffix = f"  tabs={policy}" if policy else ""
+        lines.append(
+            f"{name}  tools={rev['tools']}  util={rev['util']}{suffix}"
+        )
     for tool in tools:
         old, new = before.get(tool), after.get(tool)
         if not all(isinstance(d, dict) and d for d in (old, new)):
@@ -159,7 +163,8 @@ def _compare(before, after, *, parts: bool) -> str:
             right = new[name]
             for sample in (left, right):
                 _validate(name, sample)
-            expected = 1 if name == "show" else a.get("samples")
+            first = name == "show" or name.startswith("first_")
+            expected = 1 if first else a.get("samples")
             if len(left["ms"]) != len(right["ms"]) or (
                 expected is not None and len(left["ms"]) != expected
             ):

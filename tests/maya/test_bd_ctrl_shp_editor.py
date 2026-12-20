@@ -5286,6 +5286,127 @@ def _swatch_line(row: qt.QTreeWidgetItem) -> tuple[qt.QColor, ...]:
     )
 
 
+@pytest.fixture(params=("keep", "release"))
+def tab_watch_policy(request: pytest.FixtureRequest) -> Iterator[str]:
+    """計測と同じ2方式で、タブに戻った時点の操作結果を照合する。"""
+    from scripts._stage4_tabs import tab_policy
+
+    policy = str(request.param)
+    with tab_policy(policy):
+        yield policy
+
+
+def test_tabs_revisit_after_hidden_changes(
+    window: CtrlShpEditorWindow, tab_watch_policy: str
+) -> None:
+    """同じ代表のまま、非表示中に変わった単位・ロック・接続・方式を再訪時に表示する。"""
+    _select_cubes(window)
+    cmds.select("hand", replace=True)
+    _events()
+    _offset_editor(window).setSingleStep(0.25)
+    _set_scalar("handBDMainShape.overrideEnabled", True)
+    _set_scalar("handBDMainShape.overrideRGBColors", True)
+    shape = window.shape_attributes
+    original_binding = shape.rows["offset1P"].binding
+    assert not window.draw_attributes.rows and not window.color_attributes.rows
+    _show_color_tab(window)
+    _show_draw_tab(window)
+    assert original_binding.is_disposed == (tab_watch_policy == "release")
+    original = str(cmds.currentUnit(query=True, linear=True))
+    try:
+        # 形状とカラーを離れていても、ツリーの色見本は接続元に追従する
+        cmds.currentUnit(linear="m")
+        _set_scalar("handBDMainShape.offset1P", 2.0)
+        cmds.setAttr("handBDMainShape.offset1P", lock=True)
+        _set_scalar("handBDMainShape.part", True)
+        _set_scalar("handBDMainShape.partType", 1)
+        cmds.connectAttr(
+            "arm.overrideColorR", "handBDMainShape.overrideColorR"
+        )
+        _set_scalar("arm.overrideColorR", 1.0)
+        _events()
+        hand = window.controller_tree.topLevelItem(1)
+        assert qt.QColor("red") in _swatch_line(hand)
+
+        # 距離の表示単位と保存したStepを区別し、入力可否も確認する
+        window.tabs.setCurrentIndex(0)
+        _events()
+        assert (shape.rows["offset1P"].binding is original_binding) == (
+            tab_watch_policy == "keep"
+        )
+        assert shape.rows["partMainSize"].isVisible()
+        assert shape.rows["offset1P"].input_indicator.input_state == "locked"
+        field = _offset_editor(window)
+        assert field.spin_box.value() == 2 and not field.spin_box.isEnabled()
+        assert field.singleStep() == 0.25
+        _show_color_tab(window)
+        red = window.color_attributes.rows["overrideColorR"].editor
+        assert isinstance(red, FloatSliderSpinBox)
+        assert red.spin_box.value() == 1
+        assert not red.spin_box.isEnabled() and not red.slider.isEnabled()
+    finally:
+        cmds.currentUnit(linear=original)
+        _events()
+
+
+@pytest.mark.usefixtures("tab_watch_policy")
+def test_tabs_revisit_after_target_change_and_close(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """下書きを次の代表に持ち越さず、往復後の編集は1回で戻り、終了時に監視が残らない。"""
+    _select_cubes(window)
+    _set_scalar("armBDMainShape.offset1P", 2.0)
+    window.activateWindow()
+    field = _offset_editor(window)
+    field.setSingleStep(0.25)
+    _type_attribute(field.spin_box, "*=")
+    assert "=" in field.spin_box.text()
+    _show_color_tab(window)
+    window.tabs.setCurrentIndex(0)
+    _events()
+    field = _offset_editor(window)
+    assert "=" not in field.spin_box.text()
+    assert field.spin_box.value() == 0.5
+    _type_attribute(field.spin_box, "*=")
+    _show_color_tab(window)
+    cmds.select("arm", replace=True)
+    _events()
+    assert not _watched_names(window.shape_attributes.rows)
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+    cmds.flushUndo()
+
+    # 最初の代表変更と、その後の同じ代表での往復を区別する
+    panels = (
+        window.shape_attributes,
+        window.draw_attributes,
+        window.color_attributes,
+    )
+    bindings: list[MayaAttributeBinding] = []
+    for index in (1, 0, 2, 1, 0, 2, 1, 0):
+        window.tabs.setCurrentIndex(index)
+        _events()
+        panel = panels[index]
+        assert panel.controller_names == ("arm",)
+        bindings.extend(row.binding for row in panel.rows.values())
+        if index == 0:
+            field = _offset_editor(window)
+            assert "=" not in field.spin_box.text()
+            assert field.spin_box.value() == 2 and field.singleStep() == 0.25
+
+    # 復帰後の一入力が重複せず、前の代表にも書き込まれない
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    field.spin_box.stepBy(1)
+    _events()
+    assert cmds.getAttr("armBDMainShape.offset1P") == 2.25
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+    cmds.undo()
+    _events()
+    assert field.spin_box.value() == 2
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    window.dock_closed.emit()
+    assert all(binding.is_disposed for binding in bindings)
+
+
 def test_stage4_edit_recreate_and_resume(window: CtrlShpEditorWindow) -> None:
     """3タブとMayaから編集した各本体を一括で再作成し、履歴を往復して再編集する。"""
     _select_cubes(window)

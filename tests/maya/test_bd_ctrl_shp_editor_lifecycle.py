@@ -120,15 +120,65 @@ def _offset_fields(
     return shape, channel
 
 
+def _tab_round_trip(editor: CtrlShpEditorWindow) -> tuple[int, int]:
+    """カラー・描画を経由し、形状に戻ったときのノード監視数を取得する。"""
+    for index, panel in (
+        (2, editor.color_attributes),
+        (1, editor.draw_attributes),
+        (0, editor.shape_attributes),
+    ):
+        editor.tabs.setCurrentIndex(index)
+        _events()
+        assert panel.controller_names == ("arm",)
+        assert any(not row.binding.is_disposed for row in panel.rows.values())
+    return _callbacks()
+
+
+def _reload_windows(
+    editor: CtrlShpEditorWindow,
+    box: ChannelBoxWindow,
+    windows: dict[str, MayaDockableWindow],
+    *,
+    reload_util: bool,
+) -> tuple[CtrlShpEditorWindow, ChannelBoxWindow]:
+    """全タブの旧監視が解除され、両ツールが自動復元されることを確認する。"""
+    import bd_tools
+    from bd_util.ui import qt
+
+    # 非表示中のタブも含め、各行が最後に使った接続を保管する
+    bindings = [
+        row.binding
+        for panel in (
+            editor.shape_attributes,
+            editor.draw_attributes,
+            editor.color_attributes,
+        )
+        for row in panel.rows.values()
+    ]
+    controller = box.widget.controller
+    bd_tools.reload_package(reload_util=reload_util)
+    assert editor.is_disposed and controller.is_disposed
+    assert all(binding.is_disposed for binding in bindings)
+    _events()
+    assert not qt.isValid(editor) and not qt.isValid(box)
+
+    # 明示的にshowする前に、新世代の両Windowが復元済みであることを調べる
+    from bd_tools import bd_channel_box, bd_ctrl_shp_editor
+
+    assert set(windows) == {
+        bd_ctrl_shp_editor.WORKSPACE_CONTROL_NAME,
+        bd_channel_box.WORKSPACE_CONTROL_NAME,
+    }
+    return bd_ctrl_shp_editor.show(), bd_channel_box.show()
+
+
 def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
     """同じStepキーの保存・復元と、reload前後の監視の付け替えを調べる。"""
     from maya import cmds
 
-    import bd_tools
     import bd_util
     from bd_tools import bd_channel_box, bd_ctrl_shp_editor
     from bd_util.maya.ui.settings import get_ui_settings_root
-    from bd_util.ui import qt
 
     assert get_ui_settings_root().is_relative_to(
         Path(os.environ["MAYA_APP_DIR"])
@@ -165,31 +215,23 @@ def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
     (channel_entry,) = box.widget.step_profile.entries
     assert shape_entry.key == channel_entry.key
     assert shape_entry.unit_kind == channel_entry.unit_kind
-    active = _callbacks()
+    active = _tab_round_trip(editor)
     assert active[0] > baseline[0] and active[1] > baseline[1]
 
-    # 古い監視の解除と、開いていた両ツールの自動復元を確認する
-    binding = editor.shape_attributes.rows["offset1P"].binding
-    controller = box.widget.controller
-    bd_tools.reload_package(reload_util=True)
-    assert (
-        editor.is_disposed and binding.is_disposed and controller.is_disposed
-    )
-    _events()
-    assert not qt.isValid(editor) and not qt.isValid(box)
+    # tools単独とutil込みの両方で、タブ往復やreloadによる監視の重複を検出する
+    for include_util in (False, True):
+        assert _tab_round_trip(editor) == active
+        editor, box = _reload_windows(
+            editor, box, windows, reload_util=include_util
+        )
+        shape, channel = _offset_fields(editor, box)
+        assert shape.singleStep() == 0.125 and channel.singleStep() == 0.5
+        assert _tab_round_trip(editor) == active
+
+    # 片方だけを終了しても残ったツールの外部変更監視は有効
     from bd_tools import bd_channel_box as new_box
     from bd_tools import bd_ctrl_shp_editor as new_editor
 
-    assert set(windows) == {
-        new_editor.WORKSPACE_CONTROL_NAME,
-        new_box.WORKSPACE_CONTROL_NAME,
-    }
-    reopened = new_editor.show()
-    shape, channel = _offset_fields(reopened, new_box.show())
-    assert shape.singleStep() == 0.125 and channel.singleStep() == 0.5
-    assert _callbacks() == active
-
-    # 片方だけを終了しても残ったツールの外部変更監視は有効
     new_box.close()
     set_value = cast(Callable[[str, float], None], cmds.setAttr)
     set_value("armBDMainShape.offset1P", 3.5)
