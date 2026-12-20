@@ -305,10 +305,12 @@ class ShapeAttributes(qt.QScrollArea):
             if names != self._names:
                 self._names = ()
                 self._retyped = None
+                self.slider_edit.finish()
                 self._close_menu()
                 self.selection.clear()
+                # 代表の監視はそのまま使い、入力可否の変更で確定する前に下書きを捨てる
                 for row in self.rows.values():
-                    row.set_binding(row.binding)
+                    row.discard_pending_input()
                 self._names = names
                 self._sync_inputs()
             return
@@ -828,9 +830,10 @@ class ShapeAttributes(qt.QScrollArea):
         )
         if isinstance(editor, (FloatSliderSpinBox, IntSliderSpinBox)):
             editor.slider.set_delegate_input_enabled(multiple)
-        if not multiple or binding.writable_count:
+        if binding.writable_count:
             return
+        # 複数選択用に許可した入力を単独選択へ持ち越さない。Step欄は維持する
         if isinstance(editor, _NUMERIC_EDITORS):
-            editor.spin_box.setEnabled(True)
+            editor.spin_box.setEnabled(multiple)
         else:
-            editor.setEnabled(True)
+            editor.setEnabled(multiple)

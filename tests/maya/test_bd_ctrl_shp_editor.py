@@ -24,7 +24,12 @@ from bd_tools.bd_ctrl_shp_editor import (
 from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
 from bd_util.maya import ctrl_shp
-from bd_util.maya.ui import get_ui_settings_file, maya_standard_control_height
+from bd_util.maya.ui import (
+    MayaAttributeBinding,
+    MayaAttributeRow,
+    get_ui_settings_file,
+    maya_standard_control_height,
+)
 from bd_util.ui import (
     BoolCheckBox,
     BoolComboBox,
@@ -1969,6 +1974,10 @@ def test_shape_attributes_exclude_locked_plugs(
         cmds.select("hand", replace=True)
         _events()
         assert not axis.isEnabled()
+        cmds.select("arm", "hand", replace=True)
+        _events()
+        assert axis.isEnabled()
+        assert rows["axis1"].input_indicator.input_state == "locked"
     finally:
         om.MMessage.removeCallback(callback)
 
@@ -2046,6 +2055,57 @@ def test_shape_attributes_ignore_pending_input_after_target_changes(
     _events()
     assert cmds.getAttr("handBDMainShape.offset1P") == 2.5
     assert _offset_editor(window).spin_box.value() == 2.5
+
+
+def test_shape_attributes_keep_bindings_with_same_representative(
+    window: CtrlShpEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """末尾を固定して先頭を替え、再接続せずに選択とStepの下書きを捨てる。"""
+    _select_cubes(window)
+    cmds.createNode("transform", name="other", skipSelect=True)
+    window.editor.add_controllers("other")
+    window.editor.set_shape("other", shape_type="Cube")
+    window.refresh()
+    _events()
+    panel = window.shape_attributes
+    bindings = {name: row.binding for name, row in panel.rows.items()}
+    reconnected: list[MayaAttributeRow] = []
+    set_binding = MayaAttributeRow.set_binding
+
+    def record(row: MayaAttributeRow, binding: MayaAttributeBinding) -> None:
+        """同じBindingを設定し直した場合も呼び出しとして記録する。"""
+        reconnected.append(row)
+        set_binding(row, binding)
+
+    monkeypatch.setattr(MayaAttributeRow, "set_binding", record)
+    offset = _offset_editor(window)
+    offset.setSingleStep(0.25)
+    _click_attribute(window, "offset1P")
+    _click_attribute(window, "offset1N", _SHIFT)
+    assert panel.selection.selected_names() == ("offset1P", "offset1N")
+    _type_attribute(offset.step_spin_box, "9")
+    assert offset.step_spin_box.text().startswith("9")
+
+    cmds.select("other", "hand", replace=True)
+    _events()
+    assert panel.controller_names == ("other", "hand")
+    assert not panel.selection.selected_names()
+    assert not reconnected
+    for name, binding in bindings.items():
+        assert panel.rows[name].binding is binding and not binding.is_disposed
+    _press(offset.step_spin_box, qt.Qt.Key.Key_Return)
+    assert offset.singleStep() == offset.step_spin_box.value() == 0.25
+
+    # 同じ監視で外部変更に追従し、新しい2件の操作元だけを1段ずつ進める
+    _set_scalar("handBDMainShape.offset1P", 2.0)
+    _events()
+    assert offset.spin_box.value() == 2
+    offset.spin_box.stepBy(1)
+    _events()
+    assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
+    assert cmds.getAttr("otherBDMainShape.offset1P") == 0.75
+    assert cmds.getAttr("handBDMainShape.offset1P") == 2.25
+    assert cmds.getAttr("handBDMainShape.offset1N") == 0.5
 
 
 def test_shape_attributes_edit_only_filtered_group_selection(
@@ -3537,6 +3597,35 @@ def test_draw_slider_tab_switch_finishes_drag(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _show_draw_tab(window)
     assert editor.spin_box.value() == 0
+
+
+def test_draw_slider_finishes_with_same_representative(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表を保ったまま対象を減らしても、スライダーの押下とUndo区間を終える。"""
+    _select_cubes(window)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    editor = panel.rows["transparency"].editor
+    assert isinstance(editor, FloatSliderSpinBox)
+    slider = editor.slider
+    slider.setSliderDown(True)
+    slider.setValue(slider.maximum() // 2)
+    assert panel.slider_edit.is_editing
+    cmds.select("hand", replace=True)
+    _events()
+    assert not panel.slider_edit.is_editing
+    assert not slider.isSliderDown()
+
+    # 新しい対象だけを編集し、最初のドラッグ結果まで1回で戻せる
+    editor.spin_box.setValue(0.25)
+    _events()
+    assert cmds.getAttr("armBDMainShape.transparency") == 0.5
+    assert cmds.getAttr("handBDMainShape.transparency") == 0.25
+    cmds.undo()
+    _events()
+    assert editor.spin_box.value() == 0.5
+    assert cmds.getAttr("handBDMainShape.transparency") == 0.5
 
 
 def test_draw_arithmetic_range_and_lock(

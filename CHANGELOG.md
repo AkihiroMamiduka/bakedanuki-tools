@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`で代表のCubeを保ったまま他の選択を変更するとき、属性行の接続を維持します。
+  未確定の入力は従来どおり取り消し、確定したStepを保ちます。`MayaAttributeRow.discard_pending_input()`
+  を含む`bakedanuki-util`と組み合わせてください。シーンや個人設定の移行は不要です。
 - `bdCtrlShpEditor`で[ドラッグによる値編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)を
   属性名から開始するように変更しました。倍率を調整するときは、数値行の属性名を中ボタンでドラッグしてください。
   左ボタンで範囲選択するときは属性名を縦にドラッグします。値欄では引き続き文字を選択できます。

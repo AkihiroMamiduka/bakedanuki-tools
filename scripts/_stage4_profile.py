@@ -119,6 +119,9 @@ class Recorder:
                     stack.enter_context(patch.object(owner, name, wrapped))
 
             watch(MayaAttributeRow, "set_binding", "can_reuse_binding")
+            # 4-9-1の計測対象には独立した下書きの破棄処理がない
+            if hasattr(MayaAttributeRow, "discard_pending_input"):
+                watch(MayaAttributeRow, "discard_pending_input")
             watch(PlugsStore, "_register_callbacks", "dispose")
             if editor:
                 from bd_tools.bd_ctrl_shp_editor import _shape_attributes
