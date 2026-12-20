@@ -5027,6 +5027,13 @@ def test_tree_appearance_rgb_source(window: CtrlShpEditorWindow) -> None:
     assert filled[len(filled) // 2] == qt.QColor("blue")
     assert "シェイプ" in row.toolTip(0) and "RGB" in row.toolTip(0)
 
+    # 単独の形状属性を更新した直後でも、RGBの複合親への変更を見落とさない
+    _set_scalar("armBDMainShape.offset1P", 3.0)
+    set_color = cast(Callable[..., None], cmds.setAttr)
+    set_color("armBDMainShape.overrideColorRGB", 1, 1, 0, type="float3")
+    _events()
+    assert _swatch_line(row)[len(filled) // 2] == qt.QColor("yellow")
+
     # インデックス0は色指定なしでも親の色を引き継がない
     _set_scalar("armBDMainShape.overrideRGBColors", False)
     _events()

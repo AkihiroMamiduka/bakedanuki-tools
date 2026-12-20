@@ -249,8 +249,10 @@ class TreeAppearance(qt.QObject):
 
     def _queue_color(self, key: object, plug: om.MPlug) -> None:
         """子成分と複合親から届く通知を登録ごとにまとめる。"""
+        # 色の監視対象はdrawOverrideとその配下に限り、単独属性では名前を取得しない
         if (
-            key in self._colors
+            (not plug.isChild and not plug.isCompound)
+            or key in self._colors
             or key in self._shapes
             or key not in self._targets
         ):

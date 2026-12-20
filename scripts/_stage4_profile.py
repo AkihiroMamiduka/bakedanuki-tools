@@ -133,6 +133,7 @@ class Recorder:
                 )
                 from bd_tools.bd_ctrl_shp_editor.editor import Editor
                 from bd_util.maya.ctrl_shp import (
+                    attribute_edit,
                     facade,
                     inspection,
                     mpx_command,
@@ -155,6 +156,9 @@ class Recorder:
                     "_create_row",
                 )
                 watch(inspection, "_inspect")
+                # 4-9-6以降は属性編集専用の本体解決を形状表示の照会と区別する
+                if hasattr(attribute_edit, "_resolve_cube"):
+                    watch(attribute_edit, "_resolve_cube")
                 watch(facade, "prepare_edits")
                 watch(mpx_command, "apply_edits")
                 watch(ValueEdit, "__init__", "_preview", "_write", "commit")
