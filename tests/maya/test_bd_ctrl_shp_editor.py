@@ -5287,12 +5287,14 @@ def _swatch_line(row: qt.QTreeWidgetItem) -> tuple[qt.QColor, ...]:
 
 
 @pytest.fixture(params=("keep", "release"))
-def tab_watch_policy(request: pytest.FixtureRequest) -> Iterator[str]:
+def tab_watch_policy(
+    request: pytest.FixtureRequest, window: CtrlShpEditorWindow
+) -> Iterator[str]:
     """計測と同じ2方式で、タブに戻った時点の操作結果を照合する。"""
     from scripts._stage4_tabs import tab_policy
 
     policy = str(request.param)
-    with tab_policy(policy):
+    with tab_policy(policy, window=window):
         yield policy
 
 

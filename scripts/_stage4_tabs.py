@@ -17,16 +17,17 @@ __all__ = ["exercise_tabs", "tab_policy"]
 
 
 @contextmanager
-def tab_policy(policy: str) -> Iterator[None]:
-    """検証区間だけ、非表示の属性欄を選択解除時と同じ手順で切り離す。"""
-    from bd_tools.bd_ctrl_shp_editor._shape_attributes import ShapeAttributes
-
+def tab_policy(policy: str, *, window: CtrlShpEditorWindow) -> Iterator[None]:
+    """検証区間だけ、指定したウィンドウと同じ型の属性欄で監視方式を切り替える。"""
     if policy == "keep":
         yield
         return
     if policy != "release":
         raise ValueError(f"未対応のタブ監視方式です。{policy}")
-    current = ShapeAttributes.sync
+
+    # 先行テストでreloadされても、検証中のウィンドウが使っているクラスを切り替える
+    panel_type = type(window.shape_attributes)
+    current = panel_type.sync
 
     def sync(panel, names, states, *, active):
         """離れたタブは行を残して監視を外し、再訪時は通常の接続を使う。"""
@@ -35,7 +36,7 @@ def tab_policy(policy: str) -> Iterator[None]:
         elif panel.controller_names:
             panel.clear_selection()
 
-    with patch.object(ShapeAttributes, "sync", sync):
+    with patch.object(panel_type, "sync", sync):
         yield
 
 
@@ -87,7 +88,7 @@ def exercise_tabs(
         cmds.setAttr(path + attr, True)
     cmds.setAttr(path + "partType", 1)
     flush()
-    with tab_policy(policy):
+    with tab_policy(policy, window=window):
         meter.step("first_shape", partial(cmds.select, node, replace=True))
         for name, index in (("color", 2), ("draw", 1), ("return", 0)):
             meter.step(f"first_{name}", partial(select_tab, index))
