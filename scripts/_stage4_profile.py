@@ -152,16 +152,21 @@ class Recorder:
 
     @contextmanager
     def profile(
-        self, *, editor: bool, tabs: bool = False, binding: bool = False
+        self,
+        *,
+        editor: bool,
+        tabs: bool = False,
+        binding: bool = False,
+        query: bool = False,
     ) -> Iterator[None]:
         """専用プロセス内で計測し、例外時もすべての関数を元に戻す。"""
         from bd_util.maya.ui.attribute_row import MayaAttributeRow
         from bd_util.maya.ui.binding._plugs_store import PlugsStore
 
-        if binding and (not editor or self._split_selection):
-            raise ValueError(
-                "代表変更の計測とbdChannelBoxの計測は併用できません"
-            )
+        if (binding or query) and (
+            not editor or self._split_selection or tabs or (binding and query)
+        ):
+            raise ValueError("代表変更と大量選択はそれぞれ単独で計測します")
         with ExitStack() as stack:
 
             def watch(owner, *names: str, group: str | None = None) -> None:
@@ -262,12 +267,41 @@ class Recorder:
                 watch(ValueEdit, "__init__", "_preview", "_write", "commit")
             if binding:
                 _watch_binding(watch)
-                # 代表変更時のGCは、選択命令とイベント処理を合わせて記録する
+            if query:
+                _watch_query(watch)
+            if binding or query:
+                # 選択命令とイベント処理を合わせた区間でGCを記録する
                 gc.callbacks.append(self._observe_gc)
                 stack.callback(gc.callbacks.remove, self._observe_gc)
                 events = self._wrap("events", self._flush)
                 stack.enter_context(patch.object(self, "_flush", events))
             yield
+
+
+def _watch_query(watch: Callable[..., None]) -> None:
+    """大量選択の取り込み、親の解決、本体の照会、候補の判定を分けて測る。"""
+    from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, editor
+    from bd_tools.bd_ctrl_shp_editor import _shape_attributes, _shape_combo
+    from bd_tools.bd_ctrl_shp_editor.controller_tree import ControllerTree
+    from bd_util.maya.ctrl_shp import inspection, operation
+    from bd_util.maya.node.nodes import _ExistingNodeAccessor
+    from maya import cmds
+
+    # Mayaの選択を登録と照合し、ツリーと編集欄を同期する
+    watch(cmds, "select")
+    watch(CtrlShpEditorWindow, "_refresh_tree", "_sync_targets")
+    watch(editor, "selected_node_names", "_transform")
+    watch(ControllerTree, "_select_controllers", "selected_controllers")
+
+    # ジェネレーターは生成だけを測らず、列挙する側と各要素の処理を追う
+    watch(operation.ShapeQuery, "__init__")
+    watch(inspection, "_controller_path")
+    watch(inspection.Nodes, "__init__")
+    watch(_ExistingNodeAccessor, "__call__")
+    watch(_shape_combo.ShapeComboBox, "sync")
+    watch(_shape_combo, "shape_label")
+    watch(operation, "_change", "_delete_error")
+    watch(_shape_attributes.ShapeAttributes, "sync", "_sync_rows")
 
 
 def _watch_binding(watch: Callable[..., None]) -> None:

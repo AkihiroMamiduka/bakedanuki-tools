@@ -210,6 +210,83 @@ def test_reject_invalid_bindings(
     assert reason in result.stderr and "Traceback" not in result.stderr
 
 
+def _queries(
+    *, detail: bool = False, **conditions: object
+) -> dict[str, object]:
+    """2,000件を登録し、選択後の件数に応じて本体を調べた結果を作る。"""
+    metrics: dict[str, object] = {}
+    for name, calls in (
+        ("select_1", 1),
+        ("start_1000", 1000),
+        ("add_same", 1001),
+        ("add_change", 1001),
+        ("remove_same", 999),
+        ("remove_change", 999),
+        ("swap_same", 1000),
+        ("swap_change", 1000),
+        ("swap_all", 1000),
+    ):
+        sample: dict[str, object] = {"ms": [100] * 15, "median_ms": 100}
+        if detail:
+            sample["parts"] = {
+                "inspection._inspect": {
+                    "ms": [calls / 20] * 15,
+                    "calls": [calls] * 15,
+                }
+            }
+        metrics[name] = sample
+    return _result(
+        1,
+        conditions={
+            "version": "2025",
+            "runtime": "standalone",
+            "scenario": "4-10-5",
+            "nodes": 2000,
+            "samples": 15,
+            "query_detail": detail,
+            **conditions,
+        },
+        bdCtrlShpEditor=metrics,
+    )
+
+
+def test_compare_queries(tmp_path: Path) -> None:
+    """代表固定と変更を区別し、選択後の照会回数を9操作ごとに比較する。"""
+    plain = _compare(tmp_path, _queries(), _queries())
+    assert plain.returncode == 0 and "通常計測" in plain.stdout
+    assert "2,000件登録" in plain.stdout and "_same=代表固定" in plain.stdout
+    detailed = _queries(detail=True)
+    report = _compare(tmp_path, detailed, detailed, "--parts")
+    assert report.returncode == 0 and "詳細計測" in report.stdout
+    assert report.stdout.count("inspection._inspect") == 9
+    assert report.stdout.count("1001 -> 1001") == 2
+    assert report.stdout.count("999 -> 999") == 2
+    assert report.stdout.count("1000 -> 1000") == 4
+    mixed = _compare(tmp_path, _queries(), detailed)
+    assert mixed.returncode == 2 and "query_detail" in mixed.stderr
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (_queries(nodes=1001), "登録数"),
+        (_queries(samples=14), "試行数"),
+        (_queries(query_detail=0), "query_detail"),
+        (_queries(query_detail=True), "内訳"),
+        (_queries(detail=True, query_detail=False), "内訳"),
+        (dict(_queries(), bdCtrlShpEditor={"select_1": {}}), "指標"),
+        (dict(_queries(), bdChannelBox={}), "指標"),
+    ],
+)
+def test_reject_invalid_queries(
+    tmp_path: Path, data: dict[str, object], reason: str
+) -> None:
+    """登録数・試行数・内訳・指標の誤りを比較前に検出する。"""
+    result = _compare(tmp_path, data, data)
+    assert result.returncode == 2 and not result.stdout
+    assert reason in result.stderr and "Traceback" not in result.stderr
+
+
 def test_compare_parts(tmp_path: Path) -> None:
     """基準値がゼロの時間と比較先に存在しない内訳を区別する。"""
     before = _result(

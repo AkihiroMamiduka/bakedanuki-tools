@@ -58,6 +58,11 @@ def _launch() -> int:
         help="Cubeの代表を変更または固定し、選択時間と属性行の接続を測る",
     )
     mode.add_argument(
+        "--editor-query",
+        choices=("normal", "detail"),
+        help="Cubeを2,000件登録し、追加・解除・入れ替え時の形状照会を測る",
+    )
+    mode.add_argument(
         "--channel-selection",
         choices=("maya", "channel"),
         help="1,000件選択だけをツール未起動またはbdChannelBox表示中に測る",
@@ -133,6 +138,7 @@ def _launch() -> int:
         "packages": list(map(str, packages)),
         "channel_only": options.channel_only,
         "editor_binding": options.editor_binding,
+        "editor_query": options.editor_query,
         "channel_selection": options.channel_selection,
         "selection_detail": options.selection_detail,
         "visibility": options.visibility,
@@ -354,7 +360,7 @@ def _run(settings, result, meter):
         "channel_only": settings["channel_only"],
         "preferences": "fresh",
         "units": ["cm", "deg"],
-        "nodes": 1001,
+        "nodes": 2000 if settings["editor_query"] else 1001,
         "selection": {"counts": COUNTS, "order": "sample[i:i+count], i=0,1"},
         "warmup": 2,
         "samples": meter.samples,
@@ -370,18 +376,24 @@ def _run(settings, result, meter):
         conditions["scene_idle"] = "processIdleEvents"
     nodes = [
         cmds.createNode("transform", name=f"sample{i:04d}", skipSelect=True)
-        for i in range(1001)
+        for i in range(conditions["nodes"])
     ]
     cmds.select(nodes[-1], replace=True)
     _flush()
 
-    if settings["editor_binding"]:
+    if settings["editor_binding"] or settings["editor_query"]:
         # bdChannelBoxの操作や後片付けを挟まずに専用シーンを使う
         conditions.pop("channel_attribute")
-        conditions.update(
-            scenario="4-10-3",
-            binding_detail=settings["editor_binding"] == "detail",
-        )
+        if settings["editor_query"]:
+            conditions.update(
+                scenario="4-10-5",
+                query_detail=settings["editor_query"] == "detail",
+            )
+        else:
+            conditions.update(
+                scenario="4-10-3",
+                binding_detail=settings["editor_binding"] == "detail",
+            )
         _run_editor(settings, result, meter, nodes)
         return
 
@@ -483,7 +495,7 @@ def _run_editor(settings, result, meter, nodes):
 
     else:
         show_editor = tool.show
-    if settings["editor_binding"]:
+    if settings["editor_binding"] or settings["editor_query"]:
         panel = show_editor()
         _flush()
     else:
@@ -503,7 +515,11 @@ def _run_editor(settings, result, meter, nodes):
             for key, group in panel.shape_attributes.groups.items()
         },
     }
-    if settings["editor_binding"]:
+    if settings["editor_query"]:
+        from _stage4_query import exercise_query
+
+        conditions["selection"] = exercise_query(panel, nodes, meter, _flush)
+    elif settings["editor_binding"]:
         from _stage4_binding import exercise_binding
 
         conditions["selection"] = exercise_binding(panel, nodes, meter, _flush)
@@ -576,15 +592,19 @@ def _start(*, standalone: bool = False) -> None:
         try:
             selection = settings["channel_selection"]
             binding = settings["editor_binding"]
-            samples = 15 if selection or binding else (7 if standalone else 5)
+            query = settings["editor_query"]
+            dedicated = selection or binding or query
+            samples = 15 if dedicated else (7 if standalone else 5)
             detail = settings["selection_detail"]
             meter = Recorder(_flush, samples, split_selection=detail)
             profile = nullcontext()
-            if binding == "detail":
+            if query == "detail":
+                profile = meter.profile(editor=True, query=True)
+            elif binding == "detail":
                 profile = meter.profile(editor=True, binding=True)
             elif detail and selection == "channel":
                 profile = meter.profile(editor=False)
-            elif standalone and not selection and not binding:
+            elif standalone and not dedicated:
                 profile = meter.profile(
                     editor=not settings["channel_only"],
                     tabs=bool(settings["tabs"]),

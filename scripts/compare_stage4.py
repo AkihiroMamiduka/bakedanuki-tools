@@ -12,6 +12,18 @@ import sys
 
 _TOOLS = ("bdCtrlShpEditor", "bdChannelBox")
 _SELECTION_MODES = {"maya": "ツール未起動", "channel": "bdChannelBox"}
+_BINDING_METRICS = {"select_1", "same_2", "change_2"}
+_QUERY_METRICS = {
+    "select_1",
+    "start_1000",
+    "add_same",
+    "add_change",
+    "remove_same",
+    "remove_change",
+    "swap_same",
+    "swap_change",
+    "swap_all",
+}
 
 
 def _time(value: object) -> bool:
@@ -85,30 +97,35 @@ def _load(path: Path) -> dict:
         metrics = result.get("selection")
         if not isinstance(metrics, dict) or metrics.keys() != {"select_1000"}:
             raise ValueError(f"{path} の選択指標にはselect_1000が必要です")
-    elif conditions.get("scenario") == "4-10-3":
+    elif conditions.get("scenario") in ("4-10-3", "4-10-5"):
         # 両ファイルで同じ条件が欠けていても、代表固定と変更を混同しない
-        detail = conditions.get("binding_detail")
+        if conditions["scenario"] == "4-10-5":
+            nodes = conditions.get("nodes")
+            if type(nodes) is not int or nodes != 2000:
+                raise ValueError(f"{path} の登録数は2,000件必要です")
+            key, expected = "query_detail", _QUERY_METRICS
+        else:
+            key, expected = "binding_detail", _BINDING_METRICS
+        detail = conditions.get(key)
         if type(detail) is not bool:
-            raise ValueError(f"{path} のbinding_detailが不正です")
+            raise ValueError(f"{path} の{key}が不正です")
         if samples != 15:
-            raise ValueError(f"{path} の代表変更の試行数は15回必要です")
+            raise ValueError(f"{path} の選択操作の試行数は15回必要です")
         metrics = result.get("bdCtrlShpEditor")
         if (
             not isinstance(metrics, dict)
-            or metrics.keys() != {"select_1", "same_2", "change_2"}
+            or metrics.keys() != expected
             or "bdChannelBox" in result
             or "selection" in result
         ):
-            raise ValueError(f"{path} の代表変更の指標が不正です")
+            raise ValueError(f"{path} の選択操作の指標が不正です")
         for name, sample in metrics.items():
             if (
                 not isinstance(sample, dict)
                 or ("parts" in sample) != detail
                 or (detail and not sample["parts"])
             ):
-                raise ValueError(
-                    f"{path} の{name}の内訳がbinding_detailと一致しません"
-                )
+                raise ValueError(f"{path} の{name}の内訳が{key}と一致しません")
     revisions = result.get("revisions")
     if not isinstance(revisions, dict) or not all(
         isinstance(revisions.get(key), str) and revisions[key].strip()
@@ -183,6 +200,16 @@ def _compare(before, after, *, parts: bool) -> str:
         lines[0] += "  詳細計測" if a["binding_detail"] else "  通常計測"
         lines.append(
             "select_1=1件入替  same_2=2件代表固定  change_2=2件代表変更"
+        )
+    elif a.get("scenario") == "4-10-5":
+        lines[0] += "  詳細計測" if a["query_detail"] else "  通常計測"
+        lines.append(
+            "2,000件登録  select_1=1件入替  start_1000=1,000件選択  "
+            "swap_all=全件入替"
+        )
+        lines.append(
+            "add=1件追加  remove=1件解除  swap=1件入替  "
+            "_same=代表固定  _change=代表変更"
         )
     for name, result in (("Before", before), ("After", after)):
         rev = result["revisions"]
