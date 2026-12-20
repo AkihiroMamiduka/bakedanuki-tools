@@ -610,8 +610,9 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   直接入力には`Editor.set_values()`、上下操作とホイールによる増減には`Editor.add_values()`を使います。
 - **形状タブ**　`ctrl_shp.attribute_groups("Cube")`のうち`category`が`"shape"`の定義だけを順に使います。
   表示名が「Guide Line」と「Offset Line」のグループも、内部では`GuideLine`と`OffsetLine`で識別します。
-  代表の`fin`・`part`・`wide`で詳細行の有効状態を、`partType`で`partMainSize`と`partSubSize`の表示を
-  切り替えます。他の本体で同じ行が無効・非表示になる設定でも、互換性があり編集可能なら値を適用します。
+  代表の`fin`・`part`・`wide`がONのグループで詳細行を表示します。`partMainSize`と`partSubSize`は、
+  さらに`partType`が`AtEnds`の場合に表示します。他の本体で同じ行が非表示になる設定でも、
+  互換性があり編集可能なら値を適用します。
 - **描画タブ**　`category`が`"draw"`の定義からTemplateとDrawを作ります。代表の`drawStyle`が
   `Fill`なら`rateTmp`、`invertTmp`、`drawWidth`を非表示にし、属性選択から外します。
   表示の切り替えで属性値は変更しません。代表が`Line`なら、`Fill`の本体にも編集可能な線幅を適用します。
@@ -787,7 +788,8 @@ tools は引き続き登録済みの編集対象と属性行を決め、ツリ�
 工程4-9-7では `ShapeAttributes` がグループの展開状態と代表の方式から接続する行を決めます。
 `partType`・`drawStyle`・`overrideRGBColors` はタブごとに先に接続します。
 例えば Draw が閉じていても、Template の `rateTmp` と `invertTmp` が描画方式に追従します。
-Fin・Part・Wide の詳細が表示中で無効な場合も、値の監視は続けます。
+工程4-9-7-1では、定義順に接続する際に Fin・Part・Wide の先頭で代表のチェック状態を読み、
+OFF のグループの詳細行を隠します。詳細のうち `partType` 以外は再表示するまで接続しません。
 
 初表示で属性行を定義順に挿入し、Shift選択でもこの順を使います。非表示になる行は未確定入力を
 取り消し、Binding を破棄して行を残します。再表示時は現在の本体のパスでプラグを解決し、
@@ -795,7 +797,7 @@ Fin・Part・Wide の詳細が表示中で無効な場合も、値の監視は�
 反映します。閉じたグループの初期化では属性定義を使い、先頭行が未作成でも代表の本体の
 `MObjectHandle` と選択順で実行直前の対象変更を検出します。
 
-**工程4-9-7-1～3の追加計画**　tools 側で属性行の表示と、表示判定に必要な監視を分けます。
+**工程4-9-7-2～3の追加計画**　tools 側で属性行の表示と、表示判定に必要な監視を分けます。
 代表の設定、展開状態、タブに応じて次の3通りを使い分けます。
 
 | 状態 | 行の表示 | 属性の監視 | 例 |

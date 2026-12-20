@@ -2070,7 +2070,23 @@ def test_shape_attributes_layout_and_axis_edits(
         "Offset Line",
         "Transform",
     )
-    # 既定のAtEndでは両端用の行を作らず、表示したときに定義順へ挿入する
+    # OFFの3区画は先頭行だけを表示し、種類を監視するpartTypeは隠す
+    assert len(panel.rows) == 47
+    assert tuple(panel.rows) == tuple(
+        attr.name
+        for group in groups
+        for attr in group.attributes
+        if group.name not in ("Fin", "Part", "Wide")
+        or attr.name in ("fin", "part", "partType", "wide")
+    )
+    assert panel.rows["partType"].isHidden()
+    assert sum(row.isVisible() for row in panel.rows.values()) == 46
+
+    # ONにした区画の詳細を定義順に挿入し、両端用の行はAtEndsまで作らない
+    window.editor.set_values(
+        "hand", values={"fin": True, "part": True, "wide": True}
+    )
+    _events()
     assert len(panel.rows) == 57
     assert tuple(panel.rows) == tuple(
         attr.name
@@ -2081,14 +2097,29 @@ def test_shape_attributes_layout_and_axis_edits(
     _set_scalar("handBDMainShape.partType", 1)
     _events()
     assert len(panel.rows) == 59
+    assert tuple(panel.rows) == tuple(
+        attr.name for group in groups for attr in group.attributes
+    )
     for group in groups:
         layout = panel.groups[group.name].content_widget.layout()
         assert isinstance(layout, qt.QVBoxLayout)
         for index, attr in enumerate(group.attributes):
             row = panel.rows[attr.name]
             assert layout.indexOf(row) == index
-            if row.isVisible():
-                assert row.editor.height() == maya_standard_control_height(row)
+            assert row.isVisible()
+            assert row.editor.height() == maya_standard_control_height(row)
+
+    # 全行を作成済みでも、OFFに戻せば表示行とpartTypeだけが監視を続ける
+    window.editor.set_values(
+        "hand", values={"fin": False, "part": False, "wide": False}
+    )
+    _events()
+    visible = {name for name, row in panel.rows.items() if row.isVisible()}
+    watched = {
+        name for name, row in panel.rows.items() if not row.binding.is_disposed
+    }
+    assert len(visible) == 46 and "partType" not in visible
+    assert watched == visible | {"partType"}
 
     axis = panel.rows["axis1"].editor
     other = panel.rows["axis2"].editor
@@ -2575,35 +2606,59 @@ def _attribute_action(menu: qt.QMenu, label: str) -> qt.QAction:
 def test_shape_groups_toggle_details(
     window: CtrlShpEditorWindow, switch: str, detail: str
 ) -> None:
-    """チェックで詳細の編集可否を即時に変え、無効化した行だけ選択から外す。"""
+    """チェックで詳細行を表示し、隠した行だけ監視と選択から外す。"""
     _select_cubes(window)
     panel = window.shape_attributes
     control = panel.rows[switch].editor
     assert isinstance(control, BoolCheckBox) and control.isEnabled()
-    row = panel.rows[detail]
-    assert row.isVisible() and not row.isEnabled()
+    assert control.isVisible() and detail not in panel.rows
     control.click()
-    assert row.isEnabled()
+    row = panel.rows[detail]
+    assert row.isVisible() and row.isEnabled()
     assert cmds.getAttr(f"armBDMainShape.{switch}")
     assert cmds.getAttr(f"handBDMainShape.{switch}")
 
     # OFFに戻しても詳細値と他グループの選択を維持する
     field = row.editor
     assert isinstance(field, FloatValueStepSpinBox)
+    field.setSingleStep(0.25)
     field.spin_box.setValue(2.5)
     _click_attribute(window, "offset1P")
     _click_attribute(window, detail, _CTRL)
     assert panel.selection.selected_names() == ("offset1P", detail)
     control.click()
-    assert control.isEnabled() and not row.isEnabled()
+    assert control.isVisible() and control.isEnabled()
+    assert row.isHidden() and row.binding.is_disposed
     assert panel.selection.selected_names() == ("offset1P",)
     cmds.undo()
     _events()
-    assert row.isEnabled() and field.spin_box.value() == 2.5
+    assert row.isVisible() and not row.binding.is_disposed
+    assert field.spin_box.value() == 2.5
     cmds.redo()
     _events()
-    assert not row.isEnabled()
+    assert row.isHidden() and row.binding.is_disposed
     assert cmds.getAttr(f"handBDMainShape.{detail}") == 2.5
+
+    # 非表示中の変更は代表をONにした時点で同じ行へ読み直す
+    previous = row.binding
+    _set_scalar(f"handBDMainShape.{detail}", 1.75)
+    _events()
+    assert row.binding is previous
+    _set_scalar(f"handBDMainShape.{switch}", True)
+    _events()
+    assert panel.rows[detail] is row and row.isVisible()
+    assert not row.binding.is_disposed
+    assert field.spin_box.value() == 1.75 and field.singleStep() == 0.25
+
+    # 代表で見える詳細はOFFのままの本体にも一括適用する
+    field.spin_box.setValue(2)
+    assert not cmds.getAttr(f"armBDMainShape.{switch}")
+    assert cmds.getAttr(f"armBDMainShape.{detail}") == 2
+    assert cmds.getAttr(f"handBDMainShape.{detail}") == 2
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert not control.isChecked()
+    assert row.isHidden() and row.binding.is_disposed
 
 
 def test_shape_groups_follow_representative_part_type(
@@ -2614,10 +2669,12 @@ def test_shape_groups_follow_representative_part_type(
     panel = window.shape_attributes
     rows = panel.rows
     assert "partMainSize" not in rows and "partSubSize" not in rows
+    assert rows["partType"].isHidden()
     _set_scalar("handBDMainShape.part", True)
     _events()
     kind = rows["partType"].editor
-    assert isinstance(kind, EnumComboBox) and kind.isEnabled()
+    assert isinstance(kind, EnumComboBox)
+    assert kind.isVisible() and kind.isEnabled()
     assert kind.currentText() == "AtEnd" and "partMainSize" not in rows
     kind.setCurrentIndex(kind.findText("AtEnds"))
     main = rows["partMainSize"]
@@ -2650,9 +2707,15 @@ def test_shape_groups_follow_representative_part_type(
     # 同じ2本の選択順だけを変えると、OFFかつAtEndsの代表へ切り替わる
     cmds.select("hand", "arm", replace=True)
     _events()
-    assert main.isVisible() and not main.isEnabled()
-    assert not kind.isEnabled()
-    assert rows["part"].isEnabled()
+    assert main.isHidden() and sub.isHidden()
+    assert main.binding.is_disposed and sub.binding.is_disposed
+    assert rows["partType"].isHidden()
+    assert rows["part"].isVisible() and rows["part"].isEnabled()
+    _set_scalar("armBDMainShape.part", True)
+    _events()
+    assert kind.isVisible() and kind.currentText() == "AtEnds"
+    assert main.isVisible() and sub.isVisible()
+    assert size.spin_box.value() == 3.5
 
 
 def test_shape_groups_reset_includes_inactive_part_details(
@@ -2661,17 +2724,25 @@ def test_shape_groups_reset_includes_inactive_part_details(
     """見出しからの初期化は、OFFで非表示の属性も含めて一度で取り消せる。"""
     _select_cubes(window)
     panel = window.shape_attributes
-    values = {"partShape": 2, "partMainSize": 3, "partSubSize": 4, "size": 5}
+    values = {
+        "partType": 1,
+        "partShape": 2,
+        "partMainSize": 3,
+        "partSubSize": 4,
+        "size": 5,
+    }
     window.editor.set_values("arm", "hand", values=values)
     _events()
     assert "partMainSize" not in panel.rows
-    assert not panel.rows["partShape"].isEnabled()
+    assert "partShape" not in panel.rows
+    assert panel.rows["partType"].isHidden()
     menu = panel.groups["Part"].create_context_menu()
     cmds.flushUndo()
     _attribute_action(menu, "初期値に戻す").trigger()
     _events()
     result = window.editor.get_values("arm", "hand", names=values)
     defaults = {
+        "partType": 0,
         "partShape": 0,
         "partMainSize": 1,
         "partSubSize": 0.5,
@@ -2685,6 +2756,11 @@ def test_shape_groups_reset_includes_inactive_part_details(
         "arm": values,
         "hand": values,
     }
+    assert "partMainSize" not in panel.rows
+    cmds.redo()
+    _events()
+    assert window.editor.get_values("arm", "hand", names=values) == result
+    assert "partShape" not in panel.rows
 
 
 def test_shape_groups_transform_and_scale_units(
@@ -3203,6 +3279,46 @@ def test_shape_value_drag_in_display_units(
     finally:
         cmds.currentUnit(linear=original)
         _events()
+
+
+def test_shape_value_drag_bool_hides_selected_details(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Boolの横ドラッグで詳細が隠れても操作を続け、確定後に選択を整理する。"""
+    _select_cubes(window)
+    window.editor.set_values("hand", values={"wide": True, "wideWidth": 2})
+    _events()
+    panel = window.shape_attributes
+    _click_attribute(window, "wide")
+    _click_attribute(window, "wideWidth", _CTRL)
+    label = panel.rows["wide"].name_label
+    width = panel.rows["wideWidth"]
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+
+    # 左に動かして詳細を隠し、中央に戻して各本体の開始値を復元する
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, -10)
+    assert panel.value_drag.is_active and width.isHidden()
+    assert width.binding.is_disposed
+    _attribute_mouse(label, kind.MouseMove, 0)
+    assert panel.value_drag.is_active and width.isVisible()
+    assert not cmds.getAttr("armBDMainShape.wide")
+    assert cmds.getAttr("handBDMainShape.wide")
+
+    # OFFで確定しても詳細値を残し、UndoとRedoで表示を切り替える
+    _attribute_mouse(label, kind.MouseButtonRelease, -10)
+    assert width.isHidden()
+    assert panel.selection.selected_names() == ("wide",)
+    assert not cmds.getAttr("handBDMainShape.wide")
+    assert cmds.getAttr("handBDMainShape.wideWidth") == 2
+    cmds.undo()
+    _events()
+    assert width.isVisible()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert width.isHidden() and width.binding.is_disposed
 
 
 def test_shape_value_drag_enum_moves_from_each_start(

@@ -516,7 +516,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     「表示されている値に揃える」、属性行・グループの初期化、Stepと開閉状態の保存・復元に対応。
   - [x] **4-3. [形状タブの残り7区画](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)（tools）**
     ScaleからTransformまでをChannel Box順に追加。通常版Cubeの形状9グループ59項目を編集でき、
-    代表の設定によってFin・Part・Wideの詳細行の有効状態と表示を切り替える。
+    代表の設定によってFin・Part・Wideの詳細行の表示を切り替える。
   - [x] **4-4. [描画タブ](bd_ctrl_shp_editor.md#工程4-4-描画タブ)（tools・util）**
     TemplateとDrawの計11項目を追加。Line／Fillに応じた表示の切り替えと値の保持、
     `rateTmp`と`transparency`のSliderによる一括編集とドラッグ単位のUndoに対応。
@@ -548,7 +548,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **4-9-5（util・tools）**　[形状表示と変更可否の事前確認](testing.md#工程4-9-5の検証結果)でシェイプの照会結果を共有する。
   - [x] **4-9-6（util・tools）**　[複数本体への属性編集とドラッグ中の処理](testing.md#工程4-9-6の検証結果)を高速化する。
   - [x] **4-9-7（tools・util）**　[折りたたみ中・非表示の属性行](testing.md#工程4-9-7の検証結果)の接続を表示時に遅らせ、選択と再表示の両方を検証する。
-  - [ ] **4-9-7-1（tools）**　[Fin・Part・Wideの詳細行](bd_ctrl_shp_editor.md#4-9-7-1-finpartwideの詳細行)を先頭のチェックがOFFのときに隠す。
+  - [x] **4-9-7-1（tools）**　[Fin・Part・Wideの詳細行](bd_ctrl_shp_editor.md#4-9-7-1-finpartwideの詳細行)を先頭のチェックがOFFのときに隠す。
   - [ ] **4-9-7-2（tools）**　[表示条件の監視範囲](bd_ctrl_shp_editor.md#4-9-7-2-表示条件の監視範囲)を、展開状態と表示中の行に応じて絞る。
   - [ ] **4-9-7-3（tools）**　[非アクティブなタブの監視解除](testing.md#工程4-9-7の追加検証計画)を試し、現行方式と負荷・応答時間を比較して採否を決める。
   - [ ] **4-9-8（tools・util）**　Maya 2025／2026／2027で総合確認し、両ツールの改善前後を比較する。

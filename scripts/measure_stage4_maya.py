@@ -55,7 +55,7 @@ def _launch() -> int:
     mode.add_argument(
         "--visibility",
         action="store_true",
-        help="工程4-9-7の折りたたみと条件付き表示を計測する",
+        help="折りたたみ、Fin・Part・WideのON／OFFと描画方式による表示を計測する",
     )
     parser.add_argument(
         "--standalone",
@@ -291,7 +291,7 @@ def _run(settings, result, meter):
     result["version"] = settings["version"]
     result["packages"] = settings["packages"]
     conditions = result["conditions"] = {
-        "scenario": "4-9-7" if settings["visibility"] else "4-9-1",
+        "scenario": "4-9-7-1" if settings["visibility"] else "4-9-1",
         "version": settings["version"],
         "api_version": cmds.about(apiVersion=True),
         "runtime": settings["runtime"],

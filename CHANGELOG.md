@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の形状タブで、Fin・Part・Wide が OFF のときは各グループのチェック行だけを
+  表示します。詳細の値は保持され、ON に戻すと非表示中の変更も反映されます。
+  設定やシーンの移行は不要です。起動中の Maya には `bd_tools.reload_package()` で反映できます。
 - `bdCtrlShpEditor` でグループを折りたたんでいる間や、設定に応じて属性行が隠れている間は、
   表示条件の判定に必要な行を除いて監視を休止します。代表の切り替え時の処理を減らし、
   再表示時に最新の値と編集可否を取得します。設定やシーンの移行は不要です。
@@ -330,7 +333,7 @@
   `bd_tools.reload_package(reload_util=True)`で反映してください。
 - `bdCtrlShpEditor`の「形状」タブにScale、Fin、Part、Wide、Guide Line、Offset Line、
   Transformを追加し、通常版Cubeの9グループ59項目を編集できるようにしました。
-  最後に選んだコントローラーの設定に応じて詳細行を無効化・非表示にし、各行の値は保持します。
+  最後に選んだコントローラーの設定に応じて詳細行の表示を切り替え、各行の値は保持します。
   追加グループの開閉状態とStepも個人設定に保存します。既存の設定やシーンの移行は不要です。
   工程4-2-4対応版の`bakedanuki-util`を使用中なら、toolsだけを更新し、`bd_tools.reload_package()`で反映できます。
 - `bdCtrlShpEditor`の「形状」タブで複数の属性行を選び、選択中のCubeへ一括入力できます。

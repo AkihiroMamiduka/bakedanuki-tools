@@ -51,15 +51,19 @@ def exercise_visibility(
                 plug(targets[-1], attr)
             )
 
-    # 形状タブで全行が表示されるよう、各代表のPartを両端に設定する
-    for count in counts:
-        for node in nodes[count - 1 : count + 1]:
-            cmds.setAttr(plug(node, "part"), True)
-            cmds.setAttr(plug(node, "partType"), 1)
+    # 全59行を表示するため、代表になる本体だけ3機能をON、Partを両端にする
+    switches = ("fin", "part", "wide")
+    representatives = [
+        node for count in counts for node in nodes[count - 1 : count + 1]
+    ]
+    for node in representatives:
+        for switch in switches:
+            cmds.setAttr(plug(node, switch), True)
+        cmds.setAttr(plug(node, "partType"), 1)
     assert all(group.is_expanded() for group in shape.groups.values())
     for count in counts:
         alternate("expanded_select", count, "offset1P")
-        assert shape.rows["partMainSize"].isVisible()
+        assert sum(row.isVisible() for row in shape.rows.values()) == 59
     for name, group in shape.groups.items():
         group.set_expanded(name in folded)
     for count in counts:
@@ -78,6 +82,48 @@ def exercise_visibility(
         assert row.isVisible() and row.editor.spin_box.value() == value
         transform.set_expanded(False)
         flush()
+
+    # 全展開で3機能をOFFにし、旧版の無効行と新版の非表示行を同じ条件で除く
+    for node in representatives:
+        for switch in switches:
+            cmds.setAttr(plug(node, switch), False)
+    shape.groups["Axis"].expand_all()
+    flush()
+    for count in counts:
+        alternate("off_select", count, "offset1P")
+        assert (
+            sum(
+                row.isVisible() and row.isEnabled()
+                for row in shape.rows.values()
+            )
+            == 46
+        )
+
+    # PartのOFF中に方式と倍率を変更し、ONに戻す操作だけを計測する
+    node = nodes[0]
+    cmds.select(node, replace=True)
+    flush()
+    set_part = partial(cmds.setAttr, plug(node, "part"))
+    for kind, (label, key, attr) in enumerate(
+        (
+            ("AtEnd", "part_on_at_end", "partSize"),
+            ("AtEnds", "part_on_at_ends", "partMainSize"),
+        )
+    ):
+        cmds.setAttr(plug(node, "partType"), kind)
+        for index in meter.trials:
+            value = 1.25 + index * 0.25
+            cmds.setAttr(plug(node, attr), value)
+            flush()
+            meter.step(key, partial(set_part, True))
+            assert shape.rows["partType"].editor.currentText() == label
+            for name in ("partMainSize", "partSubSize"):
+                assert shape.rows[name].isVisible() == bool(kind)
+            row = shape.rows[attr]
+            assert row.isVisible() and row.isEnabled()
+            assert row.editor.spin_box.value() == value
+            set_part(False)
+            flush()
 
     # 描画タブで線専用の3行を隠し、同じ選択操作と方式変更による再表示を測る
     panel.tabs.setCurrentIndex(1)
@@ -104,7 +150,10 @@ def exercise_visibility(
 
     return {
         "registered": [len(nodes)],
+        "expanded_switches_on": switches,
+        "off_switches": switches,
         "part_type": "AtEnds",
+        "part_on": {"AtEnd": "partSize", "AtEnds": "partMainSize"},
         "folded_expanded_groups": folded,
         "reopen": ["Transform", "geoScaleX"],
         "draw": ["Line", "Fill", "transparency", "drawWidth"],

@@ -371,25 +371,37 @@ class ShapeAttributes(qt.QScrollArea):
             # Drawを閉じてもTemplateの行はdrawStyleに追従する
             if path is not None:
                 self._bind_row(path, self._attributes[driver])
-            hidden = self._hidden_names()
+            hidden = set(self._hidden_names())
+            off_groups: set[str] = set()
             for name, attr in self._attributes.items():
+                # 各グループの先頭で読んだ代表のチェック状態を詳細行に適用する
+                group = attr.group_name
+                if group in off_groups:
+                    hidden.add(name)
+                # PartがOFFでも方式判定用のpartTypeは接続したまま行だけ隠す
                 if name == driver:
                     continue
-                visible = attr.group_name in expanded and name not in hidden
                 row = self.rows.get(name)
-                if row is not None and not row.binding.is_disposed:
-                    if not visible:
+                if group not in expanded or name in hidden:
+                    if row is not None and not row.binding.is_disposed:
                         row.discard_pending_input()
                         row.binding.dispose()
-                    elif new_path is None:
-                        continue
-                if not visible:
                     continue
-                # 非表示中の改名や階層変更を反映したパスを一度だけ取得する
-                if path is None:
-                    node = om.MFnDagNode(main.object())
-                    path = cast(str, node.fullPathName())
-                self._bind_row(path, attr)
+                if (
+                    new_path is not None
+                    or row is None
+                    or row.binding.is_disposed
+                ):
+                    # 非表示中の改名や階層変更を反映したパスを一度だけ取得する
+                    if path is None:
+                        node = om.MFnDagNode(main.object())
+                        path = cast(str, node.fullPathName())
+                    self._bind_row(path, attr)
+                if (
+                    name == _GROUP_SWITCHES.get(group)
+                    and not self.rows[name].binding.view_model.value.value
+                ):
+                    off_groups.add(group)
 
         if len(self.rows) != count:
             self._place_rows()
@@ -561,28 +573,14 @@ class ShapeAttributes(qt.QScrollArea):
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
     def _update_visible_rows(
-        self, expanded: set[str], hidden: tuple[str, ...]
+        self, expanded: set[str], hidden: set[str]
     ) -> None:
-        """表示する行のうち、操作できる行だけを選択対象にする。"""
-        disabled = {
-            group
-            for group, name in _GROUP_SWITCHES.items()
-            if group in expanded
-            and not self.rows[name].binding.view_model.value.value
-        }
-
+        """展開中のグループで表示する行だけを選択とドラッグの対象にする。"""
         # フォーカスを失った数値欄から古い入力が確定される前に対象を更新する
-        inactive = {
-            name
-            for name, attr in self._attributes.items()
-            if attr.group_name in disabled
-            and name != _GROUP_SWITCHES[attr.group_name]
-        }
         active = {
             name: row.name_label
             for name, row in self.rows.items()
-            if name not in inactive
-            and name not in hidden
+            if name not in hidden
             and self._attributes[name].group_name in expanded
         }
         self._active_names = set(active)
@@ -607,13 +605,10 @@ class ShapeAttributes(qt.QScrollArea):
         if self._retyped is not None and self._retyped[0] not in active:
             self._retyped = None
 
-        # チェックボックスで復帰できる詳細は残し、方式に依存する行だけ隠す
+        # 先頭のチェックと方式で決まる表示状態を、選択対象の更新後に反映する
         for name, row in self.rows.items():
-            group = self._attributes[name].group_name
-            if group not in expanded:
+            if self._attributes[name].group_name not in expanded:
                 continue
-            if group in _GROUP_SWITCHES:
-                row.setEnabled(name not in inactive)
             if row.isHidden() != (name in hidden):
                 row.setVisible(name not in hidden)
 
