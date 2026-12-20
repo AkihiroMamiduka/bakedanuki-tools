@@ -345,9 +345,7 @@ class ShapeAttributes(qt.QScrollArea):
         old = self.rows.get(attr.name)
         previous = old.binding if old is not None else None
         try:
-            if old is not None and old.can_reuse_binding(binding):
-                old.set_binding(binding)
-            else:
+            if old is None or not old.try_set_binding(binding):
                 self._create_row(path, attr, binding, old)
             binding.state_changed.connect(partial(self._sync_input, attr.name))
             # Qtの入力途中の値ではなく、外部変更も含む代表の確定値で判定する

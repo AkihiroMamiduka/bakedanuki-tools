@@ -2043,6 +2043,7 @@ def test_shape_attributes_ignore_pending_input_after_target_changes(
     assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
 
     # 親の選択も本体の名前も同じだが、以前の入力先は既に存在しない
+    _offset_editor(window).setSingleStep(0.25)
     cmds.delete("handBDMainShape")
     cmds.createNode(
         "bdCtrlShp_Cube",
@@ -2054,7 +2055,57 @@ def test_shape_attributes_ignore_pending_input_after_target_changes(
     spin.setValue(9)
     _events()
     assert cmds.getAttr("handBDMainShape.offset1P") == 2.5
-    assert _offset_editor(window).spin_box.value() == 2.5
+    offset = _offset_editor(window)
+    assert offset.spin_box.value() == 2.5
+    assert offset.singleStep() == 0.25
+
+    # 同名の新しい本体を監視し、再作成後の最初のStep入力を一度だけ反映する
+    _set_scalar("handBDMainShape.offset1P", 3.0)
+    _events()
+    assert offset.spin_box.value() == 3
+    offset.spin_box.stepBy(1)
+    _events()
+    assert cmds.getAttr("handBDMainShape.offset1P") == 3.25
+    assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
+
+
+def test_shape_attributes_switch_locked_representative(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """別のCubeへ往復し、未確定演算を捨てて代表ごとの値とロックを反映する。"""
+    _select_cubes(window)
+    _set_scalar("armBDMainShape.offset1P", 2.0)
+    cmds.setAttr("armBDMainShape.offset1P", lock=True)
+    cmds.select("hand", replace=True)
+    _events()
+    row = window.shape_attributes.rows["offset1P"]
+    offset = _offset_editor(window)
+    offset.setSingleStep(0.25)
+    _type_attribute(offset.spin_box, "*=3")
+    assert "=" in offset.spin_box.text()
+
+    # 入力欄の無効化で旧代表への演算を確定しない
+    cmds.select("arm", replace=True)
+    _events()
+    assert row.input_indicator.input_state == "locked"
+    assert not offset.spin_box.isEnabled() and offset.step_spin_box.isEnabled()
+    assert offset.spin_box.value() == 2 and "=" not in offset.spin_box.text()
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.5
+
+    cmds.select("hand", replace=True)
+    _events()
+    assert row.input_indicator.input_state != "locked"
+    assert offset.spin_box.isEnabled() and offset.spin_box.value() == 0.5
+    assert offset.singleStep() == 0.25
+    cmds.flushUndo()
+    offset.spin_box.stepBy(1)
+    _events()
+    assert cmds.getAttr("handBDMainShape.offset1P") == 0.75
+    assert cmds.getAttr("armBDMainShape.offset1P") == 2
+    cmds.undo()
+    _events()
+    assert offset.spin_box.value() == 0.5
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_shape_attributes_keep_bindings_with_same_representative(
@@ -2070,14 +2121,14 @@ def test_shape_attributes_keep_bindings_with_same_representative(
     panel = window.shape_attributes
     bindings = {name: row.binding for name, row in panel.rows.items()}
     reconnected: list[MayaAttributeRow] = []
-    set_binding = MayaAttributeRow.set_binding
+    try_set_binding = MayaAttributeRow.try_set_binding
 
-    def record(row: MayaAttributeRow, binding: MayaAttributeBinding) -> None:
+    def record(row: MayaAttributeRow, binding: MayaAttributeBinding) -> bool:
         """同じBindingを設定し直した場合も呼び出しとして記録する。"""
         reconnected.append(row)
-        set_binding(row, binding)
+        return try_set_binding(row, binding)
 
-    monkeypatch.setattr(MayaAttributeRow, "set_binding", record)
+    monkeypatch.setattr(MayaAttributeRow, "try_set_binding", record)
     offset = _offset_editor(window)
     offset.setSingleStep(0.25)
     _click_attribute(window, "offset1P")
@@ -4336,6 +4387,48 @@ def test_color_value_drag_uses_index_step_without_step_field(
     assert cmds.getAttr("armBDMainShape.overrideColor") == 30
     assert panel.colors.index_palette.current_index() == 3
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_color_switch_connected_representative(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """接続元の遅延更新が次の代表の色や入力可否を上書きしない。"""
+    _select_cubes(window)
+    window.editor.set_values("arm", "hand", values={"overrideRGBColors": True})
+    source = "arm.overrideColorR"
+    driven = "handBDMainShape.overrideColorR"
+    editable = "armBDMainShape.overrideColorR"
+    _set_scalar(source, 0.25)
+    _set_scalar(editable, 0.5)
+    cmds.connectAttr(source, driven)
+    cmds.select("hand", replace=True)
+    _show_color_tab(window)
+    red = window.color_attributes.rows["overrideColorR"].editor
+    assert isinstance(red, FloatSliderSpinBox)
+    assert red.spin_box.value() == 0.25
+    assert not red.spin_box.isEnabled() and not red.slider.isEnabled()
+
+    # 接続元の変更通知を処理する前に、入力可能な別の代表へ付け替える
+    _set_scalar(source, 0.75)
+    cmds.select("arm", replace=True)
+    window.refresh()
+    assert window.color_attributes.controller_names == ("arm",)
+    _events()
+    assert red.spin_box.isEnabled() and red.slider.isEnabled()
+    assert red.spin_box.value() == 0.5
+    red.spin_box.setValue(1.0)
+    _events()
+    assert cmds.getAttr(editable) == 1
+    assert cmds.getAttr(driven) == 0.75 and cmds.isConnected(source, driven)
+
+    # 元の代表に戻ると、接続先の最新値とその後の外部変更を反映する
+    cmds.select("hand", replace=True)
+    _events()
+    assert not red.spin_box.isEnabled() and not red.slider.isEnabled()
+    assert red.spin_box.value() == 0.75
+    _set_scalar(source, 0.125)
+    _events()
+    assert red.spin_box.value() == 0.125
 
 
 def test_color_value_drag_skips_connected_representative(

@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor`で別のCubeを選択したとき、属性行の再利用判定と入力元の切り替えを
+  まとめました。`MayaAttributeRow.try_set_binding()` を含む `bakedanuki-util` と
+  組み合わせてください。シーンや個人設定の移行は不要です。
 - `bdCtrlShpEditor`で代表のCubeを保ったまま他の選択を変更するとき、属性行の接続を維持します。
   未確定の入力は従来どおり取り消し、確定したStepを保ちます。`MayaAttributeRow.discard_pending_input()`
   を含む`bakedanuki-util`と組み合わせてください。シーンや個人設定の移行は不要です。

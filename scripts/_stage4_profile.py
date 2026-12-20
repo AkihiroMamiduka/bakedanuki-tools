@@ -119,6 +119,9 @@ class Recorder:
                     stack.enter_context(patch.object(owner, name, wrapped))
 
             watch(MayaAttributeRow, "set_binding", "can_reuse_binding")
+            # 4-9-3以降は再利用の判定と接続をまとめた入口も計測する
+            if hasattr(MayaAttributeRow, "try_set_binding"):
+                watch(MayaAttributeRow, "try_set_binding")
             # 4-9-1の計測対象には独立した下書きの破棄処理がない
             if hasattr(MayaAttributeRow, "discard_pending_input"):
                 watch(MayaAttributeRow, "discard_pending_input")
