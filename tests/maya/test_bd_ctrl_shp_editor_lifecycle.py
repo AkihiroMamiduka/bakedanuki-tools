@@ -1,0 +1,212 @@
+# coding: utf-8
+"""同時に開いた属性編集ツールのStep設定と監視の寿命を検証する。"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, cast
+
+import pytest
+
+if TYPE_CHECKING:
+    from bd_tools.bd_channel_box.ui import ChannelBoxWindow
+    from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
+    from bd_util.maya.ui import MayaDockableWindow
+    from bd_util.ui import FloatValueStepSpinBox
+
+
+def test_editor_and_channel_box_lifecycle(tmp_path: Path) -> None:
+    """両packageのreloadと設定保存を別のmayapyと専用の設定先に隔離する。"""
+    result = subprocess.run(
+        [sys.executable, "-B", __file__],
+        env={
+            **os.environ,
+            "MAYA_APP_DIR": str(tmp_path),
+            "QT_QPA_PLATFORM": "offscreen",
+            "PYTHONIOENCODING": "utf-8",
+        },
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
+    )
+    # Qtの通知内で発生した例外はプロセスの終了コードに反映されないことがある
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert "Traceback (most recent call last)" not in output, output
+
+
+def _events() -> None:
+    """予約済みの更新と旧Windowの遅延削除を処理する。"""
+    from bd_util.ui import qt
+
+    for _ in range(3):
+        qt.QApplication.processEvents()
+        qt.QApplication.sendPostedEvents(None, qt.QEvent.Type.DeferredDelete)
+
+
+def _install_host(
+    patch: pytest.MonkeyPatch, windows: dict[str, MayaDockableWindow]
+) -> None:
+    """standaloneでは作れないworkspaceControlの表示・削除だけを代替する。"""
+    from bd_util.maya.ui import MayaDockableWindow
+    from bd_util.maya.ui.dock import workspace_control
+    from bd_util.ui import qt
+
+    def show(window: MayaDockableWindow, **_options: object) -> None:
+        """各controlに実Qt Windowを保持する。"""
+        windows[window.objectName() + "WorkspaceControl"] = window
+        qt.QWidget.setVisible(window, True)
+
+    def delete(name: str) -> None:
+        """controlが所有するWindowの遅延削除を再現する。"""
+        window = windows.pop(name)
+        window.hide()
+        window.deleteLater()
+
+    restore: Callable[[str], None] = lambda _n: None
+    schedule: Callable[[str, qt.QWidget], None] = lambda _n, _w: None
+    patch.setattr(MayaDockableWindow, "show", show)
+    patch.setattr(workspace_control, "exists", windows.__contains__)
+    patch.setattr(workspace_control, "restore", restore)
+    patch.setattr(workspace_control, "delete", delete)
+    patch.setattr(workspace_control, "schedule_ensure_on_screen", schedule)
+
+
+def _callbacks() -> tuple[int, int]:
+    """transformとCubeに残っているMaya callback数を返す。"""
+    from maya.api import OpenMaya as om
+
+    def count(name: str) -> int:
+        """指定ノードに対する登録をMayaから直接取得する。"""
+        nodes = om.MSelectionList()
+        nodes.add(name)
+        return len(
+            cast(
+                om.MCallbackIdArray,
+                om.MMessage.nodeCallbacks(nodes.getDependNode(0)),
+            )
+        )
+
+    return count("arm"), count("armBDMainShape")
+
+
+def _offset_fields(
+    editor: CtrlShpEditorWindow, box: ChannelBoxWindow
+) -> tuple[FloatValueStepSpinBox, FloatValueStepSpinBox]:
+    """同名の距離属性を表示し、現在の世代の入力欄を取得する。"""
+    from maya import cmds
+
+    from bd_util.ui import FloatValueStepSpinBox
+
+    editor.editor.add_controllers("arm")
+    cmds.select("arm", replace=True)
+    editor.refresh()
+    _events()
+    shape = editor.shape_attributes.rows["offset1P"].editor
+    channel = next(
+        row.editor
+        for row in box.widget.row_widgets
+        if row.row.attribute.path == "offset1P"
+    )
+    assert isinstance(shape, FloatValueStepSpinBox)
+    assert isinstance(channel, FloatValueStepSpinBox)
+    return shape, channel
+
+
+def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
+    """同じStepキーの保存・復元と、reload前後の監視の付け替えを調べる。"""
+    from maya import cmds
+
+    import bd_tools
+    import bd_util
+    from bd_tools import bd_channel_box, bd_ctrl_shp_editor
+    from bd_util.maya.ui.settings import get_ui_settings_root
+    from bd_util.ui import qt
+
+    assert get_ui_settings_root().is_relative_to(
+        Path(os.environ["MAYA_APP_DIR"])
+    )
+    windows: dict[str, MayaDockableWindow] = {}
+    _install_host(patch, windows)
+    reload_util = bd_util.reload_package
+
+    def reload_with_host(clear_pycache: bool) -> ModuleType:
+        """実utilのreload後、新世代のWindowにも同じ表示先を使う。"""
+        package = reload_util(clear_pycache)
+        _install_host(patch, windows)
+        return package
+
+    patch.setattr(bd_util, "reload_package", reload_with_host)
+
+    # 親にも同じ属性を作り、両ツールが同一の属性パス・単位を使うようにする
+    cmds.createNode("transform", name="arm")
+    cmds.addAttr(
+        "arm", longName="offset1P", attributeType="doubleLinear", keyable=True
+    )
+    model = bd_ctrl_shp_editor.Editor()
+    model.add_controllers("arm")
+    model.set_shape("arm", shape_type="Cube")
+    baseline = _callbacks()
+    editor = bd_ctrl_shp_editor.show()
+    box = bd_channel_box.show()
+    shape, channel = _offset_fields(editor, box)
+    shape.setSingleStep(0.125)
+    channel.setSingleStep(0.5)
+    _events()
+    assert shape.singleStep() == 0.125 and channel.singleStep() == 0.5
+    (shape_entry,) = editor.shape_attributes.step_profile.entries
+    (channel_entry,) = box.widget.step_profile.entries
+    assert shape_entry.key == channel_entry.key
+    assert shape_entry.unit_kind == channel_entry.unit_kind
+    active = _callbacks()
+    assert active[0] > baseline[0] and active[1] > baseline[1]
+
+    # 古い監視の解除と、開いていた両ツールの自動復元を確認する
+    binding = editor.shape_attributes.rows["offset1P"].binding
+    controller = box.widget.controller
+    bd_tools.reload_package(reload_util=True)
+    assert (
+        editor.is_disposed and binding.is_disposed and controller.is_disposed
+    )
+    _events()
+    assert not qt.isValid(editor) and not qt.isValid(box)
+    from bd_tools import bd_channel_box as new_box
+    from bd_tools import bd_ctrl_shp_editor as new_editor
+
+    assert set(windows) == {
+        new_editor.WORKSPACE_CONTROL_NAME,
+        new_box.WORKSPACE_CONTROL_NAME,
+    }
+    reopened = new_editor.show()
+    shape, channel = _offset_fields(reopened, new_box.show())
+    assert shape.singleStep() == 0.125 and channel.singleStep() == 0.5
+    assert _callbacks() == active
+
+    # 片方だけを終了しても残ったツールの外部変更監視は有効
+    new_box.close()
+    set_value = cast(Callable[[str, float], None], cmds.setAttr)
+    set_value("armBDMainShape.offset1P", 3.5)
+    _events()
+    assert shape.spin_box.value() == 3.5
+    new_editor.close()
+    _events()
+    assert not windows
+    assert _callbacks() == baseline
+
+
+if __name__ == "__main__":
+    import maya.standalone
+
+    from bd_util.ui import qt
+
+    application = qt.QApplication([])
+    maya.standalone.initialize(name="python")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _check_lifecycle(monkeypatch)

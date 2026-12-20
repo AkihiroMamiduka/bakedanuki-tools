@@ -491,7 +491,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **3-5. [選択の維持と表示の同期](bd_ctrl_shp_editor.md#工程3-5-選択の維持と表示の同期)（tools）**
     シェイプの追加・削除・親変更とUndo／Redoに形状欄が追従。一括操作時も検索条件・
     部分選択・開閉状態・スクロール位置を維持。
-- [ ] **4. [属性編集](bd_ctrl_shp_editor.md#第4段階-属性編集)**
+- [x] **4. [属性編集](bd_ctrl_shp_editor.md#第4段階-属性編集)**
   通常版Cubeの形状・描画・カラーを対象に、[共通操作とUIの分担](architecture.md#第4段階の属性編集の分担)に
   沿って進める。各工程で[単独実行と操作感を検証する](testing.md#第4段階の検証計画)。
   - [x] **4-1-1. [属性とグループの定義・取得](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
@@ -526,7 +526,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **4-6. [ツリーの形状と色見本](bd_ctrl_shp_editor.md#工程4-6-ツリーの形状と色見本)（tools）**
     コントローラー名の右に形状名、左に本体色の塗りつぶしまたは親の色の枠線を表示。
     設定元と値のツールチップ、Maya側の変更とUndo／Redoへの追従に対応。
-  - [ ] **4-7. [四則演算入力と倍率編集](bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)（tools・util）**
+  - [x] **4-7. [四則演算入力と倍率編集](bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)（tools・util）**
     - [x] **4-7-1（tools・util）**　値操作のPython APIを統一し、`multiply_values()`と`negate_values()`を追加。
     - [x] **4-7-2（util）**　[共通SpinBoxの四則演算入力](bd_ctrl_shp_editor.md#4-7-2-共通spinboxの四則演算入力)で、標準の計算・反映と独自処理への委譲に対応。
     - [x] **4-7-3（tools・util）**　bdCtrlShpEditorの形状・描画・カラーに[演算入力と「正負を反転する」](bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)を追加。Python APIに`divide_values()`と`can_negate_values()`を追加。
@@ -536,8 +536,9 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     - [x] **4-7-7（tools・util）**　[bdCtrlShpEditorの形状・描画・カラー](bd_ctrl_shp_editor.md#4-7-7-bdctrlshpeditorへの導入)に`ValueDrag`を導入。属性名からのStep加減算、Bool・Enumの切り替え、倍率編集に対応。
     - [x] **4-7-8（tools・util）**　[bdChannelBox](bd_channel_box.md#工程4-7-四則演算入力と倍率編集)の数値欄と一括入力欄に四則演算を導入。各ノードの評価値から計算し、変更を1回のUndoにまとめる。
     - [x] **4-7-9（tools・util）**　bdChannelBoxの値編集モードに[属性名のドラッグ編集](help/tool/bd-channel-box/index.md#属性名をドラッグして値を変える)と「正負を反転する」を追加。
-  - [ ] **4-8. 総合確認（tools・util）**　削除と再作成時の設定復元、Undo／Redoと外部変更への追従、
-    多数選択時の応答性、共通化前後の処理時間を確認する。
+  - [x] **4-8. [総合確認](bd_ctrl_shp_editor.md#工程4-8-総合確認)（tools・util）**　再作成時の復元、
+    Undo／Redoと外部変更への追従、Stepの独立性、監視解除を検証。
+    [共通化前後の応答時間と検証時の注意点](testing.md#工程4-8の応答性の比較)を記録。
 - [ ] **5. 変形とフォーカス範囲**　通常版とDeformable版の即時置換、変形入力・接続の復元、
   FocusBoundingBoxの先頭配置、OFFと`None`を経由した設定復元を確認する。
 - [ ] **6. 形状の拡充**　対象の個別形状とアイコン一覧を揃える。異なる型の一括編集、

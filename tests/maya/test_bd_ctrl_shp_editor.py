@@ -4394,6 +4394,92 @@ def _swatch_line(row: qt.QTreeWidgetItem) -> tuple[qt.QColor, ...]:
     )
 
 
+def test_stage4_edit_recreate_and_resume(window: CtrlShpEditorWindow) -> None:
+    """3タブとMayaから編集した各本体を一括で再作成し、履歴を往復して再編集する。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values("arm", values={"offset1P": 0.5})
+    editor.set_values("hand", values={"offset1P": 1.5})
+    _events()
+
+    # 形状は各開始値の2倍にして、描画とインデックスカラーを両方へ適用する
+    label = window.shape_attributes.rows["offset1P"].name_label
+    kind = qt.QEvent.Type
+    _attribute_mouse(label, kind.MouseButtonPress, button=_MIDDLE)
+    _attribute_mouse(label, kind.MouseMove, 150, button=_MIDDLE)
+    _attribute_mouse(label, kind.MouseButtonRelease, 150, button=_MIDDLE)
+    _show_draw_tab(window)
+    width = window.draw_attributes.rows["drawWidth"].editor
+    assert isinstance(width, FloatValueStepSpinBox)
+    width.spin_box.setValue(3.5)
+    _show_color_tab(window)
+    colors = window.color_attributes.colors
+    assert colors is not None
+    colors.index_palette.button(17).click()
+    _events()
+
+    # 非代表の線幅と代表のカラーを別々に上書きし、再選択せずに最新値を確認する
+    _set_scalar("armBDMainShape.drawWidth", 2.5)
+    _set_scalar("handBDMainShape.overrideRGBColors", True)
+    _set_scalar("handBDMainShape.overrideColorB", 1.0)
+    _events()
+    assert colors.swatch.text() == "#0000FF"
+    latest = editor.get_values("arm", "hand")
+    assert [v["offset1P"] for v in latest.values()] == [1.0, 3.0]
+    assert [v["drawWidth"] for v in latest.values()] == [2.5, 3.5]
+    window.tabs.setCurrentIndex(0)
+    _events()
+    tree = window.controller_tree
+    arm, hand = tree.topLevelItem(0), tree.topLevelItem(1)
+
+    def check_shapes(present: bool) -> None:
+        """実属性・色見本・代表の値と選択が同じ履歴位置を示すことを確認する。"""
+        _events()
+        _assert_synced(window, "arm", "hand")
+        assert tree.selection() == ("arm", "hand")
+        assert arm.text(1) == hand.text(1) == window.shape_combo.currentText()
+        if present:
+            assert arm.text(1) == "Cube"
+            assert editor.get_values("arm", "hand") == latest
+            assert _offset_editor(window).spin_box.value() == 3.0
+            assert "17" in arm.toolTip(0) and "RGB" in hand.toolTip(0)
+            assert qt.QColor("blue") in _swatch_line(hand)
+        else:
+            assert arm.text(1) == "None" and not cmds.ls(type="bdCtrlShp_Cube")
+            assert arm.icon(0).isNull() and hand.icon(0).isNull()
+
+    # 削除と再作成は各1回のUndoで戻り、表示の同期は履歴を増やさない
+    check_shapes(True)
+    cmds.flushUndo()
+    _activate_shape(window, 0)
+    check_shapes(False)
+    _activate_shape(window, 1)
+    check_shapes(True)
+    cmds.undo()
+    check_shapes(False)
+    cmds.undo()
+    check_shapes(True)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    check_shapes(False)
+    cmds.redo()
+    check_shapes(True)
+
+    # 再作成された本体への演算入力も一度だけ適用し、外部変更にも追従する
+    spin = _offset_editor(window).spin_box
+    _type_attribute(spin, "*=0.5")
+    _press(spin, qt.Qt.Key.Key_Return)
+    _events()
+    assert cmds.getAttr("armBDMainShape.offset1P") == 0.5
+    assert cmds.getAttr("handBDMainShape.offset1P") == 1.5
+    cmds.undo()
+    check_shapes(True)
+    _set_scalar("handBDMainShape.offset1P", 2.25)
+    _events()
+    assert _offset_editor(window).spin_box.value() == 2.25
+    _assert_synced(window, "arm", "hand")
+
+
 def test_tree_appearance_shape_lifecycle(window: CtrlShpEditorWindow) -> None:
     """作成・削除と親の欠損を区別し、グループの名前とアイコンを保つ。"""
     editor = window.editor
