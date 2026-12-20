@@ -63,6 +63,21 @@ def _launch() -> int:
         help="Cubeを2,000件登録し、追加・解除・入れ替え時の形状照会を測る",
     )
     mode.add_argument(
+        "--editor-drag",
+        choices=("normal", "detail"),
+        help="1件選択時の左・中ドラッグを初回から15回ずつ測る",
+    )
+    parser.add_argument(
+        "--drag-sequence",
+        action="store_true",
+        help="標準計測と同じ選択・入力・外部変更を先に行う",
+    )
+    parser.add_argument(
+        "--drag-idle",
+        action="store_true",
+        help="ドラッグの前にMayaの遅延処理を進め、待ち時間を別に記録する",
+    )
+    mode.add_argument(
         "--channel-selection",
         choices=("maya", "channel"),
         help="1,000件選択だけをツール未起動またはbdChannelBox表示中に測る",
@@ -90,6 +105,12 @@ def _launch() -> int:
     options = parser.parse_args()
     if options.selection_detail and not options.channel_selection:
         parser.error("--selection-detail には --channel-selection が必要です")
+    if not options.editor_drag and (
+        options.drag_sequence or options.drag_idle
+    ):
+        parser.error("ドラッグの追加条件には --editor-drag が必要です")
+    if options.drag_idle and options.standalone:
+        parser.error("--drag-idle はMaya本体でのみ使用できます")
     version = options.version
     runtime = "standalone" if options.standalone else "maya"
     binary = "mayapy.exe" if options.standalone else "maya.exe"
@@ -139,6 +160,9 @@ def _launch() -> int:
         "channel_only": options.channel_only,
         "editor_binding": options.editor_binding,
         "editor_query": options.editor_query,
+        "editor_drag": options.editor_drag,
+        "drag_sequence": options.drag_sequence,
+        "drag_idle": options.drag_idle,
         "channel_selection": options.channel_selection,
         "selection_detail": options.selection_detail,
         "visibility": options.visibility,
@@ -226,7 +250,9 @@ def _flush() -> None:
         qt.QApplication.sendPostedEvents(None, qt.QEvent.Type.DeferredDelete)
 
 
-def _exercise(meter, nodes, spin, selected, attribute, *, panel=None):
+def _exercise(
+    meter, nodes, spin, selected, attribute, *, panel=None, prepare_drag=False
+):
     """同じ型への切替、件数別の選択、小数欄の連続入力と外部変更を比較する。"""
     from maya import cmds
 
@@ -280,6 +306,8 @@ def _exercise(meter, nodes, spin, selected, attribute, *, panel=None):
 
     # 末尾の本体を固定し、先頭の1件だけを交互に入れ替える
     alternate("same_2", [nodes[0], nodes[2]], [nodes[1], nodes[2]])
+    if prepare_drag:
+        return
     for count in COUNTS:
         targets = nodes[:count]
         cmds.select(targets, replace=True)
@@ -334,6 +362,7 @@ def _tx_spin(widget):
 def _run(settings, result, meter):
     """Mayaが起動を終えた後、専用のシーンで2つのツールを順に検証する。"""
     from maya import cmds
+    from _stage4_profile import Recorder
     import bd_tools
     import bd_util
     from bd_tools import bd_channel_box
@@ -381,6 +410,22 @@ def _run(settings, result, meter):
     cmds.select(nodes[-1], replace=True)
     _flush()
 
+    # 先行操作には標準計測の試行数を使い、ドラッグの集計に混ぜない
+    editor_meter = meter
+    if settings["editor_drag"]:
+        conditions.update(
+            scenario="4-10-7",
+            warmup=0,
+            drag_detail=settings["editor_drag"] == "detail",
+            drag_idle=settings["drag_idle"],
+            drag_sequence=settings["drag_sequence"],
+            selection={"counts": [1], "order": "sample0000"},
+        )
+        if not settings["drag_sequence"]:
+            conditions.pop("channel_attribute")
+            _run_editor(settings, result, meter, nodes)
+            return
+        meter = Recorder(_flush, 7 if standalone else 5)
     if settings["editor_binding"] or settings["editor_query"]:
         # bdChannelBoxの操作や後片付けを挟まずに専用シーンを使う
         conditions.pop("channel_attribute")
@@ -461,12 +506,16 @@ def _run(settings, result, meter):
     if selection:
         result["selection"] = meter.report()
         return
+    if settings["editor_drag"]:
+        meter.report()
+        _run_editor(settings, result, editor_meter, nodes, prepare=meter)
+        return
     result["bdChannelBox"] = meter.report()
     if not settings["channel_only"]:
         _run_editor(settings, result, meter, nodes)
 
 
-def _run_editor(settings, result, meter, nodes):
+def _run_editor(settings, result, meter, nodes, *, prepare=None):
     """通常版Cubeを登録し、初回表示と選択切り替え後の操作を区別する。"""
     from bd_tools import bd_ctrl_shp_editor as tool
     from maya import cmds
@@ -495,7 +544,11 @@ def _run_editor(settings, result, meter, nodes):
 
     else:
         show_editor = tool.show
-    if settings["editor_binding"] or settings["editor_query"]:
+    if (
+        settings["editor_binding"]
+        or settings["editor_query"]
+        or settings["editor_drag"]
+    ):
         panel = show_editor()
         _flush()
     else:
@@ -515,7 +568,43 @@ def _run_editor(settings, result, meter, nodes):
             for key, group in panel.shape_attributes.groups.items()
         },
     }
-    if settings["editor_query"]:
+    if settings["editor_drag"]:
+        from _stage4_drag import exercise_drag_start
+
+        if prepare is not None:
+            rows = panel.shape_attributes.rows
+            _exercise(
+                prepare,
+                nodes,
+                lambda: rows["offset1P"].editor.spin_box,
+                panel.selected_controllers,
+                lambda node: node + "BDMainShape.offset1P",
+                panel=panel,
+                prepare_drag=True,
+            )
+            prepare.report()
+        conditions["editor"].update(
+            drag_dx={"left": [6, 16], "middle": [150]},
+            drag_order=["left", "middle"],
+            step=1,
+            start_value=2.75,
+        )
+        if settings["drag_idle"]:
+            conditions["drag_idle_policy"] = "empty_or_512_with_events"
+        try:
+            result["drag_trace"] = exercise_drag_start(
+                panel,
+                nodes[0],
+                meter,
+                _flush,
+                detail=conditions["drag_detail"],
+                idle=conditions["drag_idle"],
+            )
+        except Exception:
+            # Mayaの遅延処理などで履歴検査に失敗した試行は比較には使わない
+            result["interrupted_drag"] = meter.report(partial=True)
+            raise
+    elif settings["editor_query"]:
         from _stage4_query import exercise_query
 
         conditions["selection"] = exercise_query(panel, nodes, meter, _flush)
@@ -593,12 +682,20 @@ def _start(*, standalone: bool = False) -> None:
             selection = settings["channel_selection"]
             binding = settings["editor_binding"]
             query = settings["editor_query"]
-            dedicated = selection or binding or query
+            drag = settings["editor_drag"]
+            dedicated = selection or binding or query or drag
             samples = 15 if dedicated else (7 if standalone else 5)
             detail = settings["selection_detail"]
-            meter = Recorder(_flush, samples, split_selection=detail)
+            meter = Recorder(
+                _flush,
+                samples,
+                split_selection=detail,
+                warmup=0 if drag else 2,
+            )
             profile = nullcontext()
-            if query == "detail":
+            if drag == "detail":
+                profile = meter.profile(editor=True, drag=True)
+            elif query == "detail":
                 profile = meter.profile(editor=True, query=True)
             elif binding == "detail":
                 profile = meter.profile(editor=True, binding=True)

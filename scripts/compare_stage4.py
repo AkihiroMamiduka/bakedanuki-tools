@@ -24,6 +24,11 @@ _QUERY_METRICS = {
     "swap_change",
     "swap_all",
 }
+_DRAG_METRICS = {
+    f"{button}_{step}"
+    for button in ("left", "middle")
+    for step in ("begin", "move", "commit")
+}
 
 
 def _time(value: object) -> bool:
@@ -97,9 +102,21 @@ def _load(path: Path) -> dict:
         metrics = result.get("selection")
         if not isinstance(metrics, dict) or metrics.keys() != {"select_1000"}:
             raise ValueError(f"{path} の選択指標にはselect_1000が必要です")
-    elif conditions.get("scenario") in ("4-10-3", "4-10-5"):
-        # 両ファイルで同じ条件が欠けていても、代表固定と変更を混同しない
-        if conditions["scenario"] == "4-10-5":
+    elif conditions.get("scenario") in ("4-10-3", "4-10-5", "4-10-7"):
+        # 両ファイルで同じ条件が欠けていても、異なる操作を混同しない
+        drag = conditions["scenario"] == "4-10-7"
+        if drag:
+            nodes = conditions.get("nodes")
+            if type(nodes) is not int or nodes != 1001:
+                raise ValueError(f"{path} の登録数は1,001件必要です")
+            warmup = conditions.get("warmup")
+            if type(warmup) is not int or warmup != 0:
+                raise ValueError(f"{path} のwarmupは0にしてください")
+            for flag in ("drag_idle", "drag_sequence"):
+                if type(conditions.get(flag)) is not bool:
+                    raise ValueError(f"{path} の{flag}が不正です")
+            key, expected = "drag_detail", _DRAG_METRICS
+        elif conditions["scenario"] == "4-10-5":
             nodes = conditions.get("nodes")
             if type(nodes) is not int or nodes != 2000:
                 raise ValueError(f"{path} の登録数は2,000件必要です")
@@ -110,7 +127,7 @@ def _load(path: Path) -> dict:
         if type(detail) is not bool:
             raise ValueError(f"{path} の{key}が不正です")
         if samples != 15:
-            raise ValueError(f"{path} の選択操作の試行数は15回必要です")
+            raise ValueError(f"{path} の試行数は15回必要です")
         metrics = result.get("bdCtrlShpEditor")
         if (
             not isinstance(metrics, dict)
@@ -118,7 +135,7 @@ def _load(path: Path) -> dict:
             or "bdChannelBox" in result
             or "selection" in result
         ):
-            raise ValueError(f"{path} の選択操作の指標が不正です")
+            raise ValueError(f"{path} の操作の指標が不正です")
         for name, sample in metrics.items():
             if (
                 not isinstance(sample, dict)
@@ -126,6 +143,16 @@ def _load(path: Path) -> dict:
                 or (detail and not sample["parts"])
             ):
                 raise ValueError(f"{path} の{name}の内訳が{key}と一致しません")
+            if drag and detail:
+                parts = sample["parts"]
+                if (
+                    not isinstance(parts, dict)
+                    or "gesture" not in parts
+                    or "events" not in parts
+                ):
+                    raise ValueError(
+                        f"{path} の{name}にgestureとeventsが必要です"
+                    )
     revisions = result.get("revisions")
     if not isinstance(revisions, dict) or not all(
         isinstance(revisions.get(key), str) and revisions[key].strip()
@@ -145,6 +172,24 @@ def _load(path: Path) -> dict:
 def _summary(ms) -> str:
     """1回の操作の中央値と最小・最大をミリ秒で示す。"""
     return f"{median(ms):.3f} [{min(ms):.3f}..{max(ms):.3f}]"
+
+
+def _drag_start(sample: dict) -> str:
+    """初回と開始時間が最長の回で、操作とイベントの同じ試行を対応付ける。"""
+    ms = sample["ms"]
+    parts = sample.get("parts")
+
+    def trial(index: int) -> str:
+        """先頭を1回目とし、詳細計測時は操作と直後のイベント処理も示す。"""
+        label = f"#{index + 1} {ms[index]:.3f}ms"
+        if parts:
+            label += (
+                f" (gesture={parts['gesture']['ms'][index]:.3f}"
+                f" events={parts['events']['ms'][index]:.3f})"
+            )
+        return label
+
+    return f"初回 {trial(0)}  最長 {trial(ms.index(max(ms)))}"
 
 
 def _row(name, before, after, *, part=False) -> str:
@@ -186,6 +231,7 @@ def _compare(before, after, *, parts: bool) -> str:
 
     # 両方の結果にある全指標を検証してから、一括で出力する
     selection = a.get("scenario") == "4-10-1"
+    drag = a.get("scenario") == "4-10-7"
     tools = (
         ["selection"]
         if selection
@@ -210,6 +256,12 @@ def _compare(before, after, *, parts: bool) -> str:
         lines.append(
             "add=1件追加  remove=1件解除  swap=1件入替  "
             "_same=代表固定  _change=代表変更"
+        )
+    elif drag:
+        lines[0] += "  詳細計測" if a["drag_detail"] else "  通常計測"
+        lines.append(
+            "1,001件登録・1件選択  左・中ドラッグを初回から各15回  "
+            f"drag_idle={a['drag_idle']}  drag_sequence={a['drag_sequence']}"
         )
     for name, result in (("Before", before), ("After", after)):
         rev = result["revisions"]
@@ -248,6 +300,9 @@ def _compare(before, after, *, parts: bool) -> str:
                 raise ValueError(f"{tool}/{name} の試行数が一致しません")
             lines.append(_row(name, left, right))
             if parts:
+                if drag and name.endswith("_begin"):
+                    lines.append(f"  Before  {_drag_start(left)}")
+                    lines.append(f"  After   {_drag_start(right)}")
                 x, y = left.get("parts", {}), right.get("parts", {})
                 for key in sorted(x.keys() | y.keys()):
                     # 両方の全試行で未使用なら省き、変更後に0回になった処理は残す

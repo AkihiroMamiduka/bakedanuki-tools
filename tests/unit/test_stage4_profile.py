@@ -50,6 +50,22 @@ def test_incomplete_series() -> None:
         meter.report()
 
 
+def test_interrupted_drag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """履歴の検査で中断した場合も、終了済みの区間は初回から調べられる。"""
+    times = iter((0, 71_000_000, 80_000_000, 82_000_000))
+    monkeypatch.setattr(profile, "perf_counter_ns", lambda: next(times))
+    meter = profile.Recorder(lambda: None, samples=15, warmup=0)
+    meter.step("left_begin", lambda: None)
+    meter.step("left_move", lambda: None)
+    with pytest.raises(ValueError, match="left_begin"):
+        meter.report()
+    result = meter.report(partial=True)
+    assert result["left_begin"]["ms"] == [71.0]
+    assert result["left_move"]["ms"] == [2.0]
+    assert "left_commit" not in result
+    assert meter.report() == {}
+
+
 def test_selection_timing(monkeypatch: pytest.MonkeyPatch) -> None:
     """選択中と選択後の境界を共用し、例外後に準備2回を除いた値を残す。"""
     now = 0

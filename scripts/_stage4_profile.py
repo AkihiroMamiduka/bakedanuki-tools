@@ -52,15 +52,17 @@ class Recorder:
         samples: int,
         *,
         split_selection: bool = False,
+        warmup: int = 2,
     ) -> None:
-        """ツールごとに試行を分け、初回表示以外は先頭2回を除外する。"""
+        """通常は先頭2回を除外し、warmup=0では初回の遅延も集計に含める。"""
         self._flush = flush
         self.samples = samples
-        self.trials = range(2 + samples)
+        self.trials = range(warmup + samples)
         self._current: _Reading | None = None
         self._records: dict[str, list[_Reading]] = {}
         self._observed: set[str] = set()
         self._split_selection = split_selection
+        self._split_drag = False
         self._phase = ""
         self._gc_start = 0
         if split_selection:
@@ -90,8 +92,12 @@ class Recorder:
             start = perf_counter_ns()
             self._current = reading
             value = operation()
-            boundary = perf_counter_ns() if self._split_selection else None
-            if boundary is not None:
+            boundary = (
+                perf_counter_ns()
+                if self._split_selection or self._split_drag
+                else None
+            )
+            if self._split_selection:
                 self._phase = "events."
             self._flush()
             end = perf_counter_ns()
@@ -104,20 +110,20 @@ class Recorder:
         # 集計用のオブジェクト生成時に起きたGCを操作へ含めない
         reading.elapsed = end - start
         if boundary is not None:
-            reading.times.update(
-                select=boundary - start, events=end - boundary
-            )
-            reading.calls.update(select=1, events=1)
+            action = "select" if self._split_selection else "gesture"
+            reading.times[action] = boundary - start
+            reading.times["events"] = end - boundary
+            reading.calls[action] = reading.calls["events"] = 1
         self._records.setdefault(name, []).append(reading)
         return value
 
-    def report(self) -> dict[str, dict[str, object]]:
-        """区間ごとの試行数を確認し、初回表示と反復操作を集計する。"""
+    def report(self, *, partial: bool = False) -> dict[str, dict[str, object]]:
+        """試行数を確認して集計し、中断理由の調査時だけ途中の記録を許す。"""
         result = {}
         for name, records in self._records.items():
             first = name == "show" or name.startswith("first_")
             expected = 1 if first else len(self.trials)
-            if len(records) != expected:
+            if not partial and len(records) != expected:
                 raise ValueError(f"{name} の計測回数が不正です")
             result[name] = _summary(records[-self.samples :], self._observed)
         self._records.clear()
@@ -158,15 +164,19 @@ class Recorder:
         tabs: bool = False,
         binding: bool = False,
         query: bool = False,
+        drag: bool = False,
     ) -> Iterator[None]:
         """専用プロセス内で計測し、例外時もすべての関数を元に戻す。"""
         from bd_util.maya.ui.attribute_row import MayaAttributeRow
         from bd_util.maya.ui.binding._plugs_store import PlugsStore
 
-        if (binding or query) and (
-            not editor or self._split_selection or tabs or (binding and query)
+        if (binding or query or drag) and (
+            not editor
+            or self._split_selection
+            or tabs
+            or sum((binding, query, drag)) > 1
         ):
-            raise ValueError("代表変更と大量選択はそれぞれ単独で計測します")
+            raise ValueError("代表変更、大量選択、ドラッグは個別に計測します")
         with ExitStack() as stack:
 
             def watch(owner, *names: str, group: str | None = None) -> None:
@@ -271,13 +281,36 @@ class Recorder:
                 _watch_binding(watch)
             if query:
                 _watch_query(watch)
-            if binding or query:
-                # 選択命令とイベント処理を合わせた区間でGCを記録する
+            if drag:
+                _watch_drag(watch)
+                self._observed.update(("gesture", "events"))
+                stack.enter_context(patch.object(self, "_split_drag", True))
+            if binding or query or drag:
+                # 操作とイベント処理を合わせた区間でGCを記録する
                 gc.callbacks.append(self._observe_gc)
                 stack.callback(gc.callbacks.remove, self._observe_gc)
+            if binding or query:
                 events = self._wrap("events", self._flush)
                 stack.enter_context(patch.object(self, "_flush", events))
             yield
+
+
+def _watch_drag(watch: Callable[..., None]) -> None:
+    """編集対象と開始値の取得、操作量の表示とQtによる再描画を区別する。"""
+    from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
+    from bd_util.maya.ctrl_shp import _value_edit, attribute_edit
+    from bd_util.ui import _drag
+
+    watch(
+        CtrlShpEditorWindow,
+        "_begin_value_drag",
+        "_edit_controllers",
+        "_flush_updates",
+    )
+    watch(attribute_edit, "_definition_error", "plug_error")
+    watch(_value_edit, "read_value")
+    watch(_drag.DragController, "_display")
+    watch(_drag._Indicator, "display", "adjustSize", "move", "show")
 
 
 def _watch_query(watch: Callable[..., None]) -> None:

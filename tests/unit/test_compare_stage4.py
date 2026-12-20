@@ -287,6 +287,99 @@ def test_reject_invalid_queries(
     assert reason in result.stderr and "Traceback" not in result.stderr
 
 
+def _drags(
+    *,
+    detail: bool = False,
+    peak: int = 3,
+    parts: dict[str, object] | None = None,
+    **conditions: object,
+) -> dict[str, object]:
+    """初回と最長の試行で時間の内訳が異なる左・中ドラッグを作る。"""
+    ms = [5] * 15
+    ms[peak - 1] = 95
+    sample: dict[str, object] = {"ms": ms, "median_ms": 5}
+    if detail:
+        sample["parts"] = {
+            "gesture": {"ms": [3] * 15, "calls": [1] * 15},
+            "events": {"ms": [t - 3 for t in ms], "calls": [1] * 15},
+        }
+    if parts is not None:
+        sample["parts"] = parts
+    return _result(
+        1,
+        conditions={
+            "version": "2025",
+            "runtime": "maya",
+            "scenario": "4-10-7",
+            "nodes": 1001,
+            "samples": 15,
+            "warmup": 0,
+            "drag_detail": detail,
+            "drag_idle": False,
+            "drag_sequence": False,
+            **conditions,
+        },
+        bdCtrlShpEditor={
+            f"{button}_{phase}": sample
+            for button in ("left", "middle")
+            for phase in ("begin", "move", "commit")
+        },
+    )
+
+
+def test_compare_drags(tmp_path: Path) -> None:
+    """開始区間の初回と最長を両ファイルそれぞれの試行番号で表示する。"""
+    plain = _compare(tmp_path, _drags(), _drags(), "--parts")
+    assert plain.returncode == 0 and "通常計測" in plain.stdout
+    assert "1,001件登録・1件選択" in plain.stdout
+    assert plain.stdout.count("最長 #3 95.000ms") == 4
+    assert "gesture=" not in plain.stdout
+
+    before = _drags(detail=True)
+    after = _drags(detail=True, peak=15)
+    report = _compare(tmp_path, before, after, "--parts")
+    assert report.returncode == 0 and "詳細計測" in report.stdout
+    first = "初回 #1 5.000ms (gesture=3.000 events=2.000)"
+    assert report.stdout.count(first) == 4
+    for peak in (3, 15):
+        line = f"最長 #{peak} 95.000ms (gesture=3.000 events=92.000)"
+        assert report.stdout.count(line) == 2
+    assert "最長" not in _compare(tmp_path, before, after).stdout
+    mixed = _compare(tmp_path, _drags(), _drags(drag_idle=True))
+    assert mixed.returncode == 2 and "drag_idle" in mixed.stderr
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (_drags(nodes=2000), "登録数"),
+        (_drags(samples=30), "試行数"),
+        (_drags(warmup=False), "warmup"),
+        (_drags(drag_idle=1), "drag_idle"),
+        (_drags(drag_sequence=None), "drag_sequence"),
+        (_drags(drag_detail=0), "drag_detail"),
+        (_drags(detail=True, drag_detail=False), "内訳"),
+        (_drags(detail=True, parts={"events": {}}), "gesture"),
+        (
+            _drags(
+                detail=True,
+                parts={"gesture": {"ms": [1], "calls": [1]}, "events": {}},
+            ),
+            "件数",
+        ),
+        (dict(_drags(), bdCtrlShpEditor={"left_begin": {}}), "指標"),
+        (dict(_drags(), bdChannelBox={}), "指標"),
+    ],
+)
+def test_reject_invalid_drags(
+    tmp_path: Path, data: dict[str, object], reason: str
+) -> None:
+    """条件の欠損や、同じ試行で処理時間を対応付けられない内訳を拒否する。"""
+    result = _compare(tmp_path, data, data, "--parts")
+    assert result.returncode == 2 and not result.stdout
+    assert reason in result.stderr and "Traceback" not in result.stderr
+
+
 def test_compare_parts(tmp_path: Path) -> None:
     """基準値がゼロの時間と比較先に存在しない内訳を区別する。"""
     before = _result(
