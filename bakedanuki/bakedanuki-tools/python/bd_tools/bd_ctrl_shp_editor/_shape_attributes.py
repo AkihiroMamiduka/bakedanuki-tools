@@ -69,6 +69,11 @@ _NUMERIC_EDITORS = (
     IntSliderSpinBox,
 )
 _GROUP_SWITCHES = {"Fin": "fin", "Part": "part", "Wide": "wide"}
+_VISIBILITY_DRIVERS = {
+    "shape": "partType",
+    "draw": "drawStyle",
+    "color": "overrideRGBColors",
+}
 _PART_END_SIZES = ("partMainSize", "partSubSize")
 _LINE_ONLY = ("rateTmp", "invertTmp", "drawWidth")
 _MIN_EDITOR_WIDTH = 160
@@ -243,6 +248,11 @@ class ShapeAttributes(qt.QScrollArea):
         """表示中の行に対応する選択順の短名を返す。付け替え中は空にする。"""
         return self._names
 
+    @property
+    def representative(self) -> om.MObjectHandle | None:
+        """行の生成状況にかかわらず、同期した代表の本体を識別する。"""
+        return self._main
+
     def set_wheel_editing_without_focus(self, enabled: bool) -> None:
         """既存の行と、次回選択時に初めて作る行に同じ設定を使う。"""
         self._wheel_editing = enabled
@@ -317,27 +327,107 @@ class ShapeAttributes(qt.QScrollArea):
 
         # 本体の入れ替えは同じ名前でも実体で区別し、共通の通知を共有する
         self._names = ()
-        self._main = None
+        self._main = om.MObjectHandle(cube.m_obj)
         self._retyped = None
         self._close_menu()
         self.selection.clear()
-        path = cube.full_path
+        self._sync_rows(names, new_path=cube.full_path)
+        self.show()
+
+    def _hidden_names(self) -> tuple[str, ...]:
+        """見出しの開閉とは独立に、代表の方式で隠す行を決める。"""
+        driver = self.rows[_VISIBILITY_DRIVERS[self._category]]
+        value = driver.binding.view_model.value.value
+        if self._category == "color":
+            return ("overrideColor",) if value else _RGBA
+        if self._category == "draw":
+            return (
+                _LINE_ONLY
+                if value == node_types.BdCtrlShpCube.drawStyle.FILL
+                else ()
+            )
+        return (
+            ()
+            if value == node_types.BdCtrlShpCube.partType.ATENDS
+            else _PART_END_SIZES
+        )
+
+    def _sync_rows(
+        self, names: tuple[str, ...], *, new_path: str | None = None
+    ) -> None:
+        """代表変更時は見える行を付け替え、開閉や方式変更時は不足分だけを接続する。"""
+        main = self._main
+        if main is None or not main.isValid():
+            return
+        # 接続が完了するまで、入力欄から届いた通知はシーンに書き戻さない
+        self._names = ()
+        driver = _VISIBILITY_DRIVERS[self._category]
+        expanded = {
+            key for key, group in self.groups.items() if group.is_expanded()
+        }
+        count = len(self.rows)
+        path = new_path
         with shared_scalar_plug_nodes(), shared_plugs_events():
-            for attr in self._attributes.values():
+            # Drawを閉じてもTemplateの行はdrawStyleに追従する
+            if path is not None:
+                self._bind_row(path, self._attributes[driver])
+            hidden = self._hidden_names()
+            for name, attr in self._attributes.items():
+                if name == driver:
+                    continue
+                visible = attr.group_name in expanded and name not in hidden
+                row = self.rows.get(name)
+                if row is not None and not row.binding.is_disposed:
+                    if not visible:
+                        row.discard_pending_input()
+                        row.binding.dispose()
+                    elif new_path is None:
+                        continue
+                if not visible:
+                    continue
+                # 非表示中の改名や階層変更を反映したパスを一度だけ取得する
+                if path is None:
+                    node = om.MFnDagNode(main.object())
+                    path = cast(str, node.fullPathName())
                 self._bind_row(path, attr)
+
+        if len(self.rows) != count:
+            self._place_rows()
+        self._names = names
+        self._update_visible_rows(expanded, hidden)
+        if path is not None:
+            self._sync_steps()
+            self._sync_inputs()
+
+    def _place_rows(self) -> None:
+        """初めて作った行を定義順に挿入し、範囲選択の順も揃える。"""
+        positions = dict.fromkeys(self.groups, 0)
+        for name, attr in self._attributes.items():
+            group = attr.group_name
+            layout = self._layouts[group]
+            # 辞書への参照を保ったまま、生成済みの行だけを定義順に並べ直す
+            row = self.rows.pop(name, None)
+            if row is not None:
+                self.rows[name] = row
+                if layout.indexOf(row) < 0:
+                    layout.insertWidget(positions[group], row)
+                positions[group] += 1
+
+            # RGBから初めて開いた場合も、色見本は番号欄とRGB欄の間に置く
+            if name == "overrideColor" and "overrideEnabled" in self.rows:
+                if self.colors is None:
+                    self.colors = ColorControls(
+                        self.groups[group].content_widget
+                    )
+                    self.colors.color_chosen.connect(self._request_color)
+                    layout.insertWidget(positions[group], self.colors)
+                positions[group] += 1
         if self.colors is not None:
-            # モード変更時も最長の属性名に合わせ、数値欄の開始位置を保つ
             width = max(
                 row.name_label.minimumWidth() for row in self.rows.values()
             )
             for row in self.rows.values():
                 row.name_label.setMinimumWidth(width)
-        self._main = om.MObjectHandle(cube.m_obj)
-        self._names = names
-        self._sync_visible_rows()
-        self._sync_steps()
-        self._sync_inputs()
-        self.show()
 
     def _bind_row(self, path: str, attr: ctrl_shp.AttributeDefinition) -> None:
         """同じ入力形式なら行を残し、表示精度などが変わった行だけ作り直す。"""
@@ -349,10 +439,9 @@ class ShapeAttributes(qt.QScrollArea):
                 self._create_row(path, attr, binding, old)
             binding.state_changed.connect(partial(self._sync_input, attr.name))
             # Qtの入力途中の値ではなく、外部変更も含む代表の確定値で判定する
-            if attr.name in _GROUP_SWITCHES.values() or attr.name in (
-                "partType",
-                "drawStyle",
-                "overrideRGBColors",
+            if (
+                attr.name in _GROUP_SWITCHES.values()
+                or attr.name == _VISIBILITY_DRIVERS[self._category]
             ):
                 binding.view_model.value.changed.connect(
                     self._sync_visible_rows
@@ -425,15 +514,7 @@ class ShapeAttributes(qt.QScrollArea):
             sync_input = partial(self._sync_input, attr.name)
             row.editor.currentIndexChanged.connect(sync_input)
             row.editor.activated.connect(sync_input)
-        if old is None:
-            layout.addWidget(row)
-            if attr.name == "overrideColor":
-                self.colors = ColorControls(
-                    self.groups[attr.group_name].content_widget
-                )
-                self.colors.color_chosen.connect(self._request_color)
-                layout.addWidget(self.colors)
-        else:
+        if old is not None:
             layout.insertWidget(layout.indexOf(old), row)
             layout.removeWidget(old)
             old.hide()
@@ -445,14 +526,16 @@ class ShapeAttributes(qt.QScrollArea):
         """外部編集やUndoも含む確定値で選択枠と色見本を同期する。"""
         if not self._names or self.colors is None:
             return
-        index = self.rows["overrideColor"].binding.view_model.value.value
-        self.colors.index_palette.set_current_index(int(index))
-        self.colors.set_rgb(
-            *(
-                float(self.rows[name].binding.view_model.value.value)
-                for name in RGB_NAMES
+        if "overrideColor" in self._active_names:
+            index = self.rows["overrideColor"].binding.view_model.value.value
+            self.colors.index_palette.set_current_index(int(index))
+        elif "overrideColorR" in self._active_names:
+            self.colors.set_rgb(
+                *(
+                    float(self.rows[name].binding.view_model.value.value)
+                    for name in RGB_NAMES
+                )
             )
-        )
 
     def _request_color(
         self, values: dict[str, ctrl_shp.AttributeValue]
@@ -466,30 +549,27 @@ class ShapeAttributes(qt.QScrollArea):
 
     @qt.Slot()
     def _sync_visible_rows(self) -> None:
-        """代表の設定と開閉状態を反映し、操作できる行だけを選択対象にする。"""
+        """開閉や代表の方式変更で新たに表示する行に最新の入力状態を反映する。"""
         if not self._names:
             return
         self._close_menu()
-        disabled: set[str] = set()
-        hidden: set[str] = set()
-        if self.colors is not None:
-            rgb = self.rows["overrideRGBColors"].binding.view_model.value.value
-            hidden = {"overrideColor"} if rgb else set(_RGBA)
-            self.colors.set_rgb_mode(bool(rgb))
-            self._sync_color()
-        elif self._category == "draw":
-            style = self.rows["drawStyle"].binding.view_model.value.value
-            if style == node_types.BdCtrlShpCube.drawStyle.FILL:
-                hidden.update(_LINE_ONLY)
-        else:
-            part_type = self.rows["partType"].binding.view_model.value.value
-            if part_type != node_types.BdCtrlShpCube.partType.ATENDS:
-                hidden.update(_PART_END_SIZES)
-            disabled = {
-                group
-                for group, name in _GROUP_SWITCHES.items()
-                if not self.rows[name].binding.view_model.value.value
-            }
+        try:
+            self._sync_rows(self._names)
+        except (ValueError, RuntimeError, TypeError) as error:
+            # 展開時の接続に失敗した場合も、代表切り替え時と同じく監視を解除する
+            self.clear_selection()
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+
+    def _update_visible_rows(
+        self, expanded: set[str], hidden: tuple[str, ...]
+    ) -> None:
+        """表示する行のうち、操作できる行だけを選択対象にする。"""
+        disabled = {
+            group
+            for group, name in _GROUP_SWITCHES.items()
+            if group in expanded
+            and not self.rows[name].binding.view_model.value.value
+        }
 
         # フォーカスを失った数値欄から古い入力が確定される前に対象を更新する
         inactive = {
@@ -503,9 +583,12 @@ class ShapeAttributes(qt.QScrollArea):
             for name, row in self.rows.items()
             if name not in inactive
             and name not in hidden
-            and self.groups[self._attributes[name].group_name].is_expanded()
+            and self._attributes[name].group_name in expanded
         }
         self._active_names = set(active)
+        if self.colors is not None:
+            self.colors.set_rgb_mode("overrideColor" in hidden)
+            self._sync_color()
         # 方式の仮反映で行が入れ替わっても、ドラッグと開始時の選択を保つ
         self._drag_rows_pending = self.value_drag.is_active
         if not self._drag_rows_pending:
@@ -525,11 +608,14 @@ class ShapeAttributes(qt.QScrollArea):
             self._retyped = None
 
         # チェックボックスで復帰できる詳細は残し、方式に依存する行だけ隠す
-        for name, attr in self._attributes.items():
-            if attr.group_name in _GROUP_SWITCHES:
-                self.rows[name].setEnabled(name not in inactive)
-            if self.rows[name].isHidden() != (name in hidden):
-                self.rows[name].setVisible(name not in hidden)
+        for name, row in self.rows.items():
+            group = self._attributes[name].group_name
+            if group not in expanded:
+                continue
+            if group in _GROUP_SWITCHES:
+                row.setEnabled(name not in inactive)
+            if row.isHidden() != (name in hidden):
+                row.setVisible(name not in hidden)
 
     def finish_drag_rows(self) -> None:
         """仮反映中に入れ替わった行を、確定または復元した状態で登録し直す。"""
@@ -604,9 +690,9 @@ class ShapeAttributes(qt.QScrollArea):
         if not self._names:
             return
         for name in names:
-            binding = self.rows[name].binding
-            if not binding.is_disposed:
-                binding.refresh()
+            row = self.rows.get(name)
+            if row is not None and not row.binding.is_disposed:
+                row.binding.refresh()
 
     def _request_edit(self, source: str, edit: MayaAttributeEdit) -> None:
         """絶対値やStepの入力を、操作元と互換性のある行へまとめて渡す。"""
@@ -698,7 +784,9 @@ class ShapeAttributes(qt.QScrollArea):
             return
         for name, row in self.rows.items():
             editor = row.editor
-            if not isinstance(editor, FloatValueStepSpinBox):
+            if row.binding.is_disposed or not isinstance(
+                editor, FloatValueStepSpinBox
+            ):
                 continue
             unit = editor.spin_box.view_model.presentation.unit_kind
             key = self._attributes[name].attr_path, unit

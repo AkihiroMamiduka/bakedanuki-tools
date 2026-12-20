@@ -783,6 +783,17 @@ tools は引き続き登録済みの編集対象と属性行を決め、ツリ�
 `TreeAppearance` は色見本の変更通知を受けた際、単独属性なら名前の取得を省きます。
 `drawOverride` などの複合属性と子属性は名前を確認し、RGB 全体・成分単位の変更を反映します。
 
+工程4-9-7では `ShapeAttributes` がグループの展開状態と代表の方式から接続する行を決めます。
+`partType`・`drawStyle`・`overrideRGBColors` はタブごとに先に接続します。
+例えば Draw が閉じていても、Template の `rateTmp` と `invertTmp` が描画方式に追従します。
+Fin・Part・Wide の詳細が表示中で無効な場合も、値の監視は続けます。
+
+初表示で属性行を定義順に挿入し、Shift選択でもこの順を使います。非表示になる行は未確定入力を
+取り消し、Binding を破棄して行を残します。再表示時は現在の本体のパスでプラグを解決し、
+`MayaAttributeRow.try_set_binding()` で再利用できる行を付け替え、最新の単位・入力可否・Stepを
+反映します。閉じたグループの初期化では属性定義を使い、先頭行が未作成でも代表の本体の
+`MObjectHandle` と選択順で実行直前の対象変更を検出します。
+
 ## UI Lifecycle
 
 UI 基盤は `bd_util.ui` と `bd_util.maya.ui` を利用します。

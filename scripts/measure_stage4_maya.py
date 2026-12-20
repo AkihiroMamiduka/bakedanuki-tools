@@ -50,7 +50,13 @@ def _launch() -> int:
     parser.add_argument(
         "--util", type=Path, default=ROOT.parent / "bakedanuki-util"
     )
-    parser.add_argument("--channel-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--channel-only", action="store_true")
+    mode.add_argument(
+        "--visibility",
+        action="store_true",
+        help="工程4-9-7の折りたたみと条件付き表示を計測する",
+    )
     parser.add_argument(
         "--standalone",
         action="store_true",
@@ -104,6 +110,7 @@ def _launch() -> int:
         },
         "packages": list(map(str, packages)),
         "channel_only": options.channel_only,
+        "visibility": options.visibility,
     }
     (output / "run.json").write_text(json.dumps(settings), encoding="utf-8")
     script = Path(__file__).resolve().as_posix()
@@ -284,7 +291,7 @@ def _run(settings, result, meter):
     result["version"] = settings["version"]
     result["packages"] = settings["packages"]
     conditions = result["conditions"] = {
-        "scenario": "4-9-1",
+        "scenario": "4-9-7" if settings["visibility"] else "4-9-1",
         "version": settings["version"],
         "api_version": cmds.about(apiVersion=True),
         "runtime": settings["runtime"],
@@ -401,19 +408,28 @@ def _run(settings, result, meter):
             key: group.is_expanded()
             for key, group in panel.shape_attributes.groups.items()
         },
-        "registered": [len(nodes), SMALL],
-        "same_2": [[0, 2], [1, 2]],
-        "drag_dx": {"left": [6, 16], "middle": [150]},
-        "step": 1,
     }
-    _exercise(
-        meter,
-        nodes,
-        lambda: panel.shape_attributes.rows["offset1P"].editor.spin_box,
-        panel.selected_controllers,
-        lambda node: node + "BDMainShape.offset1P",
-        panel=panel,
-    )
+    if settings["visibility"]:
+        from _stage4_visibility import exercise_visibility
+
+        conditions["editor"].update(
+            exercise_visibility(panel, nodes, COUNTS, meter, _flush)
+        )
+    else:
+        conditions["editor"].update(
+            registered=[len(nodes), SMALL],
+            same_2=[[0, 2], [1, 2]],
+            drag_dx={"left": [6, 16], "middle": [150]},
+            step=1,
+        )
+        _exercise(
+            meter,
+            nodes,
+            lambda: panel.shape_attributes.rows["offset1P"].editor.spin_box,
+            panel.selected_controllers,
+            lambda node: node + "BDMainShape.offset1P",
+            panel=panel,
+        )
     if standalone:
         panel.dock_closed.emit()
         panel.deleteLater()

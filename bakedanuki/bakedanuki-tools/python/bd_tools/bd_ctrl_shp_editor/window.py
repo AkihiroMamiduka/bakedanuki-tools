@@ -718,10 +718,16 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             or panel is not self._panels[self.tabs.currentIndex()]
         ):
             return ()
-        binding = panel.rows[attributes[0]].binding
+        # 未展開グループの初期化でも、行の有無に依存せず本体の差し替えを検出する
+        main = panel.representative
         if self._timer.isActive():
             self._flush_updates()
-        if binding.is_disposed or names != self.selected_controllers():
+        if (
+            main is None
+            or not main.isValid()
+            or main is not panel.representative
+            or names != self.selected_controllers()
+        ):
             return ()
         return names
 
@@ -834,7 +840,6 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if not names:
             return
         panel.value_drag.cancel()
-        binding = panel.rows[attributes[0]].binding
         session = panel.slider_edit
         if not isinstance(edit, MayaAttributeEdit) or edit.kind != "slider":
             session.finish()
@@ -851,6 +856,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 else:
                     # 加減算の対象は同じ型・単位なので表示単位から一度だけ戻す
                     calculate = self.editor.add_values
+                    binding = panel.rows[attributes[0]].binding
                     if isinstance(binding, MayaFloatPlugsBinding):
                         operand = binding.view_model.presentation.from_display(
                             operand

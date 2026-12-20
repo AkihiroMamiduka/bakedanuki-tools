@@ -2070,10 +2070,17 @@ def test_shape_attributes_layout_and_axis_edits(
         "Offset Line",
         "Transform",
     )
-    assert len(panel.rows) == 59
+    # 既定のAtEndでは両端用の行を作らず、表示したときに定義順へ挿入する
+    assert len(panel.rows) == 57
     assert tuple(panel.rows) == tuple(
-        attr.name for group in groups for attr in group.attributes
+        attr.name
+        for group in groups
+        for attr in group.attributes
+        if attr.name not in ("partMainSize", "partSubSize")
     )
+    _set_scalar("handBDMainShape.partType", 1)
+    _events()
+    assert len(panel.rows) == 59
     for group in groups:
         layout = panel.groups[group.name].content_widget.layout()
         assert isinstance(layout, qt.QVBoxLayout)
@@ -2260,6 +2267,108 @@ def test_shape_attributes_reuse_and_dispose(
     bindings = [item.binding for item in panel.rows.values()]
     window.dock_closed.emit()
     assert all(binding.is_disposed for binding in bindings)
+
+
+def test_shape_group_reset_before_first_expansion(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """一度も開かない区画も初期化でき、初展開時にUndo後の代表値を取得する。"""
+    panel = window.shape_attributes
+    group = panel.groups["Offset"]
+    group.set_expanded(False)
+    _select_cubes(window)
+    window.editor.set_values("arm", "hand", values={"offset1P": 3.0})
+    _events()
+    assert "offset1P" not in panel.rows
+    menu = group.create_context_menu()
+    cmds.flushUndo()
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    assert "offset1P" not in panel.rows
+    for node in ("arm", "hand"):
+        assert cmds.getAttr(node + "BDMainShape.offset1P") == 0.5
+    cmds.undo()
+    _events()
+    assert "offset1P" not in panel.rows
+    group.set_expanded(True)
+    _events()
+    assert _offset_editor(window).spin_box.value() == 3
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_shape_attributes_reopen_after_hidden_target_change(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """閉じた区画の監視を外し、再展開で代表・単位・ロック・Stepを反映する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    group = panel.groups["Offset"]
+    _offset_editor(window).setSingleStep(0.25)
+    previous = panel.rows["offset1P"].binding
+    axis = panel.rows["axis1"].binding
+    group.set_expanded(False)
+    _events()
+    assert previous.is_disposed and not axis.is_disposed
+
+    # 新しい代表の表示値と入力可否は区画を開くときに取り直す
+    original = str(cmds.currentUnit(query=True, linear=True))
+    try:
+        cmds.select("arm", replace=True)
+        _events()
+        cmds.currentUnit(linear="m")
+        _set_scalar("armBDMainShape.offset1P", 2.0)
+        cmds.setAttr("armBDMainShape.offset1P", lock=True)
+        _events()
+        assert panel.rows["offset1P"].binding is previous
+        current_axis = panel.rows["axis1"].binding
+        group.set_expanded(True)
+        _events()
+        assert panel.rows["axis1"].binding is current_axis
+        row = panel.rows["offset1P"]
+        assert not row.binding.is_disposed
+        assert row.input_indicator.input_state == "locked"
+        field = _offset_editor(window)
+        assert field.spin_box.value() == 2 and not field.spin_box.isEnabled()
+        assert field.singleStep() == 0.25
+
+        # ロック解除後は再接続した監視だけで1段の入力を処理する
+        cmds.setAttr("armBDMainShape.offset1P", lock=False)
+        _events()
+        assert field.spin_box.isEnabled()
+        cmds.flushUndo()
+        field.spin_box.stepBy(1)
+        _events()
+        assert cmds.getAttr("armBDMainShape.offset1P") == 2.25
+        cmds.undo()
+        _events()
+        assert field.spin_box.value() == 2
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    finally:
+        cmds.currentUnit(linear=original)
+        _events()
+
+
+def test_shape_fold_discards_drafts_and_reads_reset_step(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """非表示になる欄の下書きは確定せず、閉じている間のStep初期化を反映する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    field = _offset_editor(window)
+    field.setSingleStep(0.25)
+    cmds.flushUndo()
+    _type_attribute(field.spin_box, "*=3")
+    group = panel.groups["Offset"]
+    group.set_expanded(False)
+    _events()
+    assert panel.rows["offset1P"].binding.is_disposed
+    panel.step_profile.clear()
+    group.set_expanded(True)
+    _events()
+    assert _offset_editor(window) is field
+    assert "=" not in field.spin_box.text()
+    assert field.spin_box.value() == 0.5 and field.singleStep() == 1
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_shape_attributes_ignore_pending_input_after_target_changes(
@@ -2504,18 +2613,15 @@ def test_shape_groups_follow_representative_part_type(
     _select_cubes(window)
     panel = window.shape_attributes
     rows = panel.rows
-    main = rows["partMainSize"]
-    sub = rows["partSubSize"]
-    assert {name for name, row in rows.items() if row.isHidden()} == {
-        "partMainSize",
-        "partSubSize",
-    }
+    assert "partMainSize" not in rows and "partSubSize" not in rows
     _set_scalar("handBDMainShape.part", True)
     _events()
     kind = rows["partType"].editor
     assert isinstance(kind, EnumComboBox) and kind.isEnabled()
-    assert kind.currentText() == "AtEnd" and main.isHidden()
+    assert kind.currentText() == "AtEnd" and "partMainSize" not in rows
     kind.setCurrentIndex(kind.findText("AtEnds"))
+    main = rows["partMainSize"]
+    sub = rows["partSubSize"]
     assert main.isVisible() and sub.isVisible()
     size = main.editor
     assert isinstance(size, FloatValueStepSpinBox)
@@ -2534,6 +2640,7 @@ def test_shape_groups_follow_representative_part_type(
     _set_scalar("handBDMainShape.partType", 0)
     _events()
     assert main.isHidden() and sub.isHidden()
+    assert main.binding.is_disposed and sub.binding.is_disposed
     assert panel.selection.selected_names() == ("partSize",)
     cmds.undo()
     _events()
@@ -2557,7 +2664,7 @@ def test_shape_groups_reset_includes_inactive_part_details(
     values = {"partShape": 2, "partMainSize": 3, "partSubSize": 4, "size": 5}
     window.editor.set_values("arm", "hand", values=values)
     _events()
-    assert panel.rows["partMainSize"].isHidden()
+    assert "partMainSize" not in panel.rows
     assert not panel.rows["partShape"].isEnabled()
     menu = panel.groups["Part"].create_context_menu()
     cmds.flushUndo()
@@ -3114,13 +3221,13 @@ def test_shape_value_drag_enum_moves_from_each_start(
     names = panel.selection.selected_names()
     before = editor.get_values("arm", "hand", names=names)
     label = panel.rows["partType"].name_label
-    detail = panel.rows["partMainSize"]
     kind = qt.QEvent.Type
     cmds.flushUndo()
 
     # 全2項目のpartTypeが末尾になっても、axis1は本体別に移動を続ける
     _attribute_mouse(label, kind.MouseButtonPress)
     _attribute_mouse(label, kind.MouseMove, 10)
+    detail = panel.rows["partMainSize"]
     assert detail.isVisible() and panel.value_drag.is_active
     _attribute_mouse(label, kind.MouseMove, 30)
     assert editor.get_values("arm", "hand", names=names) == {
@@ -3555,6 +3662,7 @@ def test_shape_attribute_actions_share_and_reset_steps(
     assert not _attribute_action(step_menu("offset1P"), selected).isEnabled()
     panel.groups["Offset"].set_expanded(False)
     _attribute_action(step_menu("axisSwap"), all_steps).trigger()
+    panel.groups["Offset"].set_expanded(True)
     assert other.singleStep() == 1
     assert not panel.step_profile.entries
     assert not _attribute_action(step_menu("axisSwap"), all_steps).isEnabled()
@@ -3681,6 +3789,7 @@ def test_draw_fill_hides_only_line_rows(window: CtrlShpEditorWindow) -> None:
     assert {name for name, row in panel.rows.items() if row.isHidden()} == set(
         hidden
     )
+    assert all(panel.rows[name].binding.is_disposed for name in hidden)
     assert panel.selection.selected_names() == ("transparency",)
     for node in ("arm", "hand"):
         assert cmds.getAttr(node + "BDMainShape.drawStyle") == 1
@@ -3690,12 +3799,40 @@ def test_draw_fill_hides_only_line_rows(window: CtrlShpEditorWindow) -> None:
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     assert style.currentText() == "Line"
     assert all(panel.rows[name].isVisible() for name in hidden)
+    assert all(not panel.rows[name].binding.is_disposed for name in hidden)
     assert rate.spin_box.value() == 0.25 and invert.isChecked()
     assert width.spin_box.value() == 3.5
     cmds.redo()
     _events()
     assert style.currentText() == "Fill"
     assert all(panel.rows[name].isHidden() for name in hidden)
+
+
+def test_draw_folded_style_keeps_template_visibility(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Drawを閉じても描画方式を監視し、Templateの行を最新値で表示する。"""
+    _select_cubes(window)
+    panel = window.draw_attributes
+    panel.groups["Draw"].set_expanded(False)
+    _set_scalar("handBDMainShape.drawStyle", 1)
+    _show_draw_tab(window)
+    style = panel.rows["drawStyle"].binding
+    assert not style.is_disposed
+    assert "drawWidth" not in panel.rows and "rateTmp" not in panel.rows
+
+    # 折りたたんだ区画にある属性の外部変更で別の区画が更新される
+    _set_scalar("handBDMainShape.rateTmp", 0.25)
+    _set_scalar("handBDMainShape.drawStyle", 0)
+    _events()
+    assert panel.rows["drawStyle"].binding is style
+    assert "drawWidth" not in panel.rows
+    rate = panel.rows["rateTmp"].editor
+    assert isinstance(rate, FloatSliderSpinBox)
+    assert rate.isVisible() and rate.spin_box.value() == 0.25
+    cmds.undo()
+    _events()
+    assert panel.rows["rateTmp"].binding.is_disposed and not rate.isVisible()
 
 
 def test_draw_value_drag_survives_hidden_selected_rows(
@@ -4018,7 +4155,7 @@ def test_draw_group_reset_includes_hidden_attributes(
     window.editor.set_values("arm", "hand", values=values)
     _show_draw_tab(window)
     panel = window.draw_attributes
-    assert panel.rows["rateTmp"].isHidden()
+    assert "rateTmp" not in panel.rows
     menu = panel.groups["Template"].create_context_menu()
     cmds.flushUndo()
     _attribute_action(menu, "初期値に戻す").trigger()
@@ -4028,7 +4165,7 @@ def test_draw_group_reset_includes_hidden_attributes(
         "arm": reset,
         "hand": reset,
     }
-    assert panel.rows["drawWidth"].isHidden()
+    assert "drawWidth" not in panel.rows
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -4125,6 +4262,16 @@ def _show_color_tab(window: CtrlShpEditorWindow) -> None:
     _events()
 
 
+def _color_attribute_names() -> tuple[str, ...]:
+    """未表示の行も含め、カラータブの全属性を定義順に返す。"""
+    return tuple(
+        attr.name
+        for group in ctrl_shp.attribute_groups("Cube")
+        if group.category == "color"
+        for attr in group.attributes
+    )
+
+
 def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     """色指定の7項目で、モードに合う入力欄と色見本だけを表示する。"""
     _select_cubes(window)
@@ -4133,13 +4280,7 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     panel = window.color_attributes
     assert panel.colors is not None
     assert tuple(panel.groups) == ("DrawOverride",)
-    assert tuple(panel.rows) == tuple(
-        attr.name
-        for group in ctrl_shp.attribute_groups("Cube")
-        if group.category == "color"
-        for attr in group.attributes
-    )
-    assert len(panel.rows) == 7
+    assert tuple(panel.rows) == _color_attribute_names()[:3]
     assert panel.horizontalScrollBar().maximum() == 0
     enabled = panel.rows["overrideEnabled"].editor
     mode = panel.rows["overrideRGBColors"].editor
@@ -4158,12 +4299,59 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     window.wheel_editing_action.setChecked(True)
     assert not mode.wheel_requires_focus()
     assert not index.spin_box.wheel_requires_focus()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 未作成のRGBA行にもホイール設定を反映し、元のモードへ戻すと監視を外す
+    _set_scalar("handBDMainShape.overrideRGBColors", True)
+    _events()
+    assert tuple(panel.rows) == _color_attribute_names()
+    assert len(panel.rows) == 7
+    assert panel.rows["overrideColor"].binding.is_disposed
     for channel in "RGBA":
         row = panel.rows[f"overrideColor{channel}"]
-        assert row.isHidden() and isinstance(row.editor, FloatSliderSpinBox)
+        assert row.isVisible() and isinstance(row.editor, FloatSliderSpinBox)
         assert row.editor.slider.floatRange() == (0.0, 1.0)
         assert not row.editor.spin_box.wheel_requires_focus()
+    cmds.undo()
+    _events()
+    assert index.isVisible()
+    for channel in "RGBA":
+        row = panel.rows[f"overrideColor{channel}"]
+        assert row.isHidden() and row.binding.is_disposed
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_color_first_open_rgb_and_insert_index(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """閉じた状態からRGBで初表示し、番号欄は見本の前へ後から挿入する。"""
+    _select_cubes(window)
+    panel = window.color_attributes
+    group = panel.groups["DrawOverride"]
+    group.set_expanded(False)
+    _show_color_tab(window)
+    assert panel.colors is None
+    _set_scalar("handBDMainShape.overrideRGBColors", True)
+    _set_scalar("handBDMainShape.overrideColorG", 1.0)
+    _events()
+    assert "overrideColorG" not in panel.rows
+    group.set_expanded(True)
+    _events()
+    colors = panel.colors
+    assert colors is not None and colors.swatch.isVisible()
+    assert colors.swatch.text() == "#00FF00"
+    assert "overrideColor" not in panel.rows
+    layout = group.content_widget.layout()
+    assert isinstance(layout, qt.QVBoxLayout)
+    assert layout.indexOf(colors) == 2
+
+    _set_scalar("handBDMainShape.overrideColor", 12)
+    _set_scalar("handBDMainShape.overrideRGBColors", False)
+    _events()
+    assert layout.indexOf(panel.rows["overrideColor"]) == 2
+    assert layout.indexOf(colors) == 3
+    assert colors.index_palette.current_index() == 12
+    assert tuple(panel.rows) == _color_attribute_names()
 
 
 def test_color_modes_retain_values(window: CtrlShpEditorWindow) -> None:
@@ -4209,9 +4397,14 @@ def test_color_modes_retain_values(window: CtrlShpEditorWindow) -> None:
         "arm": expected,
         "hand": expected,
     }
+    # 非表示中だけに届いた外部変更も、再表示時に行と色見本の両方へ反映する
+    _set_scalar("handBDMainShape.overrideColorB", 0.0)
+    _events()
+    assert panel.rows["overrideColorB"].binding.is_disposed
     mode.setCurrentIndex(1)
     _events()
-    for name, value in rgba.items():
+    assert panel.colors.swatch.text() == "#FF8000"
+    for name, value in {**rgba, "overrideColorB": 0.0}.items():
         field = panel.rows[name].editor
         assert isinstance(field, FloatSliderSpinBox)
         assert field.spin_box.value() == value
@@ -4359,7 +4552,7 @@ def test_color_group_reset_includes_hidden_rgba(
     _show_color_tab(window)
     panel = window.color_attributes
     assert panel.colors is not None
-    assert panel.rows["overrideColorR"].isHidden()
+    assert "overrideColorR" not in panel.rows
     menu = panel.groups["DrawOverride"].create_context_menu()
     cmds.flushUndo()
     _attribute_action(menu, "初期値に戻す").trigger()
@@ -4442,7 +4635,7 @@ def test_color_picker_applies_rgb_on_accept_only(
         values={"overrideRGBColors": True, "overrideColorR": 0.5},
     )
     _show_color_tab(window)
-    names = tuple(window.color_attributes.rows)
+    names = _color_attribute_names()
     before = window.editor.get_values("arm", "hand", names=names)
     cmds.flushUndo()
     color = qt.QColor("#336699")
