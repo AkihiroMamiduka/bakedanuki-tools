@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の右側の属性編集タブを340論理pxに固定し、ウィンドウの横幅に合わせて
+  左側のコントローラーリストが伸縮するようにしました。中央の仕切りを廃止し、旧設定の分割位置は
+  読み込みません。他の個人設定はそのまま使えます。`bdChannelBox` の最小幅と共用する
+  `bd_util.ui.STANDARD_ATTRIBUTE_EDITOR_WIDTH` を含む `bakedanuki-util` に更新してください。
+  設定ファイルの削除やシーンの移行は不要です。
 - `bdCtrlShpEditor` の形状表示と候補判定で、各本体の操作オブジェクトの生成と
   選択ノードの名前の再検索を省きました。`ShapeQuery.summaries` と `shape_summary()` を含む
   `bakedanuki-util` と組み合わせてください。設定やシーンの移行は不要です。

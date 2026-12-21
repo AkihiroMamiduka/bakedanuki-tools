@@ -15,7 +15,7 @@ from bd_util.maya.ui import (
     reset_and_show_ui_layout,
     unregister_open_tool,
 )
-from bd_util.ui import qt
+from bd_util.ui import STANDARD_ATTRIBUTE_EDITOR_WIDTH, qt
 
 from .._dev.lifecycle import register_reload_disposer
 from .._dev.reopen_targets import (
@@ -26,7 +26,6 @@ from .widget import ChannelBoxWidget
 
 # 入力欄の幅を維持したまま、属性名の左側に残る余白を調整する
 _INITIAL_WIDTH = 380
-_MINIMUM_WIDTH = 340
 _PREFERENCES_SETTINGS_PATH = "bd_channel_box/preferences/main"
 _REOPEN_OWNER, _REOPEN_TOOL_ID, _REOPEN_MODULE, _REOPEN_FUNCTION = (
     CHANNEL_BOX_REOPEN
@@ -43,7 +42,7 @@ class ChannelBoxWindow(MayaDockableWindow):
         self.setWindowTitle("bdChannelBox")
         self.resize(_INITIAL_WIDTH, 360)
         # 保存済みの狭いタブ幅で復元されても値欄とstep欄を確保する
-        self.setMinimumWidth(_MINIMUM_WIDTH)
+        self.setMinimumWidth(STANDARD_ATTRIBUTE_EDITOR_WIDTH)
         self.widget = ChannelBoxWidget(self, monitor_scene_when_visible=True)
         layout = qt.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -111,7 +110,7 @@ _controller = MayaDockableWindowController(
         floating=False,
         initial_width=_INITIAL_WIDTH,
         initial_height=360,
-        minimum_width=_MINIMUM_WIDTH,
+        minimum_width=STANDARD_ATTRIBUTE_EDITOR_WIDTH,
         retain=False,
     ),
 )

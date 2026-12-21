@@ -860,8 +860,8 @@ Pythonから`bd_channel_box.config.ATTRIBUTE_PRIORITY_PATHS`を一時的に差�
 属性名は共通幅の列で右揃えにし、表示中の全行で入力欄の左端を揃えます。
 入力グループは値編集が222 px、表示・ロックはボタンの必要幅に合わせます。
 モード切替ではWindow幅を保ち、各モードの操作欄とスクロールバーに応じて名前列の幅を調整します。
-初期サイズの指定は380×360、最小幅は340です。実際の寸法はMayaのドック領域に合わせて調整されます。
-属性名側の余白は`ui.py`の`_INITIAL_WIDTH`・`_MINIMUM_WIDTH`で調整できます。
+初期サイズの指定は380×360、最小幅は340論理pxです。実際の寸法はMayaのドック領域に合わせて調整されます。
+初期幅は`ui.py`の`_INITIAL_WIDTH`、最小幅は`bd_util.ui.STANDARD_ATTRIBUTE_EDITOR_WIDTH`で調整できます。
 名前列の推奨幅は[utilの共通ラベル](#見た目の調整箇所)で92 pxに設定しています。
 狭いパネルでは名前列を縮めて入力欄を確保します。
 長い名前は省略表示し、全文が必要な場合はWindow幅を広げて確認します。
@@ -1114,11 +1114,13 @@ if controller.begin_value_drag(keys, keys[0], "step"):
 
 ### 工程4-12 属性入力の調整
 
-以下は[両ツール共通の開発計画](bd_ctrl_shp_editor.md#工程4-12-属性編集uiの調整)です。
+以下は[両ツール共通の調整](bd_ctrl_shp_editor.md#工程4-12-属性編集uiの調整)です。
+標準幅の共用は実装済みで、ホイール・入力操作・ラダーの変更は後続工程で行います。
 bdChannelBoxでは値編集モードに適用し、表示・ロックモードのなぞり操作は維持します。
 
 - **幅**　ウィンドウとドックの最小幅は従来どおり340論理pxです。
-  値の定義をutilに移し、bdCtrlShpEditorの右側の固定幅と共有します。ドックの拡縮は維持します。
+  [bdCtrlShpEditorの右側の固定幅](bd_ctrl_shp_editor.md#4-12-1-属性編集エリアの固定幅)と
+  定義を共用し、bdChannelBoxは従来どおり最小幅より広くできます。
 - **ホイール**　「設定」の「未フォーカス時のホイール編集」に、パッケージの「共通設定」（初期OFF）と
   「ツール個別設定」（共通設定を使用／OFF／ON）を設けます。初期状態では共通設定を使用します。
   共通設定の変更は起動中の両ツールに通知し、個別にOFF／ONを選んだツールでは指定を優先します。
@@ -1926,7 +1928,7 @@ Maya本体がviewportを交換する場合があるため、内容の親Widget�
 | `bd_util/ui/attribute_row.py` | `_NAME_FIELD_PREFERRED_WIDTH` | 92 | 属性名列の推奨幅。長い名前は省略表示 |
 | `widget.py` | `_FIELD_SPACING` | 6 | 表示・ロックの各ボタンの間隔。操作欄はQtの必要幅 |
 | `ui.py` | `_INITIAL_WIDTH` | 380 | Window / workspaceControlの初期幅 |
-| `ui.py` | `_MINIMUM_WIDTH` | 340 | Window / workspaceControlの最小幅 |
+| `bd_util/ui/compact_control.py` | `STANDARD_ATTRIBUTE_EDITOR_WIDTH` | 340 | Window / workspaceControlの最小幅。bdCtrlShpEditorのタブ幅と共用 |
 
 `FloatValueStepSpinBox`のStep欄の既定幅は68で、`MayaAttributeRow`では60を指定しています。
 値・補助欄の幅を変えたら、最小Window幅で入力が隠れないことも確認してください。

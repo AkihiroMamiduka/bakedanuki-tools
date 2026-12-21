@@ -14,7 +14,11 @@ from maya.api import OpenMaya as om
 
 from bd_util.maya.ui import MayaDockableWindow
 from bd_util.maya.ui.dock import workspace_control
-from bd_util.ui import FloatValueStepSpinBox, qt
+from bd_util.ui import (
+    STANDARD_ATTRIBUTE_EDITOR_WIDTH,
+    FloatValueStepSpinBox,
+    qt,
+)
 
 if TYPE_CHECKING:
     from bd_tools.bd_channel_box.ui import ChannelBoxWindow
@@ -26,6 +30,7 @@ class _WorkspaceHost:
     def __init__(self) -> None:
         """実Qt Windowを保持する格納先と配置削除の記録を初期化する。"""
         self.window: MayaDockableWindow | None = None
+        self.options: dict[str, object] = {}
         self.state_removed = False
 
     def attach(self, window: MayaDockableWindow, _pointer: int = 0) -> None:
@@ -236,8 +241,9 @@ def dock_host(
     assert qt_application is not None
     host = _WorkspaceHost()
 
-    def show_dockable(window: MayaDockableWindow, **_options: object) -> None:
+    def show_dockable(window: MayaDockableWindow, **options: object) -> None:
         """controllerの初回表示をQtの格納先へ接続する。"""
+        host.options = options
         host.attach(window)
 
     # Mayaの画面を作らないqueryと配置操作にも具体的な型を与える
@@ -280,6 +286,8 @@ def test_dock_show_close_and_reload_release_bindings(
     assert first is dock_host.window
     assert first.objectName() == "bdChannelBoxWindow"
     assert first.windowTitle() == "bdChannelBox"
+    assert first.minimumWidth() == STANDARD_ATTRIBUTE_EDITOR_WIDTH
+    assert dock_host.options["minWidth"] == STANDARD_ATTRIBUTE_EDITOR_WIDTH
     assert (
         bd_channel_box.WORKSPACE_CONTROL_NAME
         == "bdChannelBoxWindowWorkspaceControl"

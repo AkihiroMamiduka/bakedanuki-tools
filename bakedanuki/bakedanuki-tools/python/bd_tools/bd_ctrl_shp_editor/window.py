@@ -27,6 +27,7 @@ from bd_util.maya.ui import (
     unregister_open_tool,
 )
 from bd_util.ui import (
+    STANDARD_ATTRIBUTE_EDITOR_WIDTH,
     FloatStepProfile,
     GroupBox,
     TreeReorderRequest,
@@ -196,13 +197,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
 
         # リグの切替はフィルターの外に置き、単行の入力欄は共通の高さに揃える
         self.namespace_combo = _NamespaceCombo(self)
-        self.splitter = qt.QSplitter(qt.Qt.Orientation.Horizontal, self)
-        self.splitter.setChildrenCollapsible(False)
-        left = qt.QWidget()
+        left = qt.QWidget(self)
         self.filter_group = GroupBox("フィルター", left)
         self.search_target_combo = qt.QComboBox(self.filter_group)
         self.search_edit = qt.QLineEdit(self.filter_group)
-        self.tabs = qt.QTabWidget()
+        self.tabs = qt.QTabWidget(self)
+        self.tabs.setFixedWidth(STANDARD_ATTRIBUTE_EDITOR_WIDTH)
         shape_tab = qt.QWidget()
         draw_tab = qt.QWidget()
         color_tab = qt.QWidget()
@@ -268,7 +268,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         left_layout.addWidget(self.filter_group)
         left_layout.addWidget(self.controller_tree, 1)
 
-        # 形状の選択欄をタブ上部に固定し、左右の領域は独立して伸縮させる
+        # 形状の選択欄をタブ上部に固定する
         shape_row = qt.QHBoxLayout()
         shape_row.addWidget(qt.QLabel("形状タイプ", shape_tab))
         shape_row.addWidget(self.shape_combo, 1)
@@ -284,16 +284,16 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             tab_layout = qt.QVBoxLayout(tab)
             tab_layout.setContentsMargins(6, 6, 6, 6)
             tab_layout.addWidget(panel)
-        self.splitter.addWidget(left)
-        self.splitter.addWidget(self.tabs)
-        cast(Callable[[list[int]], None], getattr(self.splitter, "setSizes"))(
-            [300, 320]
-        )
+
+        # 左側の最小幅はフィルターとツリーに任せ、残りの幅を全て使う
+        content = qt.QHBoxLayout()
+        content.addWidget(left, 1)
+        content.addWidget(self.tabs)
         layout = qt.QVBoxLayout(self)
         layout.setMenuBar(self.menu_bar)
         layout.setSpacing(5)
         layout.addLayout(namespace_row)
-        layout.addWidget(self.splitter, 1)
+        layout.addLayout(content, 1)
 
         # Qtからの明示操作とMayaからの表示更新を分ける
         self.wheel_editing_action.toggled.connect(
@@ -344,11 +344,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             self._watch_scene()
             self.refresh()
-            # コントローラーの登録とは独立して、配置と個人設定を復元する
+            # コントローラーの登録とは独立して、属性編集の個人設定を復元する
             self.ui_state = create_ui_state_manager(
                 "bd_ctrl_shp_editor/preferences/main"
             )
-            self.ui_state.register_splitter("splitter", self.splitter)
             self.ui_state.register_checkable_action(
                 "wheel_editing_without_focus", self.wheel_editing_action
             )

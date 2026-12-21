@@ -31,10 +31,12 @@ from bd_util.maya.ctrl_shp import inspection
 from bd_util.maya.ui import (
     MayaAttributeBinding,
     MayaAttributeRow,
+    create_ui_state_manager,
     get_ui_settings_file,
     maya_standard_control_height,
 )
 from bd_util.ui import (
+    STANDARD_ATTRIBUTE_EDITOR_WIDTH,
     BoolCheckBox,
     BoolComboBox,
     EnumComboBox,
@@ -1346,19 +1348,38 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def test_fixed_attribute_editor_width(window: CtrlShpEditorWindow) -> None:
+    """右のタブを標準幅に保ち、左の一覧だけを内容の最小幅まで伸縮する。"""
+    assert window.findChild(qt.QSplitter) is None
+    left = window.controller_tree.parentWidget()
+    assert left is not None
+    assert left.isAncestorOf(window.filter_group)
+    assert not left.isAncestorOf(window.namespace_combo)
+    assert window.tabs.minimumWidth() == STANDARD_ATTRIBUTE_EDITOR_WIDTH
+    assert window.tabs.maximumWidth() == STANDARD_ATTRIBUTE_EDITOR_WIDTH
+    initial_width = window.width()
+    list_width = left.width()
+
+    # タブ切替や拡縮でも左右の増減分を全て一覧に割り当てる
+    for index, width in enumerate(
+        (initial_width, initial_width + 200, window.minimumSizeHint().width())
+    ):
+        window.tabs.setCurrentIndex(index)
+        window.resize(width, window.height())
+        _events()
+        assert window.tabs.width() == STANDARD_ATTRIBUTE_EDITOR_WIDTH
+        assert left.geometry().right() < window.tabs.x()
+        assert left.width() == list_width + width - initial_width
+        assert left.width() == window.controller_tree.width()
+        assert left.width() == window.filter_group.width()
+    assert left.width() == left.minimumSizeHint().width()
+
+
 @pytest.mark.parametrize("close_from_qt", (False, True))
 def test_shape_tab_layout_and_preferences(
     window: CtrlShpEditorWindow, close_from_qt: bool
 ) -> None:
-    """形状・描画・カラーを右側に置き、分割位置と設定メニューの選択を復元する。"""
-    splitter = window.splitter
-    assert splitter.orientation() == qt.Qt.Orientation.Horizontal
-    assert not splitter.childrenCollapsible()
-    assert splitter.count() == 2 and splitter.widget(1) is window.tabs
-    left = splitter.widget(0)
-    assert left.isAncestorOf(window.controller_tree)
-    assert left.isAncestorOf(window.filter_group)
-    assert not splitter.isAncestorOf(window.namespace_combo)
+    """旧分割位置があっても標準幅を使い、ほかの個人設定は復元する。"""
     assert window.tabs.count() == 3
     assert window.tabs.tabText(0) == "形状"
     assert window.tabs.tabText(1) == "描画"
@@ -1372,25 +1393,33 @@ def test_shape_tab_layout_and_preferences(
     assert action.text() == "未フォーカス時のホイール編集"
     assert action.isCheckable() and not action.isChecked()
 
-    # 検索と表示の既存設定を残したまま、分割位置とホイール設定を保存する
+    # 検索と表示、ホイール設定を保存し、分割位置は新規保存しない
     window.search_target_combo.setCurrentIndex(2)
     window.show_controllers_check.setChecked(False)
     action.trigger()
-    before = splitter.sizes()
-    splitter.moveSplitter(before[0] + 50, 1)
-    saved = splitter.sizes()
-    assert saved != before
     if close_from_qt:
         qt.QWidget.close(window)
     else:
         window.dock_closed.emit()
     assert window.is_disposed
+    assert not _editor_preferences().contains(
+        "preferences/main/ui_state/widgets/splitter/state"
+    )
+
+    # 旧版で左右の幅を変えて保存した状態を再現する
+    splitter = qt.QSplitter(qt.Qt.Orientation.Horizontal)
+    splitter.addWidget(qt.QWidget())
+    splitter.addWidget(qt.QWidget())
+    splitter.moveSplitter(100, 1)
+    legacy = create_ui_state_manager("bd_ctrl_shp_editor/preferences/main")
+    legacy.register_splitter("splitter", splitter)
+    assert legacy.save()
     reopened = CtrlShpEditorWindow()
     try:
         qt.QWidget.setVisible(reopened, True)
         reopened.dock_attached.emit()
         _events()
-        assert abs(reopened.splitter.sizes()[0] - saved[0]) <= 1
+        assert reopened.tabs.width() == STANDARD_ATTRIBUTE_EDITOR_WIDTH
         assert reopened.wheel_editing_action.isChecked()
         assert (
             reopened.shape_combo.focusPolicy() == qt.Qt.FocusPolicy.WheelFocus
@@ -3089,7 +3118,7 @@ def test_shape_groups_lines_and_layout(window: CtrlShpEditorWindow) -> None:
     assert not guide.isChecked()
     assert not cmds.getAttr("handBDMainShape.offsetLine")
 
-    # 既定の分割位置でも長い名前と入力列を同時に読める
+    # 標準幅で長い名前と入力列を同時に読める
     assert panel.verticalScrollBar().maximum() > 0
     assert panel.horizontalScrollBar().maximum() == 0
     for name in ("geoRotateX", "axisScale3", "scale3N1"):

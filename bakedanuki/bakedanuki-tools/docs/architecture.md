@@ -565,8 +565,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   形状欄を更新します。検索条件を変えた場合も、絞り込み後の選択から表示を更新します。
   形状タイプと属性欄は`shape_states()`の照会結果を共有し、`_shape_combo.py`は`preview_shape()`で各候補の
   有効状態を決めます。`activated`だけを`Editor.set_shape()`へつなぎ、表示の同期では
-  シーンを変更しません。左右の分割位置とホイール設定は`MayaUiStateTracker`で
-  `bd_ctrl_shp_editor/preferences/main`に保存します。形状の選択値は保存しません。
+  シーンを変更しません。ホイール設定は`MayaUiStateTracker`で
+  `bd_ctrl_shp_editor/preferences/main`に保存します。形状の選択値や左右の幅は保存しません。
 - **表示の同期（工程3-5）**　`MDagMessage`の子の追加・削除通知で、個別形状と
   FocusBoundingBoxの増減や親変更を検出します。作成途中のパスには依存せず、型だけを
   判定し、Galleryや標準シェイプは除外します。`MayaCallbackRegistry`で監視を管理し、
@@ -881,7 +881,12 @@ Bindingから求めた実際の増減量を `set_applied_delta()` へ返しま�
 
 #### 工程4-12の分担
 
-[属性編集UIの調整](bd_ctrl_shp_editor.md#工程4-12-属性編集uiの調整)では次の分担を予定しています。
+[工程4-12-1](bd_ctrl_shp_editor.md#4-12-1-属性編集エリアの固定幅)では、`bd_util.ui.STANDARD_ATTRIBUTE_EDITOR_WIDTH`
+をEditorの `QTabWidget` の固定幅と、bdChannelBoxのWindow・`DockOptions.minimum_width` に共用します。
+Editorの `QHBoxLayout` では左側だけに伸縮分を割り当て、リストの最小幅は内容から決めます。
+旧 `splitter` の登録を外し、保存済みの分割位置を読み書きしません。他の個人設定は保持します。
+
+後続の[属性編集UIの調整](bd_ctrl_shp_editor.md#工程4-12-属性編集uiの調整)を含む分担は次のとおりです。
 
 | 担当 | 責務 |
 | --- | --- |
@@ -893,7 +898,7 @@ Bindingから求めた実際の増減量を `set_applied_delta()` へ返しま�
 
 ホイールの個別設定は `None` の場合だけ共通設定を参照します。共通設定の変更を受けても個別の
 `None`・`False`・`True` を保持し、起動後に初めて構築する行にも最新の設定を適用します。
-旧ホイール設定とEditorの分割位置は読み継がず、他の個人設定は保持します。
+共通設定の導入時に旧ホイール設定は読み継がず、他の個人設定は保持します。
 設定形式の変更と再設定の方法は実装時にCHANGELOGへ記載します。
 
 入力欄は縦の範囲選択と横の文字選択を区別します。属性名からの加算・乗算は従来の
