@@ -168,12 +168,38 @@ class _BulkValueCache:
 
 
 @dataclass(frozen=True)
+class _StepDrag:
+    """操作元を先頭にした編集可能な行と、代表の表示に使う開始値を保持する。"""
+
+    keys: tuple[tuple[str, str], ...]
+    source: MayaFloatPlugsBinding | MayaIntPlugsBinding
+    initial: int | float
+
+    def public_deltas(
+        self, deltas: Sequence[int | float]
+    ) -> Sequence[int | float]:
+        """同じ型・単位の各行の増減量を表示単位から公開単位へ戻す。"""
+        if isinstance(self.source, MayaFloatPlugsBinding):
+            unit = self.source.view_model.presentation
+            return tuple(unit.from_display(delta) for delta in deltas)
+        return deltas
+
+    def applied_delta(self) -> int | float:
+        """上下限を反映した代表の実値から表示単位での増減量を求める。"""
+        delta = self.source.value - self.initial
+        if isinstance(self.source, MayaFloatPlugsBinding):
+            return self.source.view_model.presentation.to_display(delta)
+        return delta
+
+
+@dataclass(frozen=True)
 class _ValueDrag:
     """属性名の押下時に確定した操作と、解放まで保持する編集対象。"""
 
     mode: ValueDragMode
     keys: tuple[tuple[str, str], ...]
     edit: MayaPlugsDragEdit
+    step: _StepDrag | None
 
 
 @dataclass(frozen=True)
@@ -2413,7 +2439,8 @@ class ChannelBoxController(qt.QObject):
     ) -> bool:
         """属性名のドラッグ対象を固定し、各ノードの開始値を保存する。
 
-        `step` では操作元と同じ型・単位の各行に表示単位の刻み幅を渡す。
+        `step` では操作元と同じ型・単位の各行を扱う。段数で動かすときは
+        `steps` に表示単位の刻み幅を渡し、累積増減量で動かすときは省略できる。
         `multiply` は数値行全体、`bool` と `enum` は同じ種類の行に適用する。
         編集可能な行がない場合は開始せず `False` を返す。
         """
@@ -2424,14 +2451,15 @@ class ChannelBoxController(qt.QObject):
         if mode in ("step", "multiply"):
             if source_key[1] not in _NUMERIC_KINDS:
                 raise ValueError("数値属性から操作してください")
-            if mode == "step" and steps is None:
-                raise ValueError("属性ごとの刻み幅を指定してください")
         elif mode not in ("bool", "enum") or mode != source_key[1]:
             raise ValueError("操作元に対応しないドラッグです")
 
         # 編集対象外の行も含めて選択を検証し、古い選択への部分入力を避ける
         self._finish_value_edit()
         kinds = _NUMERIC_KINDS if mode == "multiply" else (source_key[1],)
+        # 選択順を保ったまま、加算の通知と編集対象だけを操作元から並べる
+        if mode == "step":
+            keys = (source_key, *(key for key in keys if key != source_key))
         rows = tuple(
             row
             for row in self._selected_rows(keys, resolve_targets=False)
@@ -2451,8 +2479,10 @@ class ChannelBoxController(qt.QObject):
                 | MayaEnumPlugsBinding
             ] = []
             increments: list[int | float] = []
+            step_keys: list[tuple[str, str]] = []
             excluded: list[str] = []
-            for row in self._resolve_bulk_rows(rows):
+            resolved = self._resolve_bulk_rows(rows)
+            for key, row in zip(targets, resolved, strict=True):
                 if isinstance(row.binding, MayaStringPlugsBinding):
                     raise RuntimeError("属性の構成が変わりました")
                 binding = row.binding
@@ -2462,10 +2492,11 @@ class ChannelBoxController(qt.QObject):
                     )
                     continue
 
-                # 画面の刻み幅を開始時に一度だけ公開単位へ変換する
+                # 編集できない行を除いた順で保持し、固定の刻み幅だけを換算する
                 if mode == "step":
-                    key = (row.attribute.path, row.attribute.kind)
-                    if steps is None or key not in steps:
+                    step_keys.append(key)
+                if mode == "step" and steps is not None:
+                    if key not in steps:
                         raise ValueError(f"{key[0]}の刻み幅を指定してください")
                     step = steps[key]
                     if isinstance(binding, MayaFloatPlugsBinding):
@@ -2474,12 +2505,45 @@ class ChannelBoxController(qt.QObject):
                 bindings.append(binding)
             if bindings:
                 edit = MayaPlugsDragEdit(bindings, steps=increments or None)
-                self._value_drag = _ValueDrag(mode, targets, edit)
+                step_drag = None
+                if mode == "step":
+                    # 表示用の遅延更新を待たず、今回取得した操作元の開始値を使う
+                    source = resolved[0].binding
+                    assert isinstance(
+                        source, (MayaFloatPlugsBinding, MayaIntPlugsBinding)
+                    )
+                    step_drag = _StepDrag(
+                        tuple(step_keys), source, source.value
+                    )
+                self._value_drag = _ValueDrag(mode, targets, edit, step_drag)
             self._report_excluded(excluded)
         if self._value_drag is None:
             self.finish_value_edit()
             return False
         return True
+
+    def value_drag_step_keys(self) -> tuple[tuple[str, str], ...]:
+        """加算中の編集可能な行を操作元優先、残りは開始時の指定順で返す。"""
+        active = self._value_drag
+        if active is None or active.step is None:
+            raise RuntimeError("数値の加算ドラッグを開始してください")
+        return active.step.keys
+
+    def preview_value_drag_deltas(
+        self, deltas: Sequence[int | float]
+    ) -> int | float:
+        """各行の開始値からの累積増減量を仮反映し、操作元の実際の増減量を返す。
+
+        `value_drag_step_keys()` と同じ順で、整数行は整数、距離・角度は
+        表示単位で指定する。戻り値も操作元の表示単位を使う。
+        """
+        active = self._value_drag
+        if active is None or active.step is None:
+            raise RuntimeError("数値の加算ドラッグを開始してください")
+        with self._numeric_targets(active.keys, reuse_value_edit=True):
+            active.edit.preview_deltas(active.step.public_deltas(deltas))
+        # MayaPlugsDragEditが同期した操作元の現在値を使い、再照会を避ける
+        return active.step.applied_delta()
 
     def value_drag_factor_range(self) -> tuple[float | None, float | None]:
         """対象の比率を保てる共通倍率の下限と上限を返す。"""

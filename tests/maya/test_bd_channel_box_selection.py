@@ -20,6 +20,8 @@ from bd_util.ui import (
     EnumComboBox,
     FloatSliderSpinBox,
     FloatValueStepSpinBox,
+    IntValueStepSpinBox,
+    ValueLadder,
     qt,
 )
 import bd_tools.bd_channel_box.controller as controller_module
@@ -428,6 +430,49 @@ def _click(
             modifiers,
         )
         qt.QApplication.sendEvent(widget, event)
+
+
+def _drag_mouse(
+    label: qt.QWidget,
+    kind: qt.QEvent.Type,
+    dx: int = 0,
+    dy: int = 0,
+    *,
+    button: qt.Qt.MouseButton = qt.Qt.MouseButton.LeftButton,
+) -> None:
+    """名前欄の中央からの移動距離でドラッグし、値と表示の同期を待つ。"""
+    point = label.rect().center() + qt.QPoint(dx, dy)
+    none = qt.Qt.MouseButton.NoButton
+    event = qt.QtGui.QMouseEvent(
+        kind,
+        qt.QPointF(point),
+        qt.QPointF(label.mapToGlobal(point)),
+        none if kind == qt.QEvent.Type.MouseMove else button,
+        none if kind == qt.QEvent.Type.MouseButtonRelease else button,
+        qt.Qt.KeyboardModifier.NoModifier,
+    )
+    qt.QApplication.sendEvent(label, event)
+    _events()
+
+
+def _start_ladder(
+    editor: ChannelBoxWidget,
+    label: qt.QWidget,
+    *,
+    button: qt.Qt.MouseButton = qt.Qt.MouseButton.LeftButton,
+) -> ValueLadder:
+    """画面中央で、値が変化する前に加算または乗算のラダーを開く。"""
+    origin = label.mapToGlobal(label.rect().center())
+    center = editor.screen().availableGeometry().center()
+    editor.move(editor.pos() + center - origin)
+    _events()
+    _drag_mouse(label, qt.QEvent.Type.MouseButtonPress, button=button)
+    if button == qt.Qt.MouseButton.LeftButton:
+        _drag_mouse(label, qt.QEvent.Type.MouseMove, 6)
+    popup = editor.findChild(ValueLadder)
+    assert isinstance(popup, ValueLadder)
+    assert popup.isVisible() and popup.info.isVisible()
+    return popup
 
 
 def _show_row_menu(row: AttributeRowWidget) -> None:
@@ -1312,6 +1357,151 @@ def test_slider_aligns_selected_numeric_rows_in_one_continuous_undo(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def test_value_drag_ladder_preserves_each_step_and_selection(
+    editor: ChannelBoxWidget,
+) -> None:
+    """選択順が後の行から刻みを切り替え、各移動だけを両ノードに反映する。"""
+    x = _row(editor, "translateX").editor
+    y = _row(editor, "translateY").editor
+    assert isinstance(x, FloatValueStepSpinBox)
+    assert isinstance(y, FloatValueStepSpinBox)
+    x.setSingleStep(0.5)
+    y.setSingleStep(1.0)
+    entries = editor.step_profile.entries
+    names = ("translateX", "translateY", "rotateX")
+    keys = _keys(editor, *names)
+    editor.table_view.select_keys(keys)
+    paths = [
+        f"{node}.{attr}" for node in ("multiA", "multiB") for attr in names
+    ]
+    label = _row(editor, "translateY").name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    popup = _start_ladder(editor, label)
+    assert popup.texts[3] == "1"
+    assert popup.info.current_text == "1 cm"
+
+    # 上へ1段で両方のStepを10倍にし、戻したときには値を保つ
+    height = popup.row_rect(0).height()
+    _drag_mouse(label, kind.MouseMove, 6, -height)
+    _drag_mouse(label, kind.MouseMove, 16, -height)
+    assert (x.spin_box.value(), y.spin_box.value()) == (10, 11)
+    _drag_mouse(label, kind.MouseMove, 16)
+    assert popup.info.current_text == "11 cm"
+    assert popup.info.result_text == "+10 cm"
+    _drag_mouse(label, kind.MouseMove, 26)
+    assert popup.info.current_text == "12 cm"
+    assert popup.info.result_text == "+11 cm"
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _drag_mouse(label, kind.MouseButtonRelease, 26)
+    assert not popup.isVisible() and not popup.info.isVisible()
+    assert editor.table_view.selected_keys() == keys
+    assert editor.step_profile.entries == entries
+    assert (x.singleStep(), y.singleStep()) == (0.5, 1)
+
+    # 各開始値と最終値の間を1回のUndoとRedoで往復する
+    after = [10.5, 12, 0, 14.5, 14, 0]
+    assert [cmds.getAttr(path) for path in paths] == after
+    cmds.undo()
+    _events()
+    assert [cmds.getAttr(path) for path in paths] == [5, 1, 0, 9, 3, 0]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert [cmds.getAttr(path) for path in paths] == after
+
+
+def test_value_drag_angle_ladder_cancels_all_nodes(
+    editor: ChannelBoxWidget,
+) -> None:
+    """角度の規定段で回転だけを編集し、Escで両ノードの値を戻す。"""
+    editor.table_view.select_keys(_keys(editor, "translateX", "rotateX"))
+    label = _row(editor, "rotateX").name_label
+    kind = qt.QEvent.Type
+    popup = _start_ladder(editor, label)
+    assert popup.texts == (
+        "360",
+        "180",
+        "90",
+        "60",
+        "45",
+        "30",
+        "15",
+        "5",
+        "1",
+    )
+    height = popup.row_rect(0).height()
+    _drag_mouse(label, kind.MouseMove, 6, -height)
+    _drag_mouse(label, kind.MouseMove, 16, -height)
+    assert popup.info.current_text == "30 deg"
+    assert popup.info.result_text == "+30 deg"
+    assert isclose(cmds.getAttr("multiB.rotateX"), 30)
+    assert cmds.getAttr("multiA.translateX") == 5
+    _key(label, qt.Qt.Key.Key_Escape)
+    _events()
+    assert not popup.isVisible() and not popup.info.isVisible()
+    assert (
+        cmds.getAttr("multiA.rotateX") == cmds.getAttr("multiB.rotateX") == 0
+    )
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_value_drag_integer_ladder_reports_clamped_delta(
+    editor: ChannelBoxWidget,
+) -> None:
+    """片側制限の整数でStep 25を2へ下げ、代表の実際の増減量を表示する。"""
+    for node, value in (("multiA", 1), ("multiB", 12)):
+        cmds.addAttr(
+            node,
+            longName="count",
+            attributeType="long",
+            minValue=0,
+            keyable=True,
+        )
+        _set_value(node + ".count", value)
+    editor.refresh()
+    _events()
+    row = _row(editor, "count")
+    assert isinstance(row.editor, IntValueStepSpinBox)
+    row.editor.setSingleStep(25)
+    label = row.name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    popup = _start_ladder(editor, label)
+    assert popup.texts[-3:] == ("25", "2", "1")
+    height = popup.row_rect(0).height()
+    _drag_mouse(label, kind.MouseMove, 6, height)
+    _drag_mouse(label, kind.MouseMove, -4, height)
+    assert popup.info.current_text == "0"
+    assert popup.info.result_text == "-1"
+    _drag_mouse(label, kind.MouseButtonRelease, -4, height)
+    assert cmds.getAttr("multiA.count") == 0
+    assert cmds.getAttr("multiB.count") == 10
+    assert row.editor.singleStep() == 25
+
+
+@pytest.mark.parametrize(
+    "button", [qt.Qt.MouseButton.LeftButton, qt.Qt.MouseButton.MiddleButton]
+)
+def test_value_drag_from_slider_uses_no_ladder(
+    editor: ChannelBoxWidget, button: qt.Qt.MouseButton
+) -> None:
+    """Step付きの行も選択中にSliderの行から始め、固定の刻みと感度を使う。"""
+    slider = _row(editor, "limited")
+    assert isinstance(slider.editor, FloatSliderSpinBox)
+    slider.editor.spin_box.setSingleStep(0.5)
+    editor.table_view.select_keys(_keys(editor, "scaleX", "limited"))
+    label = slider.name_label
+    kind = qt.QEvent.Type
+    dx = 10 if button == qt.Qt.MouseButton.LeftButton else 150
+    _drag_mouse(label, kind.MouseButtonPress, button=button)
+    _drag_mouse(label, kind.MouseMove, dx, button=button)
+    _drag_mouse(label, kind.MouseMove, dx, -48, button=button)
+    assert editor.findChild(ValueLadder) is None
+    _drag_mouse(label, kind.MouseButtonRelease, dx * 2, -48, button=button)
+    assert cmds.getAttr("multiA.limited") == (2 if dx == 10 else 4)
+
+
 def _commit_arithmetic(
     editor: ChannelBoxWidget, name: str, expression: str
 ) -> None:
@@ -1327,7 +1517,15 @@ def _commit_arithmetic(
 
 @pytest.mark.parametrize(
     "operation",
-    ["direct", "step", "align", "arithmetic", "value_drag", "negate"],
+    [
+        "direct",
+        "step",
+        "align",
+        "arithmetic",
+        "value_drag",
+        "ladder",
+        "negate",
+    ],
 )
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_animated_numeric_rows_mix_keyed_and_static_targets(
@@ -1367,6 +1565,16 @@ def test_animated_numeric_rows_mix_keyed_and_static_targets(
         controller.preview_value_drag(2.0)
         assert controller.finish_value_drag()
         expected = (10.0, 2.0, 18.0, 6.0)
+    elif operation == "ladder":
+        label = _row(editor, "translateX").name_label
+        popup = _start_ladder(editor, label)
+        height = popup.row_rect(0).height()
+        _drag_mouse(label, qt.QEvent.Type.MouseMove, 6, -height)
+        _drag_mouse(label, qt.QEvent.Type.MouseMove, 16, -height)
+        assert popup.info.current_text == "15 cm"
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        _drag_mouse(label, qt.QEvent.Type.MouseButtonRelease, 16, -height)
+        expected = (15.0, 11.0, 19.0, 13.0)
     elif operation == "negate":
         assert editor.controller.negate_values(selected)
         expected = (-5.0, -1.0, -9.0, -3.0)
@@ -1713,7 +1921,9 @@ def test_driven_key_input_changes_only_temporary_value(
     assert cmds.keyframe("multiA.gain", query=True, valueChange=True) == before
 
 
-@pytest.mark.parametrize("operation", ["direct", "arithmetic", "value_drag"])
+@pytest.mark.parametrize(
+    "operation", ["direct", "arithmetic", "value_drag", "ladder"]
+)
 @pytest.mark.parametrize("auto_key", [False, True])
 def test_layer_input_uses_native_key_target_and_one_undo(
     editor: ChannelBoxWidget, auto_key: bool, operation: str
@@ -1754,6 +1964,33 @@ def test_layer_input_uses_native_key_target_and_one_undo(
     else:
         if operation == "arithmetic":
             _commit_arithmetic(editor, "gain", "*=2")
+        elif operation == "ladder":
+            # 移動から乗算し、選択中のレイヤの上限で全対象を止める
+            editor.table_view.select_keys(_keys(editor, "translateX", "gain"))
+            label = _row(editor, "translateX").name_label
+            middle = qt.Qt.MouseButton.MiddleButton
+            kind = qt.QEvent.Type
+            popup = _start_ladder(editor, label, button=middle)
+            assert popup.texts == ("×100", "×10", "×2")
+            dy = -popup.row_rect(0).height()
+            _drag_mouse(label, kind.MouseMove, 0, dy, button=middle)
+            assert popup.info.result_text == "×1.000"
+            _drag_mouse(label, kind.MouseMove, 150, dy, button=middle)
+            assert popup.info.result_text == f"×{10 / original:.3f}"
+            assert isclose(cmds.getAttr("multiA.gain"), 10)
+            assert isclose(cmds.getAttr("multiB.translateX"), 90 / original)
+            assert (
+                cmds.keyframe(curves[0], query=True, keyframeCount=True) == 1
+            )
+
+            # 2倍段に戻して確定するまで途中の打鍵とUndo履歴は作らない
+            _drag_mouse(label, kind.MouseMove, 0, dy, button=middle)
+            _drag_mouse(label, kind.MouseMove, 0, button=middle)
+            _drag_mouse(label, kind.MouseMove, 150, button=middle)
+            assert popup.info.current_text == "10 cm"
+            assert popup.info.result_text == "×2.000"
+            assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+            _drag_mouse(label, kind.MouseButtonRelease, 150, button=middle)
         else:
             controller = editor.controller
             keys = _keys(editor, "gain")

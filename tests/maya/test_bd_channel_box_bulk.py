@@ -39,6 +39,7 @@ from bd_util.ui import (
     IntSliderSpinBox,
     IntValueStepSpinBox,
     StringLineEdit,
+    ValueLadder,
     qt,
 )
 import bd_tools.bd_channel_box.controller as controller_module
@@ -840,10 +841,26 @@ def _drag_mouse(
     _events()
 
 
+def _start_step_ladder(
+    editor: ChannelBoxWidget, label: qt.QWidget
+) -> ValueLadder:
+    """画面端の補正を避け、最初の1 Stepに届く前に横編集を開始する。"""
+    origin = label.mapToGlobal(label.rect().center())
+    center = editor.screen().availableGeometry().center()
+    editor.move(editor.pos() + center - origin)
+    _events()
+    _drag_mouse(label, qt.QEvent.Type.MouseButtonPress)
+    _drag_mouse(label, qt.QEvent.Type.MouseMove, 6)
+    popup = editor.findChild(ValueLadder)
+    assert isinstance(popup, ValueLadder)
+    assert popup.isVisible() and popup.info.isVisible()
+    return popup
+
+
 def test_value_drag_applies_each_display_step_in_one_undo(
-    editor: ChannelBoxWidget,
+    editor: ChannelBoxWidget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """距離の表示単位で行ごとのStepを使い、途中のShiftとロックを考慮する。"""
+    """距離の段を切り替えても一時行を再利用し、代表値と増減量をmで示す。"""
     _set("bulkOther.translateX", 100)
     _set("bulkReference.translateX", 300)
     cmds.setAttr("bulkOther.translateY", lock=True)
@@ -860,21 +877,30 @@ def test_value_drag_applies_each_display_step_in_one_undo(
     label = _row(editor, "translateX").name_label
     kind = qt.QEvent.Type
     shift = qt.Qt.KeyboardModifier.ShiftModifier
+    created = _record_bulk_drag_rows(editor, monkeypatch)
     cmds.flushUndo()
 
-    # 横編集が始まった後は別行を通っても選択へ切り替わらない
-    _drag_mouse(label, kind.MouseButtonPress)
+    # 斜め移動は直前の段で計算し、次の横移動から新しい刻みを使う
+    popup = _start_step_ladder(editor, label)
+    dy = -popup.row_rect(0).height()
     _drag_mouse(label, kind.MouseMove, 20)
     assert _values("translateX") == [1.5, 3.5]
     assert _values("translateY") == [0, 1]
-    _drag_mouse(label, kind.MouseMove, 120, 80, modifiers=shift)
+    _drag_mouse(label, kind.MouseMove, 120, dy, modifiers=shift)
     assert (x.spin_box.value(), y.spin_box.value()) == (3.75, 1.5)
+    assert popup.info.current_text == "3.75 m"
+    _drag_mouse(label, kind.MouseMove, 220, dy, modifiers=shift)
+    assert (x.spin_box.value(), y.spin_box.value()) == (6.25, 6.5)
+    assert popup.info.current_text == "6.25 m"
+    assert popup.info.result_text == "+3.25 m"
     assert (x.singleStep(), y.singleStep()) == (0.25, 0.5)
     assert editor.table_view.selected_keys() == selected
+    assert len(created) == 2
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
     # 確定後は一度のUndoで開始値に戻り、Redoで最終結果を復元する
-    _drag_mouse(label, kind.MouseButtonRelease, 120, 80, modifiers=shift)
+    _drag_mouse(label, kind.MouseButtonRelease, 220, dy, modifiers=shift)
+    _assert_bulk_drag_rows_disposed(created)
     cmds.undo()
     _events()
     assert _values("translateX") == [1, 3]
@@ -882,9 +908,46 @@ def test_value_drag_applies_each_display_step_in_one_undo(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     cmds.redo()
     _events()
-    assert _values("translateX") == [1.75, 3.75]
-    assert _values("translateY") == [0, 1.5]
+    assert _values("translateX") == [4.25, 6.25]
+    assert _values("translateY") == [0, 6.5]
     cmds.currentUnit(linear="cm")
+
+
+def test_value_drag_ladder_skips_locked_row_and_shows_applied_delta(
+    editor: ChannelBoxWidget,
+) -> None:
+    """基準がロックされた行を除いても、各行の刻みと操作元の実増分を保つ。"""
+    cmds.setAttr("bulkReference.scaleX", lock=True)
+    cmds.addAttr("bulkReference.free", edit=True, maxValue=4)
+    editor.refresh()
+    _events()
+    source = _row(editor, "free")
+    slider = _row(editor, "gain").editor
+    assert isinstance(source.editor, FloatValueStepSpinBox)
+    assert isinstance(slider, FloatSliderSpinBox)
+    source.editor.setSingleStep(0.5)
+    slider.spin_box.setSingleStep(0.25)
+    selected = _keys(editor, "scaleX", "free", "gain")
+    editor.table_view.select_keys(selected)
+    label = source.name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+
+    # freeは5刻み、gainは固定の0.25刻みで、代表のfreeだけ上限に達する
+    popup = _start_step_ladder(editor, label)
+    dy = -popup.row_rect(0).height()
+    _drag_mouse(label, kind.MouseMove, 6, dy)
+    _drag_mouse(label, kind.MouseMove, 16, dy)
+    assert editor.table_view.selected_keys() == selected
+    assert _values("scaleX") == [1, 1]
+    assert _values("free") == [6, 4]
+    assert _values("gain") == [1.25, 3.25]
+    assert popup.info.current_text == "4"
+    assert popup.info.result_text == "+1"
+    _key(label, qt.Qt.Key.Key_Escape)
+    _drag_mouse(label, kind.MouseButtonRelease, 16, dy)
+    assert _values("free") == _values("gain") == [1, 3]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_value_drag_unselected_slider_uses_wheel_step_and_esc(
@@ -979,6 +1042,40 @@ def test_value_drag_cancels_before_file_write(
     assert _values("free") == [1, 3]
     file(path, open=True, force=True)
     assert _values("free") == [1, 3]
+
+
+def test_value_drag_deltas_use_editable_order_and_cancel_on_error(
+    editor: ChannelBoxWidget,
+) -> None:
+    """行順が異なっても操作元を先頭にし、入力の不足時は全行を復元する。"""
+    controller = editor.controller
+    locked, free, angle, gain = _keys(
+        editor, "scaleX", "free", "rotateX", "gain"
+    )
+    cmds.setAttr("bulkReference.scaleX", lock=True)
+    _events()
+    # 表示の更新を挟まない外部変更でも、開始時の実値を基準にする
+    _set("bulkReference.gain", 9)
+    cmds.flushUndo()
+    assert controller.begin_value_drag(
+        (locked, free, angle, gain, free), gain, "step"
+    )
+    assert controller.value_drag_step_keys() == (gain, free)
+    assert controller.preview_value_drag_deltas((3, -0.5)) == 1
+    assert _values("gain") == [4, 10]
+    assert _values("free") == [0.5, 2.5]
+    assert controller.preview_value_drag_deltas((-1, 0)) == -1
+    assert _values("gain") == [0, 8]
+    assert _values("free") == [1, 3]
+
+    # 操作境界が仮反映と一時Bindingを解放し、次の入力には持ち越さない
+    with pytest.raises(ValueError):
+        controller.preview_value_drag_deltas((1,))
+    assert _values("gain") == [1, 9]
+    assert not controller.finish_value_drag()
+    with pytest.raises(RuntimeError):
+        controller.value_drag_step_keys()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_value_drag_bounds_and_mode_change(

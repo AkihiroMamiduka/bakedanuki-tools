@@ -1023,7 +1023,7 @@ controller.apply_numeric_arithmetic(keys, keys[1], "*=", 0.5)  # 両方を半分
 
 | 属性型 | 属性名を左ボタンで横にドラッグ | 属性名を中ボタンで左右にドラッグ |
 | --- | --- | --- |
-| float・整数 | 10 pxごとに各行のStepで増減。Step欄のない行はその行のホイールの刻み幅を使用 | 各開始値に同じ正の倍率を適用。右へ150 pxで2倍 |
+| float・整数 | 10 pxごとに各行のStepで増減。Step欄のない行はその行のホイールの刻み幅を使用 | 各開始値に同じ正の倍率を適用。開始時の感度では右へ150 pxで2倍 |
 | bool | 左へ10 px以上でOFF、右へ10 px以上でON、中央で各開始値を復元 | なし |
 | enum | 10 pxごとに各行の表示順で前後の項目へ移動。先頭・末尾で停止 | なし |
 | string | 値変更なし | なし |
@@ -1051,7 +1051,7 @@ enumは項目定義の異なる行もまとめて移動できます。現在値�
 
 **Pythonからの操作**　`ChannelBoxController`には操作元を含む属性行キーを渡します。
 `preview_value_drag()`の段数や倍率は毎回、開始時の値が基準です。
-`step`では対象行ごとの刻み幅を表示単位で指定します。
+`step`で共通の段数を指定する場合は、対象行ごとの刻み幅を表示単位で渡します。
 
 ```python
 keys = (("translate.translateX", "distance"), ("translate.translateY", "distance"))
@@ -1070,10 +1070,11 @@ if controller.begin_value_drag(keys, keys[0], "step", steps=steps):
 
 ### 工程4-11 値編集モードのラダー
 
-**工程4-11-6で導入予定**　bdCtrlShpEditorで加算・乗算の操作感を調整した後、
-値編集モードの属性名に[同じラダー](bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)を導入します。
-Step欄のあるFloat・Intで、左の横ドラッグは加算、中ドラッグは乗算です。
-編集開始後の上下移動で一時的に段を選び、次の横移動から適用します。
+値編集モードでStep欄のあるFloat・Intの属性名からドラッグすると、
+[bdCtrlShpEditorと共通のラダー](bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)を表示します。
+左ボタンは移動が6論理pxに達したときに横の移動量が縦の1.5倍以上なら加算、
+中ボタンは押した時点で乗算です。上下で段を選び、次の横移動から適用します。
+カーソルの左に操作元の代表値と実際の増減量または共通倍率、右に候補を表示します。
 ラダーで選んだ段は[Stepの保存とリセット](#step設定の保存とリセット)に影響しません。
 
 例えばTranslate X、Translate Y、Rotate Xの3行を選び、各Stepを1、0.5、15度とします。
@@ -1089,8 +1090,27 @@ Step欄のあるFloat・Intで、左の横ドラッグは加算、中ドラッ�
 Escで一括取消とします。時刻変更、選択変更、モード切替時などの取消も維持します。
 
 Step欄のない数値行からはラダーを出さず、従来の感度で操作します。
+Step欄のある行から加算を始めた場合も、一緒に選択したSlider行の刻み幅は固定です。
 左の縦ドラッグによる範囲選択、編集中のShift微調整、Bool・Enum、数値欄の選択と入力、
 表示・ロックモードのなぞり操作、カスタムフィルター設定での並び替えは従来どおりです。
+
+**Pythonから行ごとに増減量を指定する場合**　`steps`を省略して加算を開始します。
+`value_drag_step_keys()`は編集可能な行を操作元優先で返します。操作元以外は指定順で、
+重複や型・単位の異なる行、編集できない行を除きます。`preview_value_drag_deltas()`には
+この順で各開始値からの累積増減量を渡します。距離・角度は表示単位、整数行は整数で指定します。
+戻り値は範囲制限を反映した操作元の実際の増減量です。
+
+```python
+keys = (("translate.translateX", "distance"), ("translate.translateY", "distance"))
+if controller.begin_value_drag(keys, keys[0], "step"):
+    try:
+        order = controller.value_drag_step_keys()
+        deltas = {keys[0]: 3.2, keys[1]: 1.6}
+        applied = controller.preview_value_drag_deltas(tuple(deltas[k] for k in order))
+        controller.finish_value_drag()
+    finally:
+        controller.finish_value_drag(cancel=True)
+```
 
 ### Step設定の保存とリセット
 

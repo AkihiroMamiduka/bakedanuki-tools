@@ -1313,6 +1313,7 @@ class ChannelBoxWidget(qt.QWidget):
         self.table_view.numeric_input_rejected.connect(self._show_error)
         self.value_drag.started.connect(self._begin_value_drag)
         self.value_drag.steps_changed.connect(self._preview_value_drag)
+        self.value_drag.deltas_changed.connect(self._preview_value_drag_deltas)
         self.value_drag.bool_changed.connect(self._preview_value_drag)
         self.value_drag.factor_changed.connect(self._preview_value_drag)
         self.value_drag.finished.connect(
@@ -2157,15 +2158,28 @@ class ChannelBoxWidget(qt.QWidget):
     def _begin_value_drag(
         self, key: tuple[str, str], mode: ValueDragMode
     ) -> None:
-        """開始時の選択と各行のホイールの刻み幅をそのまま編集に使う。"""
+        """編集対象を固定し、操作元にStep欄があるときだけラダーを使う。"""
         keys = self._action_keys(key)
         steps = None
-        if mode == "step":
-            selected = set(keys)
+        rows: dict[tuple[str, str], AttributeRowWidget] = {}
+        if mode in ("step", "multiply"):
+            selected = set(keys) if mode == "step" else {key}
+            rows = {
+                row.key: row.widget
+                for row in self.table_view.rows
+                if row.key in selected
+                and isinstance(row.widget, AttributeRowWidget)
+            }
+            if key not in rows:
+                self.value_drag.cancel()
+                return
+        if mode == "step" and isinstance(
+            rows[key].editor, (FloatSliderSpinBox, IntSliderSpinBox)
+        ):
             steps = {
                 row.key: row.value_field.singleStep()
                 for row in self.table_view.rows
-                if row.key in selected and row.value_field is not None
+                if row.key in rows and row.value_field is not None
             }
         try:
             if not self.controller.begin_value_drag(
@@ -2176,6 +2190,27 @@ class ChannelBoxWidget(qt.QWidget):
             if mode == "multiply":
                 low, high = self.controller.value_drag_factor_range()
                 self.value_drag.set_factor_range(minimum=low, maximum=high)
+                rows[key].begin_multiplier_ladder(self.value_drag)
+            elif mode == "step" and steps is None:
+                targets = self.controller.value_drag_step_keys()
+                if targets[0] != key:
+                    self.value_drag.cancel()
+                    return
+                rows[key].begin_step_ladder(
+                    self.value_drag, *(rows[k] for k in targets[1:])
+                )
+        except _VALUE_EDIT_ERRORS as error:
+            self.value_drag.cancel()
+            self._show_error(str(error))
+
+    def _preview_value_drag_deltas(
+        self, deltas: tuple[int | float, ...]
+    ) -> None:
+        """各行を仮反映し、操作元の実際の増減量を情報窓に返す。"""
+        try:
+            applied = self.controller.preview_value_drag_deltas(deltas)
+            if self.value_drag.mode == "step":
+                self.value_drag.set_applied_delta(applied)
         except _VALUE_EDIT_ERRORS as error:
             self.value_drag.cancel()
             self._show_error(str(error))

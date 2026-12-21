@@ -863,6 +863,17 @@ bdCtrlShpEditorの加算では `started` の受信中に同じ型・単位の対
 `begin_multiplier_ladder()` を呼びます。ラダーの有無にかかわらず `factor_changed` が
 通知する倍率と表示倍率には同じ制限が掛かり、`ValueScaleEdit.preview()` が各開始値に適用します。
 
+bdChannelBoxの値編集モードでは、`ChannelBoxController` がドラッグ開始時に一括編集用の
+Bindingを解決します。加算では `value_drag_step_keys()` が操作元を先頭に編集可能な行だけを返し、
+`ChannelBoxWidget` はこの順で `begin_step_ladder()` に対象を渡します。ロックで対象外の行が
+あっても各行の増減量とBindingの対応を保ち、画面上の選択順は変えません。
+
+`preview_value_drag_deltas()` は `deltas_changed` で受け取った表示単位の累積増減量を
+公開単位に換算し、`MayaPlugsDragEdit.preview_deltas()` に渡します。同期済みの操作元の
+Bindingから求めた実際の増減量を `set_applied_delta()` へ返します。乗算では共通倍率の範囲を
+`set_factor_range()` で指定して `begin_multiplier_ladder()` を呼び、従来の `preview_factor()`
+で仮反映します。どちらも段の切り替えを含め、確定か取消まで同じ一括編集用のBindingを使います。
+
 従来の「通算Step数×開始時のStep」では途中の切り替えを表せないため、
 加算は各区間の増減量を行ごとに合計し、乗算は区間の倍率を掛け合わせます。
 実値への適用、範囲制限、外部変更の検出、確定と取消は各編集処理に集約します。

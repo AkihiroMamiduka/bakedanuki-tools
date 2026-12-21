@@ -460,6 +460,8 @@ assert_type(
     bool,
 )
 assert_type(controller.preview_value_drag(2), None)
+assert_type(controller.value_drag_step_keys(), tuple[tuple[str, str], ...])
+assert_type(controller.preview_value_drag_deltas((0.1,)), int | float)
 assert_type(controller.finish_value_drag(), bool)
 assert_type(controller.can_negate_values(keys), bool)
 assert_type(controller.negate_values(keys), bool)

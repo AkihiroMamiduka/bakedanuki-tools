@@ -300,6 +300,10 @@
 
 ### Added
 
+- `bdChannelBox` の値編集モードで、Step欄がある数値行の属性名からドラッグ中に
+  [上下移動で加算の刻み幅と乗算の感度を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/help/tool/bd-channel-box/index.md#属性名をドラッグして値を変える)。
+  `ChannelBoxController` に `value_drag_step_keys()` と `preview_value_drag_deltas()` を追加しました。
+  工程4-11-6以降の `bakedanuki-util` が必要です。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` のStep欄がある数値行で、属性名を中ボタンでドラッグしながら
   [×2・×10・×100の感度を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#中ドラッグの乗算)。
   カーソルの左に代表の現在値と、全対象に適用した倍率を表示します。
