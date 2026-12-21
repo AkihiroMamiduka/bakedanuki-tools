@@ -896,8 +896,12 @@ Editorの `QHBoxLayout` では左側だけに伸縮分を割り当て、リス�
 | bdCtrlShpEditor | 固定幅のタブと伸縮するリストの配置、カラータブでの色・上書き・モードの一括編集 |
 | bdChannelBox | ドックの最小幅、通常の値欄と一時的な一括入力欄をまたぐ選択・入力の制御 |
 
-ホイールの個別設定は `None` の場合だけ共通設定を参照します。共通設定の変更を受けても個別の
-`None`・`False`・`True` を保持し、起動後に初めて構築する行にも最新の設定を適用します。
+工程4-12-3で `bd_util.maya.ui.create_unfocused_wheel_settings()` を追加しました。
+工程4-12-4で `bd_ctrl_shp_editor/preferences/main` と `bd_channel_box/preferences/main` を
+それぞれの画面から渡します。戻り値の `common_enabled` を共通設定のチェックに、
+`override` を個別の3択に、`enabled` を入力欄に使います。個別指定が `None` の場合だけ
+共通設定を参照します。画面の初期化時と `changed` 通知時に設定を読み取り、
+後から作る行にもその時点の実効値を渡します。
 共通設定の導入時に旧ホイール設定は読み継がず、他の個人設定は保持します。
 設定形式の変更と再設定の方法は実装時にCHANGELOGへ記載します。
 
