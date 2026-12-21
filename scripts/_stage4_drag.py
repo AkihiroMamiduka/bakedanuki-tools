@@ -1,5 +1,5 @@
 # coding: utf-8
-"""専用の計測シーンで形状タブのドラッグを開始・移動・確定に分ける。"""
+"""専用の計測シーンで両ツールのドラッグを開始・移動・確定に分ける。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from time import perf_counter_ns
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from bd_tools.bd_channel_box.widget import ChannelBoxWidget
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
     from scripts._stage4_profile import Recorder
 
@@ -34,31 +35,53 @@ def drain_idle_events(
 
 
 def exercise_drags(
-    panel: CtrlShpEditorWindow,
+    panel: CtrlShpEditorWindow | ChannelBoxWidget,
     targets: Sequence[str],
     time_step: Callable[[str, Callable[[], None]], None],
     flush: Callable[[], None],
     *,
     cancel: bool = False,
+    ladder: bool | None = None,
 ) -> None:
     """左・中ドラッグを1回ずつ送り、計測外で対象全件と1操作の履歴を検証する。
 
     専用シーンのUndo履歴を操作ごとに空にする。time_stepは渡した操作と
     Qtのイベント処理を1回ずつ実行し、その区間の所要時間を記録する。
     cancelの場合は移動後に計測外で取り消し、開始値への復元を確認する。
+    ladderを指定した場合は同じ上下・左右操作を追加し、Falseで導入前、
+    Trueで導入後の感度を検証する。
     """
     from maya import cmds
 
+    from bd_tools.bd_channel_box.widget import ChannelBoxWidget
     from bd_util.ui import FloatValueStepSpinBox, qt
 
-    assert panel.selected_controllers() == tuple(targets)
-    shape = panel.shape_attributes
-    row = shape.rows["offset1P"]
+    if isinstance(panel, ChannelBoxWidget):
+        selected = tuple(
+            n.rsplit("|", 1)[-1] for n in panel.controller.node_names
+        )
+        assert selected == tuple(targets)
+        row = next(
+            r
+            for r in panel.row_widgets
+            if r.row.attribute.name == "translateX"
+        )
+        drag = panel.value_drag
+        plugs = [name + ".translateX" for name in targets]
+    else:
+        assert panel.selected_controllers() == tuple(targets)
+        row = panel.shape_attributes.rows["offset1P"]
+        drag = panel.shape_attributes.value_drag
+        plugs = [name + "BDMainShape.offset1P" for name in targets]
     label = row.name_label
     editor = row.editor
     assert isinstance(editor, FloatValueStepSpinBox)
     assert editor.singleStep() == 1
-    plugs = [name + "BDMainShape.offset1P" for name in targets]
+    # 段変更の計測位置を画面中央に固定し、画面端での配置補正を切り分ける
+    center = label.rect().center()
+    origin = label.mapToGlobal(center)
+    if ladder is not None:
+        origin = label.screen().availableGeometry().center()
     before = [cmds.getAttr(plug) for plug in plugs]
     assert any(before), "倍率による変化を確認できる開始値が必要です"
     kind = qt.QEvent.Type
@@ -72,13 +95,13 @@ def exercise_drags(
             assert actual == expected, (plug, actual, expected)
         assert editor.spin_box.value() == values[-1]
 
-    def send(event_type: qt.QEvent.Type, dx: int) -> None:
-        """属性名の中央からの横移動量を論理ピクセルで指定する。"""
-        point = label.rect().center() + qt.QPoint(dx, 0)
+    def send(event_type: qt.QEvent.Type, dx: int, dy: int = 0) -> None:
+        """属性名の中央からの移動量を論理ピクセルで指定する。"""
+        delta = qt.QPoint(dx, dy)
         event = qt.QtGui.QMouseEvent(
             event_type,
-            qt.QPointF(point),
-            qt.QPointF(label.mapToGlobal(point)),
+            qt.QPointF(center + delta),
+            qt.QPointF(origin + delta),
             none if event_type == kind.MouseMove else button,
             none if event_type == kind.MouseButtonRelease else button,
             qt.Qt.KeyboardModifier.NoModifier,
@@ -108,29 +131,51 @@ def exercise_drags(
         cmds.flushUndo()
         try:
             time_step(f"{key}_begin", begin)
-            assert shape.value_drag.is_active
+            assert drag.is_active
             check_empty("begin")
             check(before)
             time_step(f"{key}_move", partial(send, kind.MouseMove, dx))
-            assert shape.value_drag.is_active
+            assert drag.is_active
             check_empty("move")
             check(after)
+            dy = 0
+            if ladder is not None:
+                # 同じ軌跡で上下だけの移動と、その次の横移動を別々に記録する
+                dy = -24
+                time_step(
+                    f"{key}_vertical", partial(send, kind.MouseMove, dx, dy)
+                )
+                assert drag.is_active
+                check_empty("vertical")
+                check(after)
+                if key == "left":
+                    dx += 10
+                    after = [v + (10 if ladder else 1) for v in after]
+                else:
+                    dx += 150
+                    after = [v * (10 if ladder else 2) for v in after]
+                time_step(
+                    f"{key}_shifted", partial(send, kind.MouseMove, dx, dy)
+                )
+                assert drag.is_active
+                check_empty("shifted")
+                check(after)
             if cancel:
                 # 取消後のボタン解放でも仮反映が確定されないことを確認する
-                shape.value_drag.cancel()
-                send(kind.MouseButtonRelease, dx)
+                drag.cancel()
+                send(kind.MouseButtonRelease, dx, dy)
                 flush()
-                assert not shape.value_drag.is_active
+                assert not drag.is_active
                 check(before)
                 check_empty("cancel")
                 continue
             time_step(
-                f"{key}_commit", partial(send, kind.MouseButtonRelease, dx)
+                f"{key}_commit", partial(send, kind.MouseButtonRelease, dx, dy)
             )
-            assert not shape.value_drag.is_active
+            assert not drag.is_active
             check(after)
         finally:
-            shape.value_drag.cancel()
+            drag.cancel()
 
         # 1回のUndoで全件が戻り、Redo後にも同じ開始値へ復帰できることを確認する
         cmds.undo()

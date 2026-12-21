@@ -58,6 +58,11 @@ def _launch() -> int:
     )
     mode.add_argument("--channel-only", action="store_true")
     mode.add_argument(
+        "--ladder",
+        choices=("before", "after"),
+        help="両ツールで段の切り替えを含む同じ軌跡を送り、導入前後の実値を検証する",
+    )
+    mode.add_argument(
         "--editor-binding",
         choices=("normal", "detail"),
         help="Cubeの代表を変更または固定し、選択時間と属性行の接続を測る",
@@ -165,7 +170,9 @@ def _launch() -> int:
         },
         "packages": list(map(str, packages)),
         "channel_only": options.channel_only,
-        "scene_idle": options.scene_idle,
+        "scene_idle": options.scene_idle
+        or bool(options.ladder and not options.standalone),
+        "ladder": options.ladder,
         "editor_binding": options.editor_binding,
         "editor_query": options.editor_query,
         "editor_drag": options.editor_drag,
@@ -259,7 +266,16 @@ def _flush() -> None:
 
 
 def _exercise(
-    meter, nodes, spin, selected, attribute, *, panel=None, prepare_drag=False
+    meter,
+    nodes,
+    spin,
+    selected,
+    attribute,
+    *,
+    panel=None,
+    prepare_drag=False,
+    channel=None,
+    ladder=None,
 ):
     """同じ型への切替、件数別の選択、小数欄の連続入力と外部変更を比較する。"""
     from maya import cmds
@@ -307,13 +323,14 @@ def _exercise(
             )
             assert spin().value() == value, (spin().value(), value)
 
-    if panel is None:
+    if panel is None and channel is None:
         return
 
     from _stage4_drag import exercise_drags
 
     # 末尾の本体を固定し、先頭の1件だけを交互に入れ替える
-    alternate("same_2", [nodes[0], nodes[2]], [nodes[1], nodes[2]])
+    if panel is not None:
+        alternate("same_2", [nodes[0], nodes[2]], [nodes[1], nodes[2]])
     if prepare_drag:
         return
     for count in COUNTS:
@@ -323,12 +340,20 @@ def _exercise(
         check_selection(targets)
 
         def time_step(key, operation):
-            """1ジェスチャー内の3区間を同じ件数の別指標に分ける。"""
+            """1ジェスチャー内の各区間を同じ件数の別指標に分ける。"""
             meter.step(f"{key}_{count}", operation)
 
         for _ in meter.trials:
-            exercise_drags(panel, targets, time_step, _flush)
+            exercise_drags(
+                panel if panel is not None else channel,
+                targets,
+                time_step,
+                _flush,
+                ladder=ladder,
+            )
 
+    if panel is None:
+        return
     # シーンと選択先は同じで、登録数による照合コストだけを切り分ける
     panel.editor.remove_controllers(*nodes[SMALL:])
     panel.refresh()
@@ -405,6 +430,14 @@ def _run(settings, result, meter):
     }
     cmds.file(new=True, force=True)
     cmds.currentUnit(linear="cm", angle="deg")
+    ladder = settings["ladder"]
+    if ladder:
+        result["ladder"] = ladder
+        conditions.update(
+            scenario="4-11-7",
+            drag_origin="screen_center",
+            drag_path={"left": [6, 16, 26], "middle": [150, 300], "dy": -24},
+        )
     if not standalone:
         from maya import utils
 
@@ -511,6 +544,8 @@ def _run(settings, result, meter):
             lambda: _tx_spin(widget),
             lambda: widget.controller.node_names,
             lambda node: node + ".translateX",
+            channel=widget if ladder else None,
+            ladder=ladder == "after" if ladder else None,
         )
     if standalone:
         widget.dispose()
@@ -647,9 +682,14 @@ def _run_editor(settings, result, meter, nodes, *, prepare=None):
         conditions["editor"].update(
             registered=[len(nodes), SMALL],
             same_2=[[0, 2], [1, 2]],
-            drag_dx={"left": [6, 16], "middle": [150]},
             step=1,
         )
+        ladder = settings["ladder"]
+        if not ladder:
+            conditions["editor"]["drag_dx"] = {
+                "left": [6, 16],
+                "middle": [150],
+            }
         _exercise(
             meter,
             nodes,
@@ -657,6 +697,7 @@ def _run_editor(settings, result, meter, nodes, *, prepare=None):
             panel.selected_controllers,
             lambda node: node + "BDMainShape.offset1P",
             panel=panel,
+            ladder=ladder == "after" if ladder else None,
         )
     if standalone:
         panel.dock_closed.emit()

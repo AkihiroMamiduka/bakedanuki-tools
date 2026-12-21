@@ -62,6 +62,31 @@ def _compare(
     )
 
 
+def test_compare_ladders(tmp_path: Path) -> None:
+    """両ツールの5区間を揃え、段変更の欠測や導入前後の逆転を拒否する。"""
+    measurements = {
+        f"{button}_{phase}_{count}": {"ms": [1], "median_ms": 1}
+        for button in ("left", "middle")
+        for phase in ("begin", "move", "vertical", "shifted", "commit")
+        for count in (1, 100, 1000)
+    }
+    before = _result(
+        1,
+        ladder="before",
+        conditions=dict(_CONDITIONS, scenario="4-11-7", samples=1),
+        bdCtrlShpEditor=measurements,
+        bdChannelBox=measurements,
+    )
+    after = dict(before, ladder="after")
+    result = _compare(tmp_path, before, after)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("middle_shifted_1000") == 2
+    assert "導入前、導入後" in _compare(tmp_path, after, before).stderr
+
+    del measurements["left_vertical_100"]
+    assert "ラダー指標" in _compare(tmp_path, before, after).stderr
+
+
 def test_compare_results(tmp_path: Path) -> None:
     """順序の異なる試行から中央値と範囲を求め、終了待ちの警告も残す。"""
     before = _result(17, 10, 6, exit=None)

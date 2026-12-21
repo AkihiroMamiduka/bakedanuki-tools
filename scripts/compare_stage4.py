@@ -29,6 +29,12 @@ _DRAG_METRICS = {
     for button in ("left", "middle")
     for step in ("begin", "move", "commit")
 }
+_LADDER_METRICS = {
+    f"{button}_{step}_{count}"
+    for button in ("left", "middle")
+    for step in ("begin", "move", "vertical", "shifted", "commit")
+    for count in (1, 100, 1000)
+}
 
 
 def _time(value: object) -> bool:
@@ -102,6 +108,16 @@ def _load(path: Path) -> dict:
         metrics = result.get("selection")
         if not isinstance(metrics, dict) or metrics.keys() != {"select_1000"}:
             raise ValueError(f"{path} の選択指標にはselect_1000が必要です")
+    elif conditions.get("scenario") == "4-11-7":
+        # 両側から同じ区間が欠けた場合も計測漏れとして扱う
+        for tool in _TOOLS:
+            metrics = result.get(tool)
+            if not isinstance(metrics, dict) or not _LADDER_METRICS.issubset(
+                metrics
+            ):
+                raise ValueError(
+                    f"{path} の{tool}のラダー指標が不足しています"
+                )
     elif conditions.get("scenario") in ("4-10-3", "4-10-5", "4-10-7"):
         # 両ファイルで同じ条件が欠けていても、異なる操作を混同しない
         drag = conditions["scenario"] == "4-10-7"
@@ -242,6 +258,13 @@ def _compare(before, after, *, parts: bool) -> str:
     lines = [f"Maya {a['version']}  {a['runtime']}"]
     if selection:
         lines[0] += "  詳細計測" if a["selection_detail"] else "  通常計測"
+    elif a.get("scenario") == "4-11-7":
+        if before.get("ladder") != "before" or after.get("ladder") != "after":
+            raise ValueError("ラダー導入前、導入後の順に指定してください")
+        lines.append(
+            "vertical=上へ24px  shifted=その後の横移動  "
+            "加算は+1→+10、乗算は×2→×10の感度で比較"
+        )
     elif a.get("scenario") == "4-10-3":
         lines[0] += "  詳細計測" if a["binding_detail"] else "  通常計測"
         lines.append(

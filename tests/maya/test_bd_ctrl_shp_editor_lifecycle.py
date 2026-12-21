@@ -1,12 +1,14 @@
 # coding: utf-8
-"""同時に開いた属性編集ツールのStep設定と監視の寿命を検証する。"""
+"""同時に開いた属性編集ツールのStep設定とラダー、監視の寿命を検証する。"""
 
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from math import isclose
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, cast
@@ -134,6 +136,71 @@ def _tab_round_trip(editor: CtrlShpEditorWindow) -> tuple[int, int]:
     return _callbacks()
 
 
+@contextmanager
+def _active_ladder(
+    field: FloatValueStepSpinBox, plug: str, *, multiply: bool = False
+) -> Generator[None, None, None]:
+    """再利用したラダーで仮反映中に終了し、実値の復元と小窓の破棄を確認する。"""
+    from maya import cmds
+
+    from bd_util.maya.ui import MayaAttributeRow
+    from bd_util.ui import ValueLadder, qt
+
+    row = field.parentWidget()
+    assert isinstance(row, MayaAttributeRow)
+    label = row.name_label
+    origin = label.screen().availableGeometry().center()
+    kind = qt.QEvent.Type
+    buttons = qt.Qt.MouseButton
+    none = buttons.NoButton
+    button = buttons.MiddleButton if multiply else buttons.LeftButton
+    start = 0 if multiply else 6
+
+    def send(event_type: qt.QEvent.Type, dx: int, dy: int = 0) -> None:
+        """画面端の補正を避け、中央を起点に属性名へ入力する。"""
+        offset = qt.QPoint(dx, dy)
+        event = qt.QtGui.QMouseEvent(
+            event_type,
+            qt.QPointF(label.rect().center() + offset),
+            qt.QPointF(origin + offset),
+            none if event_type == kind.MouseMove else button,
+            none if event_type == kind.MouseButtonRelease else button,
+            qt.Qt.KeyboardModifier.NoModifier,
+        )
+        qt.QApplication.sendEvent(label, event)
+        _events()
+
+    # 最初は値を変えずに解放し、次の操作で同じ小窓を使う
+    before = field.spin_box.value()
+    step = field.singleStep()
+    cmds.flushUndo()
+    send(kind.MouseButtonPress, 0)
+    send(kind.MouseMove, start)
+    popup = field.window().findChild(ValueLadder)
+    assert isinstance(popup, ValueLadder)
+    info = popup.info
+    assert popup.isVisible() and info.isVisible()
+    send(kind.MouseButtonRelease, start)
+    assert not popup.isVisible() and not info.isVisible()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 1段上げてから加算または乗算し、ボタンを離さずに終了処理へ進む
+    send(kind.MouseButtonPress, 0)
+    send(kind.MouseMove, start)
+    assert popup.isVisible() and info.isVisible()
+    dy = -popup.row_rect(0).height()
+    send(kind.MouseMove, start, dy)
+    send(kind.MouseMove, start + (150 if multiply else 10), dy)
+    expected = before * 10 if multiply else before + 10 * step
+    assert before != expected and isclose(cmds.getAttr(plug), expected)
+    assert field.singleStep() == step
+    yield
+    _events()
+    assert not qt.isValid(popup) and not qt.isValid(info)
+    assert cmds.getAttr(plug) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def _reload_windows(
     editor: CtrlShpEditorWindow,
     box: ChannelBoxWindow,
@@ -198,7 +265,11 @@ def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
     # 親にも同じ属性を作り、両ツールが同一の属性パス・単位を使うようにする
     cmds.createNode("transform", name="arm")
     cmds.addAttr(
-        "arm", longName="offset1P", attributeType="doubleLinear", keyable=True
+        "arm",
+        longName="offset1P",
+        attributeType="doubleLinear",
+        defaultValue=1,
+        keyable=True,
     )
     model = bd_ctrl_shp_editor.Editor()
     model.add_controllers("arm")
@@ -221,9 +292,12 @@ def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
     # tools単独とutil込みの両方で、タブ往復やreloadによる監視の重複を検出する
     for include_util in (False, True):
         assert _tab_round_trip(editor) == active
-        editor, box = _reload_windows(
-            editor, box, windows, reload_util=include_util
-        )
+        field = channel if include_util else shape
+        plug = "arm.offset1P" if include_util else "armBDMainShape.offset1P"
+        with _active_ladder(field, plug):
+            editor, box = _reload_windows(
+                editor, box, windows, reload_util=include_util
+            )
         shape, channel = _offset_fields(editor, box)
         assert shape.singleStep() == 0.125 and channel.singleStep() == 0.5
         assert _tab_round_trip(editor) == active
@@ -232,13 +306,14 @@ def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
     from bd_tools import bd_channel_box as new_box
     from bd_tools import bd_ctrl_shp_editor as new_editor
 
-    new_box.close()
+    with _active_ladder(channel, "arm.offset1P", multiply=True):
+        new_box.close()
     set_value = cast(Callable[[str, float], None], cmds.setAttr)
     set_value("armBDMainShape.offset1P", 3.5)
     _events()
     assert shape.spin_box.value() == 3.5
-    new_editor.close()
-    _events()
+    with _active_ladder(shape, "armBDMainShape.offset1P", multiply=True):
+        new_editor.close()
     assert not windows
     assert _callbacks() == baseline
 
