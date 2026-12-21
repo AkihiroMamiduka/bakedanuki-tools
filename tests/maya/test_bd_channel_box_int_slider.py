@@ -163,7 +163,7 @@ def test_explicit_limits_select_slider_and_all_fields_align(
     assert floating.width() == slider(editor).width()
     assert values("fullValue") == [7, 8]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    editor.wheel_editing_action.setChecked(True)
+    editor.wheel_menu.common_action.trigger()
     assert not slider(editor).spin_box.wheel_requires_focus()
 
 

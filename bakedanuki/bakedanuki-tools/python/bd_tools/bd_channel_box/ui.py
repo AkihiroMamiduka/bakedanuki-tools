@@ -22,11 +22,11 @@ from .._dev.reopen_targets import (
     CHANNEL_BOX_CONTROL_ID,
     CHANNEL_BOX_REOPEN,
 )
+from ._preferences import PREFERENCES_SETTINGS_PATH
 from .widget import ChannelBoxWidget
 
 # 入力欄の幅を維持したまま、属性名の左側に残る余白を調整する
 _INITIAL_WIDTH = 380
-_PREFERENCES_SETTINGS_PATH = "bd_channel_box/preferences/main"
 _REOPEN_OWNER, _REOPEN_TOOL_ID, _REOPEN_MODULE, _REOPEN_FUNCTION = (
     CHANNEL_BOX_REOPEN
 )
@@ -52,12 +52,8 @@ class ChannelBoxWindow(MayaDockableWindow):
         self.dock_closed.connect(self.widget.dispose)
         self.dock_about_to_dispose.connect(self.widget.dispose)
 
-        # 配置とは別に入力操作の好みを保存し、Maya再起動時にも復元する
-        self.ui_state = create_ui_state_manager(_PREFERENCES_SETTINGS_PATH)
-        self.ui_state.register_checkable_action(
-            "wheel_editing_without_focus",
-            self.widget.wheel_editing_action,
-        )
+        # ホイール設定は専用メニューで即時保存し、ここではStepと検索欄を扱う
+        self.ui_state = create_ui_state_manager(PREFERENCES_SETTINGS_PATH)
         self.ui_state.register_float_step_profile(
             "attribute_steps", self.widget.step_profile
         )

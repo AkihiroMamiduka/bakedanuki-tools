@@ -1004,10 +1004,15 @@ class _MayaSmokeSession:
         from bd_util.ui import EnumComboBox, FloatValueStepSpinBox, qt
 
         widget = self._require_window().widget
-        action = widget.wheel_editing_action
-        if action.isChecked():
+        wheel = widget.wheel_menu
+        inherit = wheel.override_actions[None]
+        if wheel.common_action.isChecked() or not inherit.isChecked():
             raise AssertionError("ホイール編集設定の初期値がOFFではありません")
-        if action not in widget.settings_menu.actions():
+        actions = widget.settings_menu.actions()
+        if (
+            wheel.common_action not in actions
+            or wheel.override_menu.menuAction() not in actions
+        ):
             raise AssertionError("設定メニューにホイール編集項目がありません")
 
         # 実メニューのチェック表示を独立したpopup画像として保存する
@@ -1074,7 +1079,7 @@ class _MayaSmokeSession:
         )
 
         widget = self._require_window().widget
-        action = widget.wheel_editing_action
+        action = widget.wheel_menu.common_action
         for path, attribute in (
             ("translate.translateX", "translateX"),
             ("weight", "weight"),
@@ -1213,6 +1218,8 @@ class _MayaSmokeSession:
             table.setMaximumHeight(previous_maximum)
             table.verticalScrollBar().setValue(0)
             self._flush_gui()
+        # 初期の継承と区別できるよう、個別OFFを明示してから再表示を試す
+        widget.wheel_menu.override_actions[False].trigger()
         self.steps.append("native_wheel_value_focus_toggle_and_parent_scroll")
 
     def _inspect_attribute_search(self) -> None:
@@ -1788,7 +1795,8 @@ class _MayaSmokeSession:
             bd_channel_box.WORKSPACE_CONTROL_NAME, query=True, floating=True
         ):
             raise AssertionError("配置reset後に右ドックへ戻りません")
-        if self._require_window().widget.wheel_editing_action.isChecked():
+        wheel = self._require_window().widget.wheel_menu
+        if wheel.settings.override is not False:
             raise AssertionError(
                 "配置resetでホイール編集設定が初期化されました"
             )
@@ -7651,7 +7659,7 @@ class _MayaSmokeSession:
             raise AssertionError("close後にnode callbackが残っています")
         self.window = bd_channel_box.show()
         self._flush_gui()
-        if self.window.widget.wheel_editing_action.isChecked():
+        if self.window.widget.wheel_menu.settings.override is not False:
             raise AssertionError("再表示後にホイール編集設定を復元できません")
         step = self._row("translate.translateX").editor
         if (
@@ -7714,7 +7722,8 @@ class _MayaSmokeSession:
         from bd_tools import bd_channel_box
         from bd_util.ui import FloatValueStepSpinBox
 
-        if self._require_window().widget.wheel_editing_action.isChecked():
+        wheel = self._require_window().widget.wheel_menu
+        if wheel.settings.override is not False:
             raise AssertionError("reload後にホイール編集設定を復元できません")
         step = self._row("translate.translateX").editor
         if (

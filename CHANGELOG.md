@@ -9,6 +9,15 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` と `bdChannelBox` の「設定」にある「未フォーカス時のホイール編集」を
+  [共通設定とツール個別設定](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-12-属性編集uiの調整)
+  に変更しました。初期状態は共通OFF・個別は「共通設定を使用」です。以前のON／OFFは引き継ぎません。
+  両方で有効にする場合は「共通設定」をONにし、一方だけで有効にする場合はそのツールの
+  「ツール個別設定」で「ON」を選んでください。Stepやシーンの移行は不要です。
+  `bd_util.ui.UnfocusedWheelMenu` を含むutilも更新してください。
+  Pythonからは旧 `wheel_editing_action` の代わりに、各画面の `wheel_menu.settings.enabled` で
+  現在の動作を取得します。`wheel_menu.settings.set_override(True)` でON、`False` でOFF、
+  `None` で継承に戻します。
 - `bdCtrlShpEditor` の右側の属性編集タブを340論理pxに固定し、ウィンドウの横幅に合わせて
   左側のコントローラーリストが伸縮するようにしました。中央の仕切りを廃止し、旧設定の分割位置は
   読み込みません。他の個人設定はそのまま使えます。`bdChannelBox` の最小幅と共用する

@@ -1189,7 +1189,7 @@ def test_step_wheel_without_focus_aligns_selected_rows(
     editor: ChannelBoxWidget,
 ) -> None:
     """Step欄のマウスオーバー中は、クリックせず選択行のStepを変更する。"""
-    editor.wheel_editing_action.setChecked(True)
+    editor.wheel_menu.common_action.trigger()
     editor.table_view.select_keys(_keys(editor, "translateX", "translateY"))
     translate_x = _row(editor, "translateX").editor
     translate_y = _row(editor, "translateY").editor
@@ -1217,8 +1217,12 @@ def test_wheel_menu_option_updates_value_and_step_fields(
     assert isinstance(enum_mode, EnumComboBox)
     assert editor.menu_bar is not None
     assert editor.settings_menu.title() == "設定"
-    assert editor.wheel_editing_action.isCheckable()
-    assert not editor.wheel_editing_action.isChecked()
+    menu = editor.wheel_menu
+    assert menu.common_action in editor.settings_menu.actions()
+    assert menu.override_menu.menuAction() in editor.settings_menu.actions()
+    assert menu.common_action.isCheckable()
+    assert not menu.common_action.isChecked()
+    assert menu.override_actions[None].isChecked()
     assert translate_x.spin_box.wheel_requires_focus()
     assert translate_x.step_spin_box.wheel_requires_focus()
     assert limited.spin_box.wheel_requires_focus()
@@ -1241,7 +1245,7 @@ def test_wheel_menu_option_updates_value_and_step_fields(
     assert cmds.getAttr("multiA.mode") == cmds.getAttr("multiB.mode") == 1
 
     # ONへ切り替えると全入力欄へ即時反映し、enumも未フォーカスで編集できる
-    editor.wheel_editing_action.setChecked(True)
+    menu.common_action.trigger()
     assert not translate_x.spin_box.wheel_requires_focus()
     assert not translate_x.step_spin_box.wheel_requires_focus()
     assert not limited.spin_box.wheel_requires_focus()
@@ -1266,7 +1270,7 @@ def test_wheel_menu_option_updates_value_and_step_fields(
     assert not rebuilt.step_spin_box.wheel_requires_focus()
     assert not rebuilt_limited.spin_box.wheel_requires_focus()
     assert not rebuilt_enum.wheel_requires_focus()
-    editor.wheel_editing_action.setChecked(False)
+    menu.common_action.trigger()
     assert rebuilt.spin_box.wheel_requires_focus()
     assert rebuilt.step_spin_box.wheel_requires_focus()
     assert rebuilt_limited.spin_box.wheel_requires_focus()
@@ -1281,6 +1285,40 @@ def test_wheel_menu_option_updates_value_and_step_fields(
         cmds.getAttr("multiA.limited"),
         cmds.getAttr("multiB.limited"),
     ) == limited_before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_wheel_override_applies_to_later_rows(
+    editor: ChannelBoxWidget,
+) -> None:
+    """値入力行がない間に選んだ個別設定を、後から作った行にも適用する。"""
+    editor.controller.set_mode("states")
+    menu = editor.wheel_menu
+    menu.override_actions[True].trigger()
+    assert not menu.common_action.isChecked()
+
+    # 共通設定はOFFでも、新しい数値・Step・enum欄は個別ONに従う
+    editor.controller.set_mode("values")
+    _events()
+    view = _row(editor, "translateX").editor
+    mode = _row(editor, "mode").editor
+    assert isinstance(view, FloatValueStepSpinBox)
+    assert isinstance(mode, EnumComboBox)
+    assert not view.spin_box.wheel_requires_focus()
+    assert not view.step_spin_box.wheel_requires_focus()
+    assert not mode.wheel_requires_focus()
+
+    # 同じ行のままOFFに固定し、共通ONを経て継承へ戻す
+    menu.override_actions[False].trigger()
+    menu.common_action.trigger()
+    assert menu.common_action.isChecked()
+    assert view.spin_box.wheel_requires_focus()
+    assert view.step_spin_box.wheel_requires_focus()
+    assert mode.wheel_requires_focus()
+    menu.override_actions[None].trigger()
+    assert not view.spin_box.wheel_requires_focus()
+    assert not view.step_spin_box.wheel_requires_focus()
+    assert not mode.wheel_requires_focus()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 

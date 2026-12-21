@@ -26,6 +26,8 @@ from bd_util.ui import (
     RadioButtonSweep,
     StringLineEdit,
     UiStateManager,
+    UnfocusedWheelMenu,
+    UnfocusedWheelSettings,
     qt,
 )
 
@@ -363,7 +365,12 @@ assert_type(
     bd_channel_box.show().widget.paste_selected_values_action, qt.QAction
 )
 assert_type(bd_channel_box.show().widget.settings_menu, qt.QMenu)
-assert_type(bd_channel_box.show().widget.wheel_editing_action, qt.QAction)
+wheel_menu = bd_channel_box.show().widget.wheel_menu
+assert_type(wheel_menu, UnfocusedWheelMenu)
+assert_type(wheel_menu.settings, UnfocusedWheelSettings)
+assert_type(wheel_menu.common_action, qt.QAction)
+assert_type(wheel_menu.override_menu, qt.QMenu)
+assert_type(wheel_menu.override_actions[None], qt.QAction)
 assert_type(bd_channel_box.show().widget.step_profile, FloatStepProfile)
 assert_type(bd_channel_box.show().widget.int_step_profile, IntStepProfile)
 assert_type(bd_channel_box.show().widget.step_settings_menu, qt.QMenu)

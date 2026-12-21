@@ -565,8 +565,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   形状欄を更新します。検索条件を変えた場合も、絞り込み後の選択から表示を更新します。
   形状タイプと属性欄は`shape_states()`の照会結果を共有し、`_shape_combo.py`は`preview_shape()`で各候補の
   有効状態を決めます。`activated`だけを`Editor.set_shape()`へつなぎ、表示の同期では
-  シーンを変更しません。ホイール設定は`MayaUiStateTracker`で
-  `bd_ctrl_shp_editor/preferences/main`に保存します。形状の選択値や左右の幅は保存しません。
+  シーンを変更しません。ホイール設定は[共通メニュー](#工程4-12の分担)から変更時に保存します。
+  形状の選択値や左右の幅は保存しません。
 - **表示の同期（工程3-5）**　`MDagMessage`の子の追加・削除通知で、個別形状と
   FocusBoundingBoxの増減や親変更を検出します。作成途中のパスには依存せず、型だけを
   判定し、Galleryや標準シェイプは除外します。`MayaCallbackRegistry`で監視を管理し、
@@ -897,13 +897,15 @@ Editorの `QHBoxLayout` では左側だけに伸縮分を割り当て、リス�
 | bdChannelBox | ドックの最小幅、通常の値欄と一時的な一括入力欄をまたぐ選択・入力の制御 |
 
 工程4-12-3で `bd_util.maya.ui.create_unfocused_wheel_settings()` を追加しました。
-工程4-12-4で `bd_ctrl_shp_editor/preferences/main` と `bd_channel_box/preferences/main` を
-それぞれの画面から渡します。戻り値の `common_enabled` を共通設定のチェックに、
-`override` を個別の3択に、`enabled` を入力欄に使います。個別指定が `None` の場合だけ
-共通設定を参照します。画面の初期化時と `changed` 通知時に設定を読み取り、
-後から作る行にもその時点の実効値を渡します。
-共通設定の導入時に旧ホイール設定は読み継がず、他の個人設定は保持します。
-設定形式の変更と再設定の方法は実装時にCHANGELOGへ記載します。
+工程4-12-4では両画面の `wheel_menu` に `bd_util.ui.UnfocusedWheelMenu` を使い、
+保存先に `bd_ctrl_shp_editor/preferences/main` と `bd_channel_box/preferences/main` を指定します。
+共通設定のチェックには `settings.common_enabled`、個別の3択には `settings.override` を使います。
+個別指定が `None` の場合だけ共通設定を参照します。
+
+初期表示と、後から作る行には `settings.enabled` の実効値を使います。共通メニューが
+`settings.changed` を受け、実効値が変わったときだけ `enabled_changed` を両画面それぞれの
+入力欄へ送ります。閉じるときは `wheel_menu.dispose()` で接続を解除します。
+旧ホイール設定の `QAction` は `UiStateManager` に登録せず、Stepなどの個人設定は保持します。
 
 入力欄は縦の範囲選択と横の文字選択を区別します。属性名からの加算・乗算は従来の
 `ValueDrag` が担当します。画面上の選択だけでBindingに値を書き込まず、カラーの連動は

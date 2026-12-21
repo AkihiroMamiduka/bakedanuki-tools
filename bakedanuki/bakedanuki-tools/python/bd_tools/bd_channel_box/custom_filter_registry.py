@@ -13,6 +13,7 @@ from typing import cast
 from bd_util.maya.ui import get_ui_settings_file
 from bd_util.ui import qt
 
+from ._preferences import PREFERENCES_SETTINGS_PATH
 from .custom_filter_editor import CustomFilterDraft, filter_file_name
 from .custom_filter_files import (
     FileKind,
@@ -1060,7 +1061,7 @@ class CustomFilterRegistry(qt.QObject):
     def _migrate(self, references: tuple[FilterReference, ...]) -> None:
         """既存JSONを動かさず、旧登録一覧を既定グループへ保存する。"""
         directory = (
-            get_ui_settings_file("bd_channel_box/preferences/main").parent
+            get_ui_settings_file(PREFERENCES_SETTINGS_PATH).parent
             / "custom_filter"
         )
         preset_directory, group_directory = (

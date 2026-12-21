@@ -410,7 +410,7 @@ def test_step_modes_multi_selection_reset_and_wheel_policy(
     assert byte.singleStep() == short.singleStep() == 1
     assert editor.int_step_profile.entries == ()
     assert byte.step_spin_box.wheel_requires_focus()
-    editor.wheel_editing_action.setChecked(True)
+    editor.wheel_menu.override_actions[True].trigger()
     assert not byte.step_spin_box.wheel_requires_focus()
     assert not byte.spin_box.wheel_requires_focus()
     short.setSingleStep(5)

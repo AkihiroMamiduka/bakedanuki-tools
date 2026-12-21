@@ -1,5 +1,5 @@
 # coding: utf-8
-"""同時に開いた属性編集ツールのStep設定とラダー、監視の寿命を検証する。"""
+"""同時に開いた属性編集ツールの個人設定とラダー、監視の寿命を検証する。"""
 
 from __future__ import annotations
 
@@ -240,7 +240,7 @@ def _reload_windows(
 
 
 def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
-    """同じStepキーの保存・復元と、reload前後の監視の付け替えを調べる。"""
+    """Stepとホイール設定の復元、reload前後の監視の付け替えを調べる。"""
     from maya import cmds
 
     import bd_util
@@ -278,6 +278,8 @@ def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
     editor = bd_ctrl_shp_editor.show()
     box = bd_channel_box.show()
     shape, channel = _offset_fields(editor, box)
+    editor.wheel_menu.override_actions[False].trigger()
+    box.widget.wheel_menu.common_action.trigger()
     shape.setSingleStep(0.125)
     channel.setSingleStep(0.5)
     _events()
@@ -300,6 +302,18 @@ def _check_lifecycle(patch: pytest.MonkeyPatch) -> None:
             )
         shape, channel = _offset_fields(editor, box)
         assert shape.singleStep() == 0.125 and channel.singleStep() == 0.5
+
+        # 同じ属性でも個別OFFと共通ONが別々に復元され、再表示後も同期する
+        assert editor.wheel_menu.common_action.isChecked()
+        assert editor.wheel_menu.override_actions[False].isChecked()
+        assert box.widget.wheel_menu.override_actions[None].isChecked()
+        assert shape.spin_box.wheel_requires_focus()
+        assert not channel.spin_box.wheel_requires_focus()
+        editor.wheel_menu.common_action.trigger()
+        assert channel.spin_box.wheel_requires_focus()
+        box.widget.wheel_menu.common_action.trigger()
+        assert not channel.spin_box.wheel_requires_focus()
+        assert shape.spin_box.wheel_requires_focus()
         assert _tab_round_trip(editor) == active
 
     # 片方だけを終了しても残ったツールの外部変更監視は有効

@@ -14,6 +14,7 @@ import pytest
 from maya import cmds
 from maya.api import OpenMaya as om
 
+from bd_tools.bd_channel_box.widget import AttributeRowWidget, ChannelBoxWidget
 from bd_tools.bd_ctrl_shp_editor import (
     ControllerEntry,
     CtrlShpEditorWindow,
@@ -1312,7 +1313,7 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
     cmds.select("arm", replace=True)
     window.refresh()
     combo = window.shape_combo
-    window.wheel_editing_action.setChecked(enabled)
+    window.wheel_menu.override_actions[enabled].trigger()
     policy = qt.Qt.FocusPolicy
     assert combo.focusPolicy() == (
         policy.WheelFocus if enabled else policy.StrongFocus
@@ -1346,6 +1347,62 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
         assert combo.currentIndex() == -1
         assert cmds.ls(type="bdCtrlShp_Cube") == ["armBDMainShape"]
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_wheel_settings_between_tools(window: CtrlShpEditorWindow) -> None:
+    """両画面の共通チェックと個別の入力方針をイベント待ちなしで同期する。"""
+    _select_cubes(window)
+    offset = _offset_editor(window)
+    channel = ChannelBoxWidget()
+    try:
+        channel.show()
+        _events()
+        row = next(
+            row
+            for row in channel.row_widgets
+            if row.row.attribute.name == "translateX"
+        )
+        assert isinstance(row, AttributeRowWidget)
+        translate = row.editor
+        assert isinstance(translate, FloatValueStepSpinBox)
+        editor_menu = window.wheel_menu
+        channel_menu = channel.wheel_menu
+
+        # EditorだけOFFに固定し、もう一方から共通設定をONにする
+        editor_menu.override_actions[False].trigger()
+        channel_menu.common_action.trigger()
+        assert editor_menu.common_action.isChecked()
+        assert offset.spin_box.wheel_requires_focus()
+        assert offset.step_spin_box.wheel_requires_focus()
+        assert (
+            window.shape_combo.focusPolicy() == qt.Qt.FocusPolicy.StrongFocus
+        )
+        assert not translate.spin_box.wheel_requires_focus()
+        assert not translate.step_spin_box.wheel_requires_focus()
+
+        # 継承に戻すとその場で最新の設定に従い、逆方向の変更も反映する
+        editor_menu.override_actions[None].trigger()
+        assert not offset.spin_box.wheel_requires_focus()
+        assert not offset.step_spin_box.wheel_requires_focus()
+        assert window.shape_combo.focusPolicy() == qt.Qt.FocusPolicy.WheelFocus
+        channel_menu.override_actions[True].trigger()
+        editor_menu.common_action.trigger()
+        assert not channel_menu.common_action.isChecked()
+        assert offset.spin_box.wheel_requires_focus()
+        assert not translate.spin_box.wheel_requires_focus()
+        channel_menu.override_actions[None].trigger()
+        assert translate.spin_box.wheel_requires_focus()
+
+        # Qtの遅延破棄を待たずに閉じた画面への通知が止まる
+        window.dock_closed.emit()
+        channel_menu.common_action.trigger()
+        assert not editor_menu.common_action.isChecked()
+        assert not translate.spin_box.wheel_requires_focus()
+    finally:
+        channel.dispose()
+        channel.close()
+        channel.deleteLater()
+        _events()
 
 
 def test_fixed_attribute_editor_width(window: CtrlShpEditorWindow) -> None:
@@ -1388,9 +1445,11 @@ def test_shape_tab_layout_and_preferences(
     assert window.shape_combo.height() == window.namespace_combo.height()
     assert window.settings_menu.title() == "設定"
     assert window.settings_menu.menuAction() in window.menu_bar.actions()
-    action = window.wheel_editing_action
+    assert "wheel_editing_without_focus" not in window.ui_state.registered_keys
+    action = window.wheel_menu.common_action
     assert action in window.settings_menu.actions()
-    assert action.text() == "未フォーカス時のホイール編集"
+    assert action.text() == "共通設定"
+    assert window.wheel_menu.override_actions[None].isChecked()
     assert action.isCheckable() and not action.isChecked()
 
     # 検索と表示、ホイール設定を保存し、分割位置は新規保存しない
@@ -1420,7 +1479,8 @@ def test_shape_tab_layout_and_preferences(
         reopened.dock_attached.emit()
         _events()
         assert reopened.tabs.width() == STANDARD_ATTRIBUTE_EDITOR_WIDTH
-        assert reopened.wheel_editing_action.isChecked()
+        assert reopened.wheel_menu.common_action.isChecked()
+        assert reopened.wheel_menu.override_actions[None].isChecked()
         assert (
             reopened.shape_combo.focusPolicy() == qt.Qt.FocusPolicy.WheelFocus
         )
@@ -2190,7 +2250,7 @@ def test_shape_attributes_layout_and_axis_edits(
     window: CtrlShpEditorWindow,
 ) -> None:
     """グループと行を登録順に表示し、ホイール設定と軸の一括入力を反映する。"""
-    window.wheel_editing_action.setChecked(True)
+    window.wheel_menu.common_action.setChecked(True)
     _select_cubes(window)
     panel = window.shape_attributes
     groups = tuple(
@@ -2269,7 +2329,7 @@ def test_shape_attributes_layout_and_axis_edits(
     offset = _offset_editor(window)
     fields = (axis, other, offset.spin_box, offset.step_spin_box)
     assert not any(field.wheel_requires_focus() for field in fields)
-    window.wheel_editing_action.setChecked(False)
+    window.wheel_menu.common_action.setChecked(False)
     assert all(field.wheel_requires_focus() for field in fields)
 
     # 軸と入れ替えを独立に確定し、Undoで最後の操作だけを戻す
@@ -4274,7 +4334,7 @@ def _show_draw_tab(window: CtrlShpEditorWindow) -> None:
 
 def test_draw_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     """描画の2区画を登録順に表示し、全ての入力欄にホイール方針を渡す。"""
-    window.wheel_editing_action.setChecked(True)
+    window.wheel_menu.override_actions[True].trigger()
     _select_cubes(window)
     _show_draw_tab(window)
     panel = window.draw_attributes
@@ -4320,7 +4380,7 @@ def test_draw_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
         width.step_spin_box,
     )
     assert not any(field.wheel_requires_focus() for field in fields)
-    window.wheel_editing_action.setChecked(False)
+    window.wheel_menu.override_actions[None].trigger()
     assert all(field.wheel_requires_focus() for field in fields)
 
 
@@ -5006,7 +5066,7 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     assert (
         mode.wheel_requires_focus() and index.spin_box.wheel_requires_focus()
     )
-    window.wheel_editing_action.setChecked(True)
+    window.wheel_menu.common_action.setChecked(True)
     assert not mode.wheel_requires_focus()
     assert not index.spin_box.wheel_requires_focus()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)

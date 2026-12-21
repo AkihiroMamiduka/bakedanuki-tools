@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from bd_util.maya.ui import get_ui_settings_file
 from bd_util.ui import qt
 
+from ._preferences import PREFERENCES_SETTINGS_PATH
 from .controller import ChannelDisplayFilter
 from .custom_filters import (
     CustomFilterError,
@@ -27,7 +28,7 @@ class ValueFilterPreferences:
 
     def __init__(self) -> None:
         """ほかの操作設定と同じui.iniを開き、最後に同期した選択を保持する。"""
-        settings_file = get_ui_settings_file("bd_channel_box/preferences/main")
+        settings_file = get_ui_settings_file(PREFERENCES_SETTINGS_PATH)
         settings_file.parent.mkdir(parents=True, exist_ok=True)
         self._settings = qt.QSettings(
             str(settings_file), qt.QSettings.Format.IniFormat

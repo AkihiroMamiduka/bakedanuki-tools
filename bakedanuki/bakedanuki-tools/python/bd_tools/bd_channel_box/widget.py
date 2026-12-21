@@ -23,6 +23,7 @@ from bd_util.maya.ui import (
     MayaFloatPlugsBinding,
     MayaIntPlugsBinding,
     MayaNodeNameBinding,
+    create_unfocused_wheel_settings,
     maya_standard_control_height,
 )
 from bd_util.ui import (
@@ -44,6 +45,7 @@ from bd_util.ui import (
     IntSliderSpinBox,
     RadioButtonSweep,
     StringLineEdit,
+    UnfocusedWheelMenu,
     ValueDrag,
     ValueDragField,
     ValueDragMode,
@@ -52,6 +54,7 @@ from bd_util.ui import (
     qt,
 )
 
+from ._preferences import PREFERENCES_SETTINGS_PATH
 from .controller import (
     ChannelAttributeFilter,
     ChannelBoxController,
@@ -1074,20 +1077,11 @@ class ChannelBoxWidget(qt.QWidget):
         self.edit_menu.addMenu(self.paste_menu)
         self.settings_menu = qt.QMenu("設定", self.menu_bar)
         self.menu_bar.addMenu(self.settings_menu)
-        self.wheel_editing_action = qt.QAction(
-            "未フォーカス時のホイール編集", self
-        )
-        self.wheel_editing_action.setObjectName(
-            "wheelEditingWithoutFocusAction"
-        )
-        self.wheel_editing_action.setCheckable(True)
-        self.wheel_editing_action.setChecked(False)
-        self.wheel_editing_action.setToolTip(
-            "フォーカスのない値欄・Step欄・enum欄にマウスを重ねた状態で、"
-            "ホイールによる値変更を有効にします。"
-        )
-        cast(_MenuActions, self.settings_menu).addAction(
-            self.wheel_editing_action
+        self.wheel_menu = UnfocusedWheelMenu(
+            self.settings_menu,
+            create_unfocused_wheel_settings(
+                PREFERENCES_SETTINGS_PATH, parent=self
+            ),
         )
         self.search_visibility_menu = qt.QMenu(
             "検索欄の表示", self.settings_menu
@@ -1376,7 +1370,7 @@ class ChannelBoxWidget(qt.QWidget):
         )
         self.step_profile.changed.connect(self._sync_step_profile)
         self.int_step_profile.changed.connect(self._sync_step_profile)
-        self.wheel_editing_action.toggled.connect(
+        self.wheel_menu.enabled_changed.connect(
             self._set_wheel_editing_without_focus
         )
         for value, action in self.search_visibility_actions.items():
@@ -1524,7 +1518,7 @@ class ChannelBoxWidget(qt.QWidget):
         self.setup_panel.rename_filter_at(position)
 
     def _set_wheel_editing_without_focus(self, enabled: bool) -> None:
-        """表示中の全値入力行へ、メニューで選んだホイール方針を反映する。"""
+        """表示中の全値入力行へ、個別指定を反映した実効値を適用する。"""
         for widget in self.row_widgets:
             if isinstance(widget, AttributeRowWidget):
                 widget.set_wheel_editing_without_focus(enabled)
@@ -3205,7 +3199,7 @@ class ChannelBoxWidget(qt.QWidget):
                                 self._run_selected_action, "align", key
                             ),
                             wheel_editing_without_focus=(
-                                self.wheel_editing_action.isChecked()
+                                self.wheel_menu.settings.enabled
                             ),
                         )
                         widget.step_changed.connect(
@@ -3402,6 +3396,7 @@ class ChannelBoxWidget(qt.QWidget):
 
     def dispose(self) -> None:
         """画面の入力と監視を即時に終了する。"""
+        self.wheel_menu.dispose()
         self.value_drag.set_rows({})
         self._dialog_anchor.dispose()
         if self.custom_filter_dialog is not None:

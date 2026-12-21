@@ -22,6 +22,7 @@ from bd_util.maya.ui import (
     MayaIntPlugsBinding,
     MayaUiStateTracker,
     create_ui_state_manager,
+    create_unfocused_wheel_settings,
     maya_standard_control_height,
     register_open_tool,
     unregister_open_tool,
@@ -31,6 +32,7 @@ from bd_util.ui import (
     FloatStepProfile,
     GroupBox,
     TreeReorderRequest,
+    UnfocusedWheelMenu,
     ValueDragMode,
     add_menu_section,
     apply_standard_control_style,
@@ -40,7 +42,11 @@ from bd_util.ui import (
 
 from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from ._hierarchy import MoveConflict, MovePreview
-from ._preferences import read_preference, save_preference
+from ._preferences import (
+    PREFERENCES_SETTINGS_PATH,
+    read_preference,
+    save_preference,
+)
 from ._search import SearchTarget
 from ._shape_attributes import ArithmeticEdit, ShapeAttributes
 from ._shape_combo import ShapeComboBox
@@ -177,23 +183,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.menu_bar.setNativeMenuBar(False)
         self.settings_menu = qt.QMenu("設定", self.menu_bar)
         self.menu_bar.addMenu(self.settings_menu)
-        self.wheel_editing_action = qt.QAction(
-            "未フォーカス時のホイール編集", self
+        self.wheel_menu = UnfocusedWheelMenu(
+            self.settings_menu,
+            create_unfocused_wheel_settings(
+                PREFERENCES_SETTINGS_PATH, parent=self
+            ),
         )
-        self.wheel_editing_action.setObjectName(
-            "wheelEditingWithoutFocusAction"
-        )
-        self.wheel_editing_action.setCheckable(True)
-        self.wheel_editing_action.setToolTip(
-            "フォーカスのない形状タイプ、数値、Step、列挙欄でも"
-            "ホイール編集を有効にします。"
-            "ホイールでは本体を削除できません。"
-        )
-        add_action = cast(
-            Callable[[qt.QAction], None],
-            getattr(self.settings_menu, "addAction"),
-        )
-        add_action(self.wheel_editing_action)
 
         # リグの切替はフィルターの外に置き、単行の入力欄は共通の高さに揃える
         self.namespace_combo = _NamespaceCombo(self)
@@ -296,13 +291,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         layout.addLayout(content, 1)
 
         # Qtからの明示操作とMayaからの表示更新を分ける
-        self.wheel_editing_action.toggled.connect(
-            self.shape_combo.set_wheel_editing_without_focus
-        )
+        self.wheel_menu.enabled_changed.connect(self._apply_wheel_editing)
+        self._apply_wheel_editing(self.wheel_menu.settings.enabled)
         for panel in self._panels:
-            self.wheel_editing_action.toggled.connect(
-                panel.set_wheel_editing_without_focus
-            )
             panel.edit_requested.connect(
                 partial(self._apply_attributes, panel)
             )
@@ -345,12 +336,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._watch_scene()
             self.refresh()
             # コントローラーの登録とは独立して、属性編集の個人設定を復元する
-            self.ui_state = create_ui_state_manager(
-                "bd_ctrl_shp_editor/preferences/main"
-            )
-            self.ui_state.register_checkable_action(
-                "wheel_editing_without_focus", self.wheel_editing_action
-            )
+            self.ui_state = create_ui_state_manager(PREFERENCES_SETTINGS_PATH)
             for panel in self._panels:
                 panel.register_settings(self.ui_state)
             self.ui_state.register_float_step_profile("attribute_steps", steps)
@@ -362,6 +348,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         except Exception:
             self._shutdown()
             raise
+
+    def _apply_wheel_editing(self, enabled: bool) -> None:
+        """形状タイプと未表示のタブを含む全パネルに実効値を渡す。"""
+        self.shape_combo.set_wheel_editing_without_focus(enabled)
+        for panel in self._panels:
+            panel.set_wheel_editing_without_focus(enabled)
 
     def _search_row(self) -> qt.QHBoxLayout:
         """前回の検索対象を復元し、ツリー幅に合わせて入力欄を伸縮させる。"""
@@ -1181,9 +1173,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         menu.popup(self.controller_tree.viewport().mapToGlobal(position))
 
     def _shutdown(self) -> None:
-        """保留中の表示更新とMayaの監視を終了する。"""
+        """設定の購読、保留中の表示更新とMayaの監視を終了する。"""
         if self.is_disposed:
             return
+        self.wheel_menu.dispose()
         self.controller_tree.cancel_reorder()
         self._timer.stop()
         self.controller_tree.appearance.dispose()

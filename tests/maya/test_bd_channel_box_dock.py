@@ -675,26 +675,47 @@ def test_playback_tab_visibility_cancels_pending_resume(
         _events()
 
 
+@pytest.mark.parametrize("common", [False, True])
 def test_wheel_preference_persists_and_layout_reset_keeps_it(
-    dock_host: _WorkspaceHost,
+    dock_host: _WorkspaceHost, common: bool
 ) -> None:
-    """ホイール設定を再生成後へ復元し、配置リセットでは削除しない。"""
+    """共通設定と逆の個別指定を再表示と配置リセットで維持し、継承に戻す。"""
     from bd_tools import bd_channel_box
 
+    node = cmds.createNode("transform", name="channelBoxWheelTarget")
+    cmds.select(node, replace=True)
     first = bd_channel_box.show()
     _events()
-    assert not first.widget.wheel_editing_action.isChecked()
-    first.widget.wheel_editing_action.setChecked(True)
+    assert "wheel_editing_without_focus" not in first.ui_state.registered_keys
+    menu = first.widget.wheel_menu
+    assert not menu.common_action.isChecked()
+    assert menu.override_actions[None].isChecked()
+    menu.common_action.setChecked(common)
+    menu.override_actions[not common].trigger()
     bd_channel_box.close()
     _events()
 
     reopened = bd_channel_box.show()
     _events()
-    assert reopened.widget.wheel_editing_action.isChecked()
+    menu = reopened.widget.wheel_menu
+    assert menu.common_action.isChecked() is common
+    assert menu.override_actions[not common].isChecked()
+    view = _step_view(reopened, "translate.translateX")
+    assert view.spin_box.wheel_requires_focus() is common
+    assert view.step_spin_box.wheel_requires_focus() is common
+
     reset = bd_channel_box.reset_layout()
     _events()
     assert reset is dock_host.window
-    assert reset.widget.wheel_editing_action.isChecked()
+    menu = reset.widget.wheel_menu
+    assert menu.common_action.isChecked() is common
+    assert menu.override_actions[not common].isChecked()
+    view = _step_view(reset, "translate.translateX")
+    assert view.spin_box.wheel_requires_focus() is common
+    menu.override_actions[None].trigger()
+    assert view.spin_box.wheel_requires_focus() is not common
+    assert view.step_spin_box.wheel_requires_focus() is not common
+    cmds.delete(node)
 
 
 def test_step_profile_persists_and_layout_reset_keeps_it(
@@ -1658,7 +1679,7 @@ def test_value_filter_survives_reopen_reload_and_reset_without_losing_ui_prefere
     window = bd_channel_box.show()
     _events()
     window.widget.controller.set_attribute_filter("hidden")
-    window.widget.wheel_editing_action.setChecked(True)
+    window.widget.wheel_menu.common_action.trigger()
     window.widget.controller.set_mode("states")
     window.widget.controller.set_attribute_filter("keyable")
     bd_channel_box.close()
@@ -1668,7 +1689,7 @@ def test_value_filter_survives_reopen_reload_and_reset_without_losing_ui_prefere
     assert reopened.widget.controller.mode == "values"
     assert reopened.widget.controller.attribute_filter == "hidden"
     assert reopened.widget.filter_combo.currentData() == "hidden"
-    assert reopened.widget.wheel_editing_action.isChecked()
+    assert reopened.widget.wheel_menu.common_action.isChecked()
     reset = bd_channel_box.reset_layout()
     _events()
     assert reset.widget.controller.attribute_filter == "hidden"
@@ -1680,7 +1701,7 @@ def test_value_filter_survives_reopen_reload_and_reset_without_losing_ui_prefere
     current = reloaded.show()
     _events()
     assert current.widget.filter_combo.currentData() == "hidden"
-    assert current.widget.wheel_editing_action.isChecked()
+    assert current.widget.wheel_menu.common_action.isChecked()
 
 
 def test_custom_filter_reload_updates_selection_and_fallback_notice(

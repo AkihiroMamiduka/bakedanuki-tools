@@ -23,6 +23,7 @@ from bd_util.ui import (
     FloatStepProfile,
     GroupBox,
     TreeWidget,
+    UnfocusedWheelMenu,
     qt,
 )
 
@@ -166,6 +167,7 @@ assert_type(editor.remove_empty_groups(), None)
 
 window = bd_ctrl_shp_editor.show()
 assert_type(window, CtrlShpEditorWindow)
+assert_type(window.wheel_menu, UnfocusedWheelMenu)
 assert_type(window.filter_group, GroupBox)
 assert_type(window.search_target_combo, qt.QComboBox)
 assert_type(window.search_edit, qt.QLineEdit)

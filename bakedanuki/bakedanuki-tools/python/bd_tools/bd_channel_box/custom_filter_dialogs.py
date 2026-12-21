@@ -20,6 +20,7 @@ from bd_util.ui import (
 from bd_util.ui import dialog as ui_dialog
 
 from . import config
+from ._preferences import PREFERENCES_SETTINGS_PATH
 from .custom_filter_files import FileOperationPlan
 from .custom_filter_editor import (
     create_custom_filter,
@@ -263,7 +264,7 @@ def default_filter_directory(
 ) -> Path:
     """使用中のMayaのprefsにある種類別の作成先を返す。"""
     return (
-        get_ui_settings_file("bd_channel_box/preferences/main").parent
+        get_ui_settings_file(PREFERENCES_SETTINGS_PATH).parent
         / "custom_filter"
         / kind
     )

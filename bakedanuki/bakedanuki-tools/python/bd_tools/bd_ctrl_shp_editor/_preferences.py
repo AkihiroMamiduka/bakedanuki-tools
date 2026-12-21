@@ -1,15 +1,19 @@
 # coding: utf-8
 """シーンやリグをまたいで使うエディターの操作設定を読み書きする。"""
 
+from typing import Final
+
 from bd_util.maya.ui import get_ui_settings_file
 from bd_util.ui import qt
 
-__all__ = ["read_preference", "save_preference"]
+__all__ = ["PREFERENCES_SETTINGS_PATH", "read_preference", "save_preference"]
+
+PREFERENCES_SETTINGS_PATH: Final = "bd_ctrl_shp_editor/preferences/main"
 
 
 def _settings() -> qt.QSettings:
     """Mayaのバージョンごとに分かれたツールの個人設定を開く。"""
-    path = get_ui_settings_file("bd_ctrl_shp_editor/preferences/main")
+    path = get_ui_settings_file(PREFERENCES_SETTINGS_PATH)
     return qt.QSettings(str(path), qt.QSettings.Format.IniFormat)
 
 
