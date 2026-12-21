@@ -12,7 +12,25 @@ if TYPE_CHECKING:
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
     from scripts._stage4_profile import Recorder
 
-__all__ = ["exercise_drags", "exercise_drag_start"]
+__all__ = ["drain_idle_events", "exercise_drags", "exercise_drag_start"]
+
+
+def drain_idle_events(
+    flush: Callable[[], None],
+) -> tuple[list[int], list[float]]:
+    """専用シーンの遅延処理を進め、各巡の前後の件数と待ち時間を返す。"""
+    from maya import cmds, utils
+
+    # 後続の遅延コマンドが追加されることもあるので巡回数に上限を設ける
+    queue = [len(cmds.evalDeferred(list=True) or [])]
+    idle_ms: list[float] = []
+    while queue[-1] and len(idle_ms) < 512:
+        start = perf_counter_ns()
+        utils.processIdleEvents()
+        flush()
+        idle_ms.append(round((perf_counter_ns() - start) / 1e6, 3))
+        queue.append(len(cmds.evalDeferred(list=True) or []))
+    return queue, idle_ms
 
 
 def exercise_drags(
@@ -137,20 +155,13 @@ def exercise_drag_start(
     idle: bool,
 ) -> dict[str, object]:
     """単独選択時の開始を初回から記録し、計測後に両ボタンの取消も検証する。"""
-    from maya import cmds, utils
+    from maya import cmds
 
     # アイドル処理を先に進める対照実験では、移した時間とキューの長さを残す
     idle_ms: list[float] = []
     queue: list[int] = []
     if idle:
-        queue.append(len(cmds.evalDeferred(list=True) or []))
-        # 後続の遅延コマンドが追加されることもある。上限でも残れば件数を明示する
-        while queue[-1] and len(idle_ms) < 512:
-            start = perf_counter_ns()
-            utils.processIdleEvents()
-            flush()
-            idle_ms.append(round((perf_counter_ns() - start) / 1e6, 3))
-            queue.append(len(cmds.evalDeferred(list=True) or []))
+        queue, idle_ms = drain_idle_events(flush)
 
     # 先行操作を含む場合も、同じ開始値と選択でドラッグする
     cmds.setAttr(node + "BDMainShape.offset1P", 2.75)

@@ -92,6 +92,19 @@ def test_compare_tab_policies(tmp_path: Path) -> None:
     assert "first_return" in result.stdout
 
 
+def test_scene_idle_conditions_must_match(tmp_path: Path) -> None:
+    """新規シーンの遅延処理を済ませた組と通常の計測を混ぜない。"""
+    common = {**_CONDITIONS, "runtime": "maya"}
+    before = _result(
+        10, conditions=dict(common, scene_idle="processIdleEvents")
+    )
+    after = _result(
+        9, conditions=dict(common, scene_idle="empty_or_512_with_events")
+    )
+    result = _compare(tmp_path, before, after)
+    assert result.returncode == 2 and "scene_idle" in result.stderr
+
+
 def _selection(mode: str, *, detail: bool = False) -> dict[str, object]:
     """ツールの有無にかかわらず1,000件を選択した結果を作る。"""
     sample: dict[str, object] = {"ms": [40], "median_ms": 40}

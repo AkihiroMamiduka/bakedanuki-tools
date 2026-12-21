@@ -51,6 +51,11 @@ def _launch() -> int:
         "--util", type=Path, default=ROOT.parent / "bakedanuki-util"
     )
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--scene-idle",
+        action="store_true",
+        help="標準計測の前に新規シーンの遅延処理を済ませ、待ち時間を別に記録する",
+    )
     mode.add_argument("--channel-only", action="store_true")
     mode.add_argument(
         "--editor-binding",
@@ -111,6 +116,8 @@ def _launch() -> int:
         parser.error("ドラッグの追加条件には --editor-drag が必要です")
     if options.drag_idle and options.standalone:
         parser.error("--drag-idle はMaya本体でのみ使用できます")
+    if options.scene_idle and options.standalone:
+        parser.error("--scene-idle はMaya本体でのみ使用できます")
     version = options.version
     runtime = "standalone" if options.standalone else "maya"
     binary = "mayapy.exe" if options.standalone else "maya.exe"
@@ -158,6 +165,7 @@ def _launch() -> int:
         },
         "packages": list(map(str, packages)),
         "channel_only": options.channel_only,
+        "scene_idle": options.scene_idle,
         "editor_binding": options.editor_binding,
         "editor_query": options.editor_query,
         "editor_drag": options.editor_drag,
@@ -403,6 +411,15 @@ def _run(settings, result, meter):
         # 新規シーンのHumanIKなどのscriptJobをドラッグのUndo検査へ持ち越さない
         utils.processIdleEvents()
         conditions["scene_idle"] = "processIdleEvents"
+        if settings.get("scene_idle"):
+            from _stage4_drag import drain_idle_events
+
+            # HumanIKなどの遅延コマンドが残る環境では準備時間を分けて比較する
+            conditions["scene_idle"] = "empty_or_512_with_events"
+            queue, idle_ms = drain_idle_events(_flush)
+            result["scene_trace"] = {"idle_queue": queue, "idle_ms": idle_ms}
+            if queue[-1]:
+                raise RuntimeError("新規シーンの遅延処理が完了していません")
     nodes = [
         cmds.createNode("transform", name=f"sample{i:04d}", skipSelect=True)
         for i in range(conditions["nodes"])

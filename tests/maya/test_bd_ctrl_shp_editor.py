@@ -345,6 +345,57 @@ def test_editor_shape_states_follow_scene_changes() -> None:
     assert editor.shape_states("arm")[0].shape_type is None
 
 
+def test_editor_controller_query_rechecks_new_body_before_delete() -> None:
+    """UIを開かず、照会後に追加された本体も含めて削除可否を判定し直す。"""
+    editor = Editor()
+    editor.add_controllers("arm", "hand")
+    editor.set_shape("hand", shape_type="Cube")
+    names = ("hand", "arm", "hand")
+    cmds.select("Rig:arm", replace=True)
+    cmds.flushUndo()
+
+    # 登録順と異なる重複指定でも、概要と操作用の本体と削除候補の順序が揃う
+    query = editor.controller_query()
+    hand, arm = query.shape_summaries(*names)
+    assert (hand.controller_name, arm.controller_name) == ("hand", "arm")
+    body, empty = query.shape_states(*names)
+    assert body.main_shape is not None
+    assert body.main_shape.m_obj == hand.main_shapes[0].m_obj
+    assert not arm.main_shapes and empty.main_shape is None
+    preview = query.preview_shape(*names, shape_type=None)
+    assert preview.would_change
+    assert [(c.controller_name, c.action) for c in preview.changes] == [
+        ("hand", "delete"),
+        ("arm", "unchanged"),
+    ]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 後から追加した本体がロック中なら、先頭の本体も削除しない
+    cmds.createNode(
+        "bdCtrlShp_Cube", parent="arm", name="newArm", skipSelect=True
+    )
+    cmds.lockNode("newArm", lock=True)
+    cmds.flushUndo()
+    with pytest.raises(ValueError, match="arm"):
+        editor.set_shape(*names, shape_type=None)
+    current = editor.controller_query()
+    summaries = current.shape_summaries(*names)
+    assert [len(s.main_shapes) for s in summaries] == [1, 1]
+    (error,) = current.preview_shape(*names, shape_type=None).errors
+    assert error.controller_name == "arm" and error.reason
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # ロック解除後の新しい照会から一括削除でき、Undoで両方が戻る
+    cmds.lockNode("newArm", lock=False)
+    refreshed = editor.controller_query()
+    assert refreshed.preview_shape(*names, shape_type=None).would_change
+    editor.set_shape(*names, shape_type=None)
+    assert [s.shape_type for s in editor.shape_states(*names)] == [None, None]
+    cmds.undo()
+    assert [s.shape_type for s in editor.shape_states(*names)] == ["Cube"] * 2
+    assert cmds.ls(selection=True) == ["Rig:arm"]
+
+
 def test_editor_set_shape_uses_registered_targets_and_one_undo() -> None:
     """入れ子と個別指定の重複や欠損を除き、既存のCubeを保って一括作成する。"""
     cmds.loadPlugin("bdUtilNodes", quiet=True)
