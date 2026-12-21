@@ -300,6 +300,11 @@
 
 ### Added
 
+- `bdCtrlShpEditor` のStep欄がある数値行で、属性名を左ボタンで横にドラッグした後、
+  上下に動かすと[一時的に刻み幅を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)。
+  カーソルの左に代表の現在値と増減量、右にStepの候補を表示します。
+  工程4-11-4以降の `bakedanuki-util` と組み合わせてください。起動中のMayaでは
+  `bd_tools.reload_package(reload_util=True)` で反映できます。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor`の`Editor.controller_query()`を追加しました。同じ表示更新で
   ツリー・選択・形状・変更可否をまとめて照会できます。選択時に要求したパスも取得できる
   `Editor.select_with_paths()` を追加しました。既存のPython APIはそのまま利用できます。

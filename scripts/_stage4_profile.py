@@ -298,6 +298,7 @@ class Recorder:
 def _watch_drag(watch: Callable[..., None]) -> None:
     """編集対象と開始値の取得、操作量の表示とQtによる再描画を区別する。"""
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
+    from bd_util import ui
     from bd_util.maya.ctrl_shp import _value_edit, attribute_edit
     from bd_util.ui import _drag
 
@@ -311,6 +312,11 @@ def _watch_drag(watch: Callable[..., None]) -> None:
     watch(_value_edit, "read_value")
     watch(_drag.DragController, "_display")
     watch(_drag._Indicator, "display", "adjustSize", "move", "show")
+    # ラダー導入前の比較対象でも、従来の操作量ラベルを計測できるようにする
+    if hasattr(ui, "ValueLadder"):
+        watch(ui.ValueLadder, "display", "move", "show")
+    if hasattr(ui, "ValueDragInfo"):
+        watch(ui.ValueDragInfo, "display_beside", "move", "show")
 
 
 def _watch_query(watch: Callable[..., None]) -> None:

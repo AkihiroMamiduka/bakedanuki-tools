@@ -43,6 +43,7 @@ from bd_util.ui import (
     FloatUnitKind,
     FloatValueStepSpinBox,
     IntSliderSpinBox,
+    IntValueStepSpinBox,
     UiStateManager,
     ValueDrag,
     ValueDragField,
@@ -66,6 +67,7 @@ _RGBA = (*RGB_NAMES, "overrideColorA")
 _NUMERIC_EDITORS = (
     FloatValueStepSpinBox,
     FloatSliderSpinBox,
+    IntValueStepSpinBox,
     IntSliderSpinBox,
 )
 _GROUP_SWITCHES = {"Fin": "fin", "Part": "part", "Wide": "wide"}
@@ -671,7 +673,15 @@ class ShapeAttributes(qt.QScrollArea):
         if mode == "multiply":
             return self.numeric_input_names(source)
         if mode == "step":
-            return self._matching_names(source)
+            # 行選択の順は変えず、ラダーの通知順だけ操作元を先頭にする
+            return (
+                source,
+                *(
+                    name
+                    for name in self._matching_names(source)
+                    if name != source
+                ),
+            )
 
         # 相対移動では列挙の項目定義や真偽値の表示形式が異なっても扱える
         return tuple(

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Iterator, Sequence
+from math import degrees
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -41,6 +42,7 @@ from bd_util.ui import (
     FloatValueStepSpinBox,
     GroupBox,
     IntSliderSpinBox,
+    ValueLadder,
     qt,
 )
 
@@ -3331,12 +3333,13 @@ def _attribute_mouse(
     source: qt.QWidget,
     kind: qt.QEvent.Type,
     dx: int = 0,
+    dy: int = 0,
     *,
     button: qt.Qt.MouseButton = _LEFT,
     modifiers: qt.Qt.KeyboardModifier = qt.Qt.KeyboardModifier.NoModifier,
 ) -> None:
     """属性名または値欄の中央からの移動量を指定し、左・中ボタン操作を送る。"""
-    point = source.rect().center() + qt.QPoint(dx, 0)
+    point = source.rect().center() + qt.QPoint(dx, dy)
     none = qt.Qt.MouseButton.NoButton
     event = qt.QtGui.QMouseEvent(
         kind,
@@ -3348,6 +3351,22 @@ def _attribute_mouse(
     )
     qt.QApplication.sendEvent(source, event)
     _events()
+
+
+def _start_ladder(
+    window: CtrlShpEditorWindow, label: qt.QWidget
+) -> ValueLadder:
+    """画面端の補正を避け、最初の1 Stepに届く前に横編集を開始する。"""
+    origin = label.mapToGlobal(label.rect().center())
+    center = window.screen().availableGeometry().center()
+    window.move(window.pos() + center - origin)
+    _events()
+    _attribute_mouse(label, qt.QEvent.Type.MouseButtonPress)
+    _attribute_mouse(label, qt.QEvent.Type.MouseMove, 6)
+    popup = window.findChild(ValueLadder)
+    assert isinstance(popup, ValueLadder)
+    assert popup.isVisible() and popup.info.isVisible()
+    return popup
 
 
 def test_root_size_input_focus_wheel_and_drag(
@@ -3470,6 +3489,126 @@ def test_shape_value_drag_steps_per_row_and_unit(
     cmds.redo()
     _events()
     assert editor.get_values("arm", "hand", names=names) == after
+
+
+def test_shape_value_drag_ladder_across_steps(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """2行目のラダーで各行の異なるStepを切り替え、全本体を一度で確定する。"""
+    _select_cubes(window)
+    editor = window.editor
+    panel = window.shape_attributes
+    editor.set_values("hand", values={"geoOffsetY": 100})
+    _events()
+    names = ("geoOffsetX", "geoOffsetY", "geoRotateZ")
+    x = panel.rows[names[0]].editor
+    y = panel.rows[names[1]].editor
+    assert isinstance(x, FloatValueStepSpinBox)
+    assert isinstance(y, FloatValueStepSpinBox)
+    x.setSingleStep(0.5)
+    y.setSingleStep(1)
+    settings = panel.step_profile.entries
+    _click_attribute(window, names[0])
+    _click_attribute(window, names[1], _CTRL)
+    _click_attribute(window, names[2], _CTRL)
+    before = editor.get_values("arm", "hand", names=names)
+    label = panel.rows[names[1]].name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+
+    # 段を下げた後は0.1と0.05ずつ進み、縦移動では値を保つ
+    popup = _start_ladder(window, label)
+    assert popup.texts[3] == "1"
+    assert popup.info.current_text == "100 cm"
+    height = popup.row_rect(0).height()
+    _attribute_mouse(label, kind.MouseMove, 30)
+    assert y.spin_box.value() == 103
+    _attribute_mouse(label, kind.MouseMove, 30, height)
+    assert y.spin_box.value() == 103
+    _attribute_mouse(label, kind.MouseMove, 50, height)
+    assert (x.spin_box.value(), y.spin_box.value()) == (1.6, 103.2)
+    _attribute_mouse(label, kind.MouseMove, 50, -height)
+    assert popup.info.current_text == "103.2 cm"
+    assert popup.info.result_text == "+3.2 cm"
+
+    # 2段上げてShiftで100 px戻す。選択中の回転や個人設定は変更しない
+    _attribute_mouse(label, kind.MouseMove, -49, -height, modifiers=_SHIFT)
+    assert y.spin_box.value() == 103.2
+    _attribute_mouse(label, kind.MouseMove, -50, -height, modifiers=_SHIFT)
+    assert popup.info.current_text == "93.2 cm"
+    assert popup.info.result_text == "-6.8 cm"
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _attribute_mouse(
+        label, kind.MouseButtonRelease, -50, -height, modifiers=_SHIFT
+    )
+    assert not popup.isVisible() and not popup.info.isVisible()
+    assert panel.selection.selected_names() == names
+    assert panel.step_profile.entries == settings
+    assert (x.singleStep(), y.singleStep()) == (0.5, 1)
+    after = editor.get_values("arm", "hand", names=names)
+    assert after == {
+        "arm": {"geoOffsetX": -3.4, "geoOffsetY": -6.8, "geoRotateZ": 0},
+        "hand": {"geoOffsetX": -3.4, "geoOffsetY": 93.2, "geoRotateZ": 0},
+    }
+    cmds.undo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == after
+
+
+@pytest.mark.parametrize("unit", ("deg", "rad"))
+def test_shape_value_drag_angle_ladder_cancel(
+    window: CtrlShpEditorWindow, unit: str
+) -> None:
+    """角度の追加段から15度へ移動し、下端に達した別の行もEscで戻す。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    original = str(cmds.currentUnit(query=True, angle=True))
+    try:
+        cmds.currentUnit(angle=unit)
+        _events()
+        x = panel.rows["geoRotateX"].editor
+        y = panel.rows["geoRotateY"].editor
+        assert isinstance(x, FloatValueStepSpinBox)
+        assert isinstance(y, FloatValueStepSpinBox)
+        first, second = (1.0, 20.0) if unit == "deg" else (0.01, 0.4)
+        x.setSingleStep(first)
+        y.setSingleStep(second)
+        _click_attribute(window, "geoRotateX")
+        _click_attribute(window, "geoRotateY", _CTRL)
+        label = panel.rows["geoRotateY"].name_label
+        names = panel.selection.selected_names()
+        before = window.editor.get_values("arm", "hand", names=names)
+        cmds.flushUndo()
+        popup = _start_ladder(window, label)
+        assert len(popup.texts) == 10
+        assert popup.texts[6] == f"{second:g}"
+        height = popup.row_rect(0).height()
+        _attribute_mouse(label, qt.QEvent.Type.MouseMove, 6, height)
+        assert popup.info.current_text == f"0 {unit}"
+        _attribute_mouse(label, qt.QEvent.Type.MouseMove, 16, height)
+        result = "+15 deg" if unit == "deg" else "+0.261799 rad"
+        assert popup.info.result_text == result
+        values = window.editor.get_values("arm", "hand", names=names)
+        for attrs in values.values():
+            expected = first if unit == "deg" else degrees(first)
+            assert abs(attrs["geoRotateX"] - expected) < 1e-8
+            assert abs(attrs["geoRotateY"] - 15) < 1e-8
+
+        # 解放後も取消済みの値を確定せず、開始時のStepで再開できる
+        _press(label, qt.Qt.Key.Key_Escape)
+        _attribute_mouse(label, qt.QEvent.Type.MouseButtonRelease, 16, height)
+        assert not popup.isVisible() and not popup.info.isVisible()
+        assert (x.singleStep(), y.singleStep()) == (first, second)
+        assert window.editor.get_values("arm", "hand", names=names) == before
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        assert cmds.undoInfo(query=True, redoQueueEmpty=True)
+    finally:
+        cmds.currentUnit(angle=original)
+        _events()
 
 
 def test_shape_value_drag_in_display_units(
@@ -4238,6 +4377,78 @@ def test_draw_style_watched_until_last_group_closes(
     _events()
     assert all(rows[name].isVisible() for name in linear)
     assert _watched_names(rows) == visible | {"drawStyle"}
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_draw_value_drag_ladder_applied_delta(
+    window: CtrlShpEditorWindow, locked: bool
+) -> None:
+    """線幅の下限やロックを反映し、同時に選んだ透明度は固定刻みで動かす。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values("arm", values={"drawWidth": 20, "transparency": 0.625})
+    editor.set_values("hand", values={"drawWidth": 2, "transparency": 0.625})
+    if locked:
+        cmds.setAttr("handBDMainShape.drawWidth", lock=True)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    width = panel.rows["drawWidth"]
+    slider = panel.rows["transparency"].editor
+    assert isinstance(width.editor, FloatValueStepSpinBox)
+    assert isinstance(slider, FloatSliderSpinBox)
+    width.editor.setSingleStep(1)
+    slider.spin_box.setSingleStep(0.125)
+    _click_attribute(window, "transparency")
+    _click_attribute(window, "drawWidth", _CTRL)
+    names = ("drawWidth", "transparency")
+    before = editor.get_values("arm", "hand", names=names)
+    label = width.name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+
+    # 線幅だけを10刻みに変更し、代表の実際の変化量を表示する
+    popup = _start_ladder(window, label)
+    height = popup.row_rect(0).height()
+    _attribute_mouse(label, kind.MouseMove, 6, -height)
+    assert editor.get_values("arm", "hand", names=names) == before
+    _attribute_mouse(label, kind.MouseMove, -4, -height)
+    assert popup.info.current_text == ("2" if locked else "1")
+    assert popup.info.result_text == ("0" if locked else "-1")
+    _attribute_mouse(label, kind.MouseButtonRelease, -4, -height)
+    assert editor.get_values("arm", "hand", names=names) == {
+        "arm": {"drawWidth": 10, "transparency": 0.5},
+        "hand": {"drawWidth": 2 if locked else 1, "transparency": 0.5},
+    }
+    cmds.undo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_draw_value_drag_from_slider_keeps_fixed_steps(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """透明度から始めると、線幅を選択中でもラダーを使わず両方の刻みを保つ。"""
+    _select_cubes(window)
+    window.editor.set_values("arm", "hand", values={"transparency": 0.25})
+    _show_draw_tab(window)
+    rows = window.draw_attributes.rows
+    width = rows["drawWidth"].editor
+    slider = rows["transparency"].editor
+    assert isinstance(width, FloatValueStepSpinBox)
+    assert isinstance(slider, FloatSliderSpinBox)
+    width.setSingleStep(2)
+    slider.spin_box.setSingleStep(0.125)
+    _click_attribute(window, "drawWidth")
+    _click_attribute(window, "transparency", _CTRL)
+    label = rows["transparency"].name_label
+    kind = qt.QEvent.Type
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, 10)
+    _attribute_mouse(label, kind.MouseMove, 20, -50)
+    assert window.findChild(ValueLadder) is None
+    assert (width.spin_box.value(), slider.spin_box.value()) == (5, 0.5)
+    _attribute_mouse(label, kind.MouseButtonRelease, 20, -50)
 
 
 def test_draw_value_drag_survives_hidden_selected_rows(
@@ -5257,6 +5468,7 @@ def test_color_value_drag_uses_index_step_without_step_field(
 
     _attribute_mouse(row.name_label, kind.MouseButtonPress)
     _attribute_mouse(row.name_label, kind.MouseMove, 20)
+    assert window.findChild(ValueLadder) is None
     assert field.spin_box.value() == 3 + 2 * step
     assert panel.colors.index_palette.current_index() == 3 + 2 * step
     assert cmds.getAttr("armBDMainShape.overrideColor") == 31

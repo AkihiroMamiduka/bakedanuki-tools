@@ -19,6 +19,7 @@ from bd_util.maya.ui import (
     MayaCallbackRegistry,
     MayaDockableWindow,
     MayaFloatPlugsBinding,
+    MayaIntPlugsBinding,
     MayaUiStateTracker,
     create_ui_state_manager,
     maya_standard_control_height,
@@ -99,6 +100,34 @@ class _NamespaceCombo(qt.QComboBox):
 
 
 @dataclass(frozen=True, slots=True)
+class _StepLadder:
+    """同じ表示単位の対象行に、操作元の単位換算と代表の開始値を使う。"""
+
+    source: MayaFloatPlugsBinding | MayaIntPlugsBinding
+    initial: int | float
+
+    def public_deltas(
+        self, names: tuple[str, ...], deltas: tuple[int | float, ...]
+    ) -> dict[str, int | float]:
+        """各行の表示上の累積増減量を、Cubeの公開単位に戻す。"""
+        pairs = zip(names, deltas, strict=True)
+        if isinstance(self.source, MayaFloatPlugsBinding):
+            unit = self.source.view_model.presentation
+            return {name: unit.from_display(delta) for name, delta in pairs}
+        return dict(pairs)
+
+    def applied_delta(self) -> int | float:
+        """範囲制限やロックを反映した代表の実値から表示する増減量を求める。"""
+        delta = self.source.view_model.value.value - self.initial
+        if isinstance(self.source, MayaFloatPlugsBinding):
+            return self.source.view_model.presentation.to_display(delta)
+        return delta
+
+
+_DragAmount = int | float | bool | None | tuple[int | float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class _ValueDragEdit:
     """ドラッグ中の表示更新と確定に使う対象を押下時に固定する。"""
 
@@ -107,12 +136,18 @@ class _ValueDragEdit:
     attributes: tuple[str, ...]
     edit: ctrl_shp.ValueDragEdit | ctrl_shp.ValueScaleEdit
     increments: dict[str, int | float] | None
+    ladder: _StepLadder | None
 
-    def preview(self, value: int | float | bool | None) -> None:
+    def preview(self, value: _DragAmount) -> None:
         """共通部品の通知を、押下時に固定した本体と属性へ仮反映する。"""
         if isinstance(self.edit, ctrl_shp.ValueScaleEdit):
             assert isinstance(value, float)
             self.edit.preview(value)
+        elif isinstance(value, tuple):
+            assert self.ladder is not None
+            self.edit.preview_deltas(
+                self.ladder.public_deltas(self.attributes, value)
+            )
         elif value is None or isinstance(value, bool):
             self.edit.preview_bool(value)
         else:
@@ -275,6 +310,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             drag = panel.value_drag
             drag.started.connect(partial(self._begin_value_drag, panel))
             drag.steps_changed.connect(self._preview_value_drag)
+            drag.deltas_changed.connect(self._preview_value_drag)
             drag.bool_changed.connect(self._preview_value_drag)
             drag.factor_changed.connect(self._preview_value_drag)
             drag.finished.connect(partial(self._end_value_drag, panel, True))
@@ -764,6 +800,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             panel.slider_edit.finish()
             increments = None
+            ladder = None
             if mode == "multiply":
                 edit = self.editor.begin_scale_edit(*names, names=attributes)
                 drag.set_factor_range(
@@ -771,7 +808,20 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 )
             else:
                 if mode == "step":
-                    increments = panel.drag_increments(attributes)
+                    row = panel.rows[source]
+                    if row.begin_step_ladder(
+                        drag, *(panel.rows[name] for name in attributes[1:])
+                    ):
+                        binding = row.binding
+                        assert isinstance(
+                            binding,
+                            (MayaFloatPlugsBinding, MayaIntPlugsBinding),
+                        )
+                        ladder = _StepLadder(
+                            binding, binding.view_model.value.value
+                        )
+                    else:
+                        increments = panel.drag_increments(attributes)
                 edit = self.editor.begin_value_drag_edit(
                     *names, names=attributes
                 )
@@ -780,13 +830,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 drag.cancel()
                 return
             self._value_drag = _ValueDragEdit(
-                panel, names, attributes, edit, increments
+                panel, names, attributes, edit, increments, ladder
             )
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             drag.cancel()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
-    def _preview_value_drag(self, value: int | float | bool | None) -> None:
+    def _preview_value_drag(self, value: _DragAmount) -> None:
         """移動量を各開始値に適用し、代表の値と関連行の表示を更新する。"""
         active = self._value_drag
         if active is None:
@@ -794,6 +844,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             active.preview(value)
             active.panel.refresh_values(active.attributes)
+            if active.ladder is not None and self._value_drag is active:
+                active.panel.value_drag.set_applied_delta(
+                    active.ladder.applied_delta()
+                )
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             active.panel.value_drag.cancel()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")

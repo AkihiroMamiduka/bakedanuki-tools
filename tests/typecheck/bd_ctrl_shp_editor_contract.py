@@ -115,6 +115,7 @@ assert_type(
     drag_edit.preview_steps(2, increments={"geoScaleX": 0.1, "size": 0.5}),
     None,
 )
+assert_type(drag_edit.preview_deltas({"geoScaleX": 0.1, "size": 0.5}), None)
 assert_type(drag_edit.cancel(), None)
 bool_edit = editor.begin_value_drag_edit("arm", names="fin")
 assert_type(bool_edit.preview_bool(None), None)
