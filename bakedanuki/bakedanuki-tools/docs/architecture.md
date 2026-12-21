@@ -841,7 +841,8 @@ toolsの検証用プロセスでMayaの選択通知からQtの表示更新まで
 | 担当 | 担当範囲 |
 | --- | --- |
 | `bd_util.py.value_ladder`（4-11-1で実装） | 開始時のStepから候補を生成し、行ごとの段、累積増減量、共通倍率をMaya・Qtに依存せず計算 |
-| `bd_util.ui.ValueDrag` と共通UI | 方向判定後の上下・左右移動とShiftの扱い、段の切り替え、ラダーの描画と再利用 |
+| `bd_util.ui.ValueLadder`（4-11-2で実装） | 候補・選択段・累積変化量を描画し、画面端で補正した表示位置から段選択用の縦移動量を求める |
+| `bd_util.ui.ValueDrag`（4-11-3で接続予定） | 方向判定後の上下・左右移動とShiftの扱い、段の切り替え、小窓の表示と再利用 |
 | bdCtrlShpEditor | 形状・描画・カラーの対象行と単位を決め、`ValueDragEdit` と `ValueScaleEdit` で各本体に仮反映 |
 | bdChannelBox | 値編集モードの対象行と単位を決め、`MayaPlugsDragEdit` を通じて複数ノードに仮反映 |
 
