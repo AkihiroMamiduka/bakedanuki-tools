@@ -136,7 +136,7 @@ class _ValueDragEdit:
     attributes: tuple[str, ...]
     edit: ctrl_shp.ValueDragEdit | ctrl_shp.ValueScaleEdit
     increments: dict[str, int | float] | None
-    ladder: _StepLadder | None
+    step_ladder: _StepLadder | None
 
     def preview(self, value: _DragAmount) -> None:
         """共通部品の通知を、押下時に固定した本体と属性へ仮反映する。"""
@@ -144,9 +144,9 @@ class _ValueDragEdit:
             assert isinstance(value, float)
             self.edit.preview(value)
         elif isinstance(value, tuple):
-            assert self.ladder is not None
+            assert self.step_ladder is not None
             self.edit.preview_deltas(
-                self.ladder.public_deltas(self.attributes, value)
+                self.step_ladder.public_deltas(self.attributes, value)
             )
         elif value is None or isinstance(value, bool):
             self.edit.preview_bool(value)
@@ -800,12 +800,14 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             panel.slider_edit.finish()
             increments = None
-            ladder = None
+            step_ladder = None
             if mode == "multiply":
                 edit = self.editor.begin_scale_edit(*names, names=attributes)
+                # 倍率の範囲は全対象で共有し、感度の切り替えは操作元だけで決める
                 drag.set_factor_range(
                     minimum=edit.minimum, maximum=edit.maximum
                 )
+                panel.rows[source].begin_multiplier_ladder(drag)
             else:
                 if mode == "step":
                     row = panel.rows[source]
@@ -817,7 +819,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                             binding,
                             (MayaFloatPlugsBinding, MayaIntPlugsBinding),
                         )
-                        ladder = _StepLadder(
+                        step_ladder = _StepLadder(
                             binding, binding.view_model.value.value
                         )
                     else:
@@ -830,7 +832,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 drag.cancel()
                 return
             self._value_drag = _ValueDragEdit(
-                panel, names, attributes, edit, increments, ladder
+                panel, names, attributes, edit, increments, step_ladder
             )
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             drag.cancel()
@@ -844,9 +846,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         try:
             active.preview(value)
             active.panel.refresh_values(active.attributes)
-            if active.ladder is not None and self._value_drag is active:
+            if active.step_ladder is not None and self._value_drag is active:
                 active.panel.value_drag.set_applied_delta(
-                    active.ladder.applied_delta()
+                    active.step_ladder.applied_delta()
                 )
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             active.panel.value_drag.cancel()

@@ -568,7 +568,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **4-11-2（util）**　`bd_util.ui.ValueLadder` に候補と選択段を表示し、[画面端での段選択を確認](testing.md#工程4-11の検証計画)した。
   - [x] **4-11-3（util）**　`ValueDrag` に上下操作と現在値・変化量の小窓を導入し、[選択の方向判定、Shift微調整、取消と再開](testing.md#工程4-11の検証計画)を確認した。
   - [x] **4-11-4（tools・util）**　bdCtrlShpEditorに加算ラダーを導入し、[複数行・単位・実際の増減量とUndo](testing.md#工程4-11の検証計画)を検証した。ペンタブの操作感は実機で確認する。
-  - [ ] **4-11-5（tools・util）**　同じツールに乗算ラダーを導入し、3段の感度と操作感を確認する。
+  - [x] **4-11-5（tools・util）**　bdCtrlShpEditorに[乗算ラダー](bd_ctrl_shp_editor.md#中ドラッグの乗算)を導入し、感度3段、共通倍率の制限、現在値の表示とUndoを検証した。
   - [ ] **4-11-6（tools・util）**　[bdChannelBoxの値編集モード](bd_channel_box.md#工程4-11-値編集モードのラダー)に加算・乗算を導入する。
   - [ ] **4-11-7（tools・util）**　両ツールの操作感を調整し、総合確認と性能比較を行う。
 - [ ] **5. 変形とフォーカス範囲**　通常版とDeformable版の即時置換、変形入力・接続の復元、

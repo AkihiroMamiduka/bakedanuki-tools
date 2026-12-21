@@ -300,6 +300,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor` のStep欄がある数値行で、属性名を中ボタンでドラッグしながら
+  [×2・×10・×100の感度を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#中ドラッグの乗算)。
+  カーソルの左に代表の現在値と、全対象に適用した倍率を表示します。
+  工程4-11-5以降の `bakedanuki-util` が必要です。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` のStep欄がある数値行で、属性名を左ボタンで横にドラッグした後、
   上下に動かすと[一時的に刻み幅を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)。
   カーソルの左に代表の現在値と増減量、右にStepの候補を表示します。

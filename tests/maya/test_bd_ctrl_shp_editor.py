@@ -3354,15 +3354,19 @@ def _attribute_mouse(
 
 
 def _start_ladder(
-    window: CtrlShpEditorWindow, label: qt.QWidget
+    window: CtrlShpEditorWindow,
+    label: qt.QWidget,
+    *,
+    button: qt.Qt.MouseButton = _LEFT,
 ) -> ValueLadder:
-    """画面端の補正を避け、最初の1 Stepに届く前に横編集を開始する。"""
+    """画面端の補正を避け、値を動かさずに加算または乗算ラダーを開く。"""
     origin = label.mapToGlobal(label.rect().center())
     center = window.screen().availableGeometry().center()
     window.move(window.pos() + center - origin)
     _events()
-    _attribute_mouse(label, qt.QEvent.Type.MouseButtonPress)
-    _attribute_mouse(label, qt.QEvent.Type.MouseMove, 6)
+    _attribute_mouse(label, qt.QEvent.Type.MouseButtonPress, button=button)
+    if button == _LEFT:
+        _attribute_mouse(label, qt.QEvent.Type.MouseMove, 6)
     popup = window.findChild(ValueLadder)
     assert isinstance(popup, ValueLadder)
     assert popup.isVisible() and popup.info.isVisible()
@@ -3733,7 +3737,7 @@ def test_shape_value_drag_enum_moves_from_each_start(
 def test_shape_multiplier_drag_from_each_value_is_one_undo(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """属性名のドラッグで、単位の異なる各実値を開始時から計算し直す。"""
+    """角度から感度を切り替え、距離やスケールにも同じ累積倍率を適用する。"""
     _select_cubes(window)
     editor = window.editor
     panel = window.shape_attributes
@@ -3748,17 +3752,29 @@ def test_shape_multiplier_drag_from_each_value_is_one_undo(
         _click_attribute(window, name, _CTRL)
     names = panel.selection.selected_names()
     before = editor.get_values("arm", "hand", names=names)
-    row = panel.rows["geoOffsetX"]
+    row = panel.rows["geoRotateY"]
     assert isinstance(row.editor, FloatValueStepSpinBox)
+    step = row.editor.singleStep()
     label = row.name_label
     kind = qt.QEvent.Type
     cmds.flushUndo()
 
-    # 解放前に本体と表示を確認し、非数値行と選択順は維持する
+    # 2番目に選んだ角度の現在値を表示し、縦移動だけでは倍率を変えない
+    popup = _start_ladder(window, label, button=_MIDDLE)
+    assert popup.texts == ("×100", "×10", "×2")
+    assert popup.info.current_text == "-45 deg"
+    assert popup.info.result_text == "×1.000"
+    height = popup.row_rect(0).height()
     current = before
-    _attribute_mouse(label, kind.MouseButtonPress, button=_MIDDLE)
-    for dx, factor in ((150, 2.0), (-150, 0.5)):
-        _attribute_mouse(label, kind.MouseMove, dx, button=_MIDDLE)
+    for dx, dy, factor in (
+        (-150, 0, 0.5),
+        (150, 0, 2),
+        (150, -height, 2),
+        (300, -height, 20),
+        (300, 0, 20),
+        (150, 0, 10),
+    ):
+        _attribute_mouse(label, kind.MouseMove, dx, dy, button=_MIDDLE)
         current = editor.get_values("arm", "hand", names=names)
         for ctrl in ("arm", "hand"):
             for name in ("geoOffsetX", "geoRotateY", "geoScaleZ"):
@@ -3766,12 +3782,16 @@ def test_shape_multiplier_drag_from_each_value_is_one_undo(
                 assert abs(current[ctrl][name] - expected) < 1e-8
             for name in ("axis1", "axisSwap"):
                 assert current[ctrl][name] == before[ctrl][name]
-        assert row.editor.spin_box.value() == -3.5 * factor
+        assert row.editor.spin_box.value() == -45 * factor
+        assert popup.info.current_text == f"{-45 * factor:g} deg"
+        assert popup.info.result_text == f"×{factor:.3f}"
         assert panel.selection.selected_names() == names
         _assert_synced(window, "arm", "hand")
 
     # 中間値をUndo履歴に残さず、開始値と最終値の間だけを往復する
-    _attribute_mouse(label, kind.MouseButtonRelease, -150, button=_MIDDLE)
+    _attribute_mouse(label, kind.MouseButtonRelease, 150, button=_MIDDLE)
+    assert not popup.isVisible() and not popup.info.isVisible()
+    assert row.editor.singleStep() == step
     assert editor.get_values("arm", "hand", names=names) == current
     cmds.undo()
     _events()
@@ -3780,6 +3800,38 @@ def test_shape_multiplier_drag_from_each_value_is_one_undo(
     cmds.redo()
     _events()
     assert editor.get_values("arm", "hand", names=names) == current
+
+
+def test_shape_multiplier_drag_ladder_round_trip(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """最上段の通常・微調整で往復し、解放してもUndo履歴を増やさない。"""
+    _select_cubes(window)
+    row = window.shape_attributes.rows["offset1P"]
+    label = row.name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    popup = _start_ladder(window, label, button=_MIDDLE)
+    dy = -2 * popup.row_rect(0).height()
+    _attribute_mouse(label, kind.MouseMove, 0, dy, button=_MIDDLE)
+    _attribute_mouse(label, kind.MouseMove, 150, dy, button=_MIDDLE)
+    assert popup.info.current_text == "50 cm"
+    assert popup.info.result_text == "×100.000"
+    _attribute_mouse(label, kind.MouseMove, 0, dy, button=_MIDDLE)
+    assert popup.info.current_text == "0.5 cm"
+    assert popup.info.result_text == "×1.000"
+
+    # Shift中は750 pxで100倍の平方根となる10倍まで進む
+    for dx, factor in ((750, 10), (0, 1)):
+        _attribute_mouse(
+            label, kind.MouseMove, dx, dy, button=_MIDDLE, modifiers=_SHIFT
+        )
+        assert popup.info.result_text == f"×{factor:.3f}"
+        for node in ("arm", "hand"):
+            assert cmds.getAttr(node + "BDMainShape.offset1P") == 0.5 * factor
+    _attribute_mouse(label, kind.MouseButtonRelease, 0, dy, button=_MIDDLE)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.undoInfo(query=True, redoQueueEmpty=True)
 
 
 @pytest.mark.parametrize(("button", "dx"), [(_LEFT, 10), (_MIDDLE, 150)])
@@ -4699,10 +4751,11 @@ def test_draw_arithmetic_range_and_lock(
     }
 
 
+@pytest.mark.parametrize("source", ["drawWidth", "transparency"])
 def test_draw_multiplier_drag_limits_all_editable_values(
-    window: CtrlShpEditorWindow,
+    window: CtrlShpEditorWindow, source: str
 ) -> None:
-    """編集可能な透明度の上限で線幅も止め、ロック中の代表は倍率を制限しない。"""
+    """線幅からのラダーと透明度からの通常操作で、共通倍率の制限を照合する。"""
     _select_cubes(window)
     editor = window.editor
     editor.set_values("arm", values={"transparency": 0.5, "drawWidth": 2})
@@ -4718,10 +4771,22 @@ def test_draw_multiplier_drag_limits_all_editable_values(
     kind = qt.QEvent.Type
     cmds.flushUndo()
 
-    # 4倍の位置まで移動しても、全ての対象を同じ2倍に制限する
-    label = window.draw_attributes.rows["transparency"].name_label
-    _attribute_mouse(label, kind.MouseButtonPress, button=_MIDDLE)
-    _attribute_mouse(label, kind.MouseMove, 300, button=_MIDDLE)
+    # 代表の透明度はロック中。armの線幅と透明度で倍率を0.5～2倍に抑える
+    label = window.draw_attributes.rows[source].name_label
+    if source == "drawWidth":
+        popup = _start_ladder(window, label, button=_MIDDLE)
+        dy = -popup.row_rect(0).height()
+        _attribute_mouse(label, kind.MouseMove, 0, dy, button=_MIDDLE)
+        _attribute_mouse(label, kind.MouseMove, -150, dy, button=_MIDDLE)
+        assert popup.info.current_text == "1.5"
+        assert popup.info.result_text == "×0.500"
+        _attribute_mouse(label, kind.MouseMove, 300, dy, button=_MIDDLE)
+        assert popup.info.current_text == "6"
+        assert popup.info.result_text == "×2.000"
+    else:
+        _attribute_mouse(label, kind.MouseButtonPress, button=_MIDDLE)
+        _attribute_mouse(label, kind.MouseMove, 300, button=_MIDDLE)
+        assert window.findChild(ValueLadder) is None
     assert editor.get_values("arm", "hand", names=names) == {
         "arm": {"transparency": 1, "drawWidth": 4},
         "hand": {"transparency": 1, "drawWidth": 6},
@@ -5574,6 +5639,7 @@ def test_color_multiplier_drag_rounds_from_initial_index(
     _attribute_mouse(label, kind.MouseButtonPress, button=_MIDDLE)
     for dx, arm, hand in ((-150, 2, 7), (150, 6, 26)):
         _attribute_mouse(label, kind.MouseMove, dx, button=_MIDDLE)
+        assert window.findChild(ValueLadder) is None
         assert field.spin_box.value() == hand
         assert panel.colors.index_palette.current_index() == hand
         assert cmds.getAttr("armBDMainShape.overrideColor") == arm

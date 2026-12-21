@@ -75,9 +75,9 @@ def test_editor_drag_profile() -> None:
         expected = {
             "gesture": 1,
             "events": 1,
-            "ValueLadder.show": int(name == "left_begin"),
-            "ValueDragInfo.show": int(name == "left_begin"),
-            "_Indicator.show": int(name == "middle_begin"),
+            "ValueLadder.show": begin,
+            "ValueDragInfo.show": begin,
+            "_Indicator.show": 0,
             "CtrlShpEditorWindow._begin_value_drag": begin,
             # 移動時にも外部変更を確認し、確定時は仮反映を戻す前にも読む
             "_value_edit.read_value": 1 + commit,

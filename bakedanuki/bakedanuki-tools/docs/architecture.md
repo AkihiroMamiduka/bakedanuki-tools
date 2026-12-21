@@ -845,18 +845,23 @@ toolsの検証用プロセスでMayaの選択通知からQtの表示更新まで
 | `bd_util.ui.ValueDragInfo`（4-11-3で実装） | カーソルの移動に合わせ、操作元の現在値と累積増減量または適用倍率を別の小窓に表示 |
 | `bd_util.ui.ValueDrag`（4-11-3で実装） | 方向判定後の上下・左右移動とShiftの扱い、段の切り替え、小窓の表示と再利用 |
 | `bd_util.maya.ui.MayaAttributeRow.begin_step_ladder()`（4-11-4で実装） | 操作元のStep欄でラダーの有無を決め、各行の表示単位と刻みから加算候補を用意 |
+| `bd_util.maya.ui.MayaAttributeRow.begin_multiplier_ladder()`（4-11-5で実装） | 操作元にStep欄がある場合に、角度も含めて共通の感度3段を有効化 |
 | bdCtrlShpEditor | 形状・描画・カラーの対象行と単位を決め、`ValueDragEdit` と `ValueScaleEdit` で各本体に仮反映 |
 | bdChannelBox | 値編集モードの対象行と単位を決め、`MayaPlugsDragEdit` を通じて複数ノードに仮反映 |
 
 段の変更だけでMayaに書き込んだり、Stepの個人設定を更新したりしません。
-bdCtrlShpEditorでは `started` の受信中に同じ型・単位の対象を操作元が先頭になるように並べ、
+bdCtrlShpEditorの加算では `started` の受信中に同じ型・単位の対象を操作元が先頭になるように並べ、
 行選択の順序は保ちます。`begin_step_ladder()` が `set_step_ladders()` で今回の操作に
 各行の候補を登録します。操作元にStep欄がなければ従来の `steps_changed` と `preview_steps()` を使います。
 
 加算ラダーでは `deltas_changed` で受け取った各行の累積増減量を表示単位からCubeの公開単位に戻し、
 `ValueDragEdit.preview_deltas()` で全本体に仮反映します。操作元のBindingの更新後に代表の開始値との差を
 `set_applied_delta()` に渡すため、下限やロックを反映した表示にMayaの追加照会は不要です。
-乗算ラダーは `enable_multiplier_ladder()` と既存の `factor_changed` を使う予定です。
+
+乗算では単位やStep欄の有無を問わず、選択中の数値行から編集可能な対象を決定します。
+`ValueScaleEdit` の共通範囲を `ValueDrag.set_factor_range()` で指定し、操作元の
+`begin_multiplier_ladder()` を呼びます。ラダーの有無にかかわらず `factor_changed` が
+通知する倍率と表示倍率には同じ制限が掛かり、`ValueScaleEdit.preview()` が各開始値に適用します。
 
 従来の「通算Step数×開始時のStep」では途中の切り替えを表せないため、
 加算は各区間の増減量を行ごとに合計し、乗算は区間の倍率を掛け合わせます。
