@@ -838,9 +838,9 @@ toolsの検証用プロセスでMayaの選択通知からQtの表示更新まで
 [ラダーの導入](bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)では、
 1回のドラッグに対する編集対象と開始値を固定し、段の切り替えを同じ操作の中で扱います。
 
-| 担当 | 実装予定の範囲 |
+| 担当 | 担当範囲 |
 | --- | --- |
-| bakedanuki-utilの計算部分 | 開始時のStepから候補を生成し、行ごとの段、累積増減量、共通倍率をMaya・Qtに依存せず計算 |
+| `bd_util.py.value_ladder`（4-11-1で実装） | 開始時のStepから候補を生成し、行ごとの段、累積増減量、共通倍率をMaya・Qtに依存せず計算 |
 | `bd_util.ui.ValueDrag` と共通UI | 方向判定後の上下・左右移動とShiftの扱い、段の切り替え、ラダーの描画と再利用 |
 | bdCtrlShpEditor | 形状・描画・カラーの対象行と単位を決め、`ValueDragEdit` と `ValueScaleEdit` で各本体に仮反映 |
 | bdChannelBox | 値編集モードの対象行と単位を決め、`MayaPlugsDragEdit` を通じて複数ノードに仮反映 |
