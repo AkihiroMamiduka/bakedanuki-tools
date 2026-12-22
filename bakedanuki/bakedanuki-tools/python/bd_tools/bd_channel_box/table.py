@@ -455,7 +455,7 @@ class ChannelTableView(qt.QTableView):
                     return
 
     def focusNextPrevChild(self, next: bool) -> bool:
-        """再利用した入力欄も現在の表の順に移動し、対象行を表示する。"""
+        """表示順に値欄を移動し、次の入力先だけを属性選択する。"""
         rows = (
             row.widget
             for row in self.rows
@@ -464,18 +464,49 @@ class ChannelTableView(qt.QTableView):
         target = MayaAttributeRow.focus_adjacent(rows, forward=next)
         if target is None:
             return super().focusNextPrevChild(next)
-        self.ensureWidgetVisible(target)
+        index = self._widget_row(target)
+        if index >= 0:
+            self.select_keys((self.rows[index].key,))
+            self.scrollTo(self._row_model.index(index, 0))
+        if isinstance(target, (qt.QDoubleSpinBox, qt.QSpinBox, qt.QLineEdit)):
+            target.selectAll()
         return True
+
+    def _widget_row(self, widget: qt.QWidget) -> int:
+        """指定部品を含む属性行の現在の位置を返す。"""
+        for index, row in enumerate(self.rows):
+            if widget is row.widget or row.widget.isAncestorOf(widget):
+                return index
+        return -1
 
     def ensureWidgetVisible(
         self, widget: qt.QWidget, xmargin: int = 50, ymargin: int = 50
     ) -> None:
         """フォーカスの移動先など、指定部品を含む属性行へスクロールする。"""
         del xmargin, ymargin
-        for index, row in enumerate(self.rows):
-            if widget is row.widget or row.widget.isAncestorOf(widget):
-                self.scrollTo(self._row_model.index(index, 0))
-                return
+        index = self._widget_row(widget)
+        if index >= 0:
+            self.scrollTo(self._row_model.index(index, 0))
+
+    def _commit_numeric_key(self, *, forward: bool | None = None) -> None:
+        """入力開始時の対象に確定し、Enterなら元の値欄、Tabなら隣へ移る。"""
+        field = self.rows[self._numeric_row].value_field
+        self.finish_numeric_edit(commit=True)
+        if (
+            self._disposed
+            or field is None
+            or not qt.isValid(field)
+            or not field.isVisible()
+            or not field.isEnabled()
+        ):
+            return
+
+        # 複数選択の先頭と入力元が異なる場合も、入力元をTabの起点にする
+        field.setFocus()
+        if forward is None:
+            field.selectAll()
+        else:
+            self.focusNextPrevChild(forward)
 
     def finish_numeric_edit(self, *, commit: bool) -> None:
         """明示入力だけを確定し、閉じた後で凍結した対象へ通知する。"""
@@ -833,7 +864,21 @@ class ChannelTableView(qt.QTableView):
                         qt.Qt.Key.Key_Return,
                         qt.Qt.Key.Key_Enter,
                     ):
-                        self.finish_numeric_edit(commit=True)
+                        self._commit_numeric_key()
+                        return True
+                    if event.key() in (
+                        qt.Qt.Key.Key_Tab,
+                        qt.Qt.Key.Key_Backtab,
+                    ) and not event.modifiers() & (
+                        qt.Qt.KeyboardModifier.ControlModifier
+                        | qt.Qt.KeyboardModifier.AltModifier
+                        | qt.Qt.KeyboardModifier.MetaModifier
+                    ):
+                        self._commit_numeric_key(
+                            forward=event.key() == qt.Qt.Key.Key_Tab
+                            and not event.modifiers()
+                            & qt.Qt.KeyboardModifier.ShiftModifier
+                        )
                         return True
             elif kind == qt.QEvent.Type.FocusOut:
                 self.finish_numeric_edit(commit=True)

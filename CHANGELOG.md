@@ -306,6 +306,10 @@
 
 ### Fixed
 
+- `bdChannelBox` の[数値の直接入力](bakedanuki/bakedanuki-tools/docs/bd_channel_box.md#数値の直接入力)で、
+  Tabを押すと行の選択だけが移り、Enterで確定すると値欄からフォーカスが外れる問題を修正しました。
+  Tab／Shift＋Tabは移動先の1行、Enterは元の選択範囲へ続けて入力できます。
+  設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` と `bdChannelBox` で、縦位置の違うモニターへドラッグしたときに
   横移動だけでラダーの段が変わる問題を修正しました。工程4-11-7の `bakedanuki-util` に
   更新してください。設定やシーンの移行は不要です。

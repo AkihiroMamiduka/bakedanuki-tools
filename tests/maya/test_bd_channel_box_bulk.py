@@ -590,6 +590,131 @@ def test_pasted_numeric_value_or_arithmetic_edits_other_nodes(
         clipboard.setMimeData(saved)
 
 
+def _press_focused(
+    key: qt.Qt.Key,
+    text: str = "",
+    modifiers: qt.Qt.KeyboardModifier = qt.Qt.KeyboardModifier.NoModifier,
+) -> None:
+    """キーごとに実際のフォーカス先へ送り、確定と遅延描画を待つ。"""
+    for kind in (qt.QEvent.Type.KeyPress, qt.QEvent.Type.KeyRelease):
+        focused = qt.QApplication.focusWidget()
+        assert isinstance(focused, qt.QWidget)
+        qt.QApplication.sendEvent(
+            focused, qt.QtGui.QKeyEvent(kind, key, modifiers, text)
+        )
+    _events()
+
+
+def _assert_numeric_focus(editor: ChannelBoxWidget, name: str) -> None:
+    """移動先でクリックせず表示値を丸ごと置換できることを確認する。"""
+    view = _row(editor, name).editor
+    assert isinstance(
+        view,
+        (
+            FloatValueStepSpinBox,
+            IntValueStepSpinBox,
+            FloatSliderSpinBox,
+            IntSliderSpinBox,
+        ),
+    )
+    assert view.spin_box.hasFocus()
+    line = view.spin_box.findChild(qt.QLineEdit)
+    assert isinstance(line, qt.QLineEdit)
+    assert line.selectedText() == line.text() != ""
+
+
+@pytest.mark.parametrize("enter_first", [False, True])
+def test_numeric_tab_continues_input_without_clicking(
+    editor: ChannelBoxWidget, enter_first: bool
+) -> None:
+    """一時欄からXYZを連続入力し、Enter後も次のTabを値欄で受ける。"""
+    table = editor.table_view
+    names = ("translateX", "translateY", "translateZ")
+    table.select_keys(_keys(editor, names[0]))
+    view = _row(editor, names[0]).editor
+    assert isinstance(view, FloatValueStepSpinBox)
+    view.spin_box.setFocus()
+    view.spin_box.selectAll()
+    keys = qt.Qt.Key
+
+    # 最初の値欄以外にはフォーカスも文字選択も手動で設定しない
+    _press_focused(keys.Key_1, "1")
+    if enter_first:
+        _press_focused(keys.Key_Return, "\r")
+        _assert_numeric_focus(editor, names[0])
+    _press_focused(keys.Key_Tab, "\t")
+    _assert_numeric_focus(editor, names[1])
+    assert table.selected_keys() == _keys(editor, names[1])
+    _press_focused(keys.Key_2, "2")
+    _press_focused(keys.Key_Tab, "\t")
+    _assert_numeric_focus(editor, names[2])
+    assert table.selected_keys() == _keys(editor, names[2])
+    _press_focused(keys.Key_3, "3")
+    _press_focused(keys.Key_Enter, "\r", qt.Qt.KeyboardModifier.KeypadModifier)
+    _assert_numeric_focus(editor, names[2])
+    assert [_values(n) for n in names] == [[1, 1], [2, 2], [3, 3]]
+
+    # 確定ごとに一度だけUndoされ、Redoでも同じ結果になる
+    for name in reversed(names):
+        cmds.undo()
+        _events()
+        assert _values(name) == [0, 0]
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    for name in names:
+        cmds.redo()
+        _events()
+    assert [_values(n) for n in names] == [[1, 1], [2, 2], [3, 3]]
+
+
+def test_numeric_tab_commits_selection_then_moves_to_one_row(
+    editor: ChannelBoxWidget,
+) -> None:
+    """複数行への確定後、次の値と逆方向の移動は操作元の行を基準にする。"""
+    table = editor.table_view
+    table.select_keys(_keys(editor, "translateX", "translateY", "translateZ"))
+    view = _row(editor, "translateY").editor
+    assert isinstance(view, FloatValueStepSpinBox)
+    view.spin_box.setFocus()
+    keys = qt.Qt.Key
+    _press_focused(keys.Key_5, "5")
+    _press_focused(keys.Key_Tab, "\t")
+    _assert_numeric_focus(editor, "translateZ")
+    assert table.selected_keys() == _keys(editor, "translateZ")
+    _press_focused(keys.Key_8, "8")
+    _press_focused(
+        keys.Key_Backtab, "\t", qt.Qt.KeyboardModifier.ShiftModifier
+    )
+    _assert_numeric_focus(editor, "translateY")
+    assert table.selected_keys() == _keys(editor, "translateY")
+    assert _values("translateX") == _values("translateY") == [5, 5]
+    assert _values("translateZ") == [8, 8]
+    cmds.undo()
+    assert _values("translateZ") == [5, 5]
+    cmds.undo()
+    assert _values("translateX") == _values("translateY") == [0, 0]
+    assert _values("translateZ") == [0, 0]
+
+
+def test_numeric_enter_repeats_arithmetic_on_selected_rows(
+    editor: ChannelBoxWidget,
+) -> None:
+    """一覧から演算を続けて入力し、Enterでは操作元と複数選択を維持する。"""
+    table = editor.table_view
+    selected = _keys(editor, "free", "count")
+    table.select_keys(selected)
+    table.setFocus()
+    keys = qt.Qt.Key
+    for multiplier in (2, 4):
+        _press_focused(keys.Key_Asterisk, "*")
+        _press_focused(keys.Key_Equal, "=")
+        _press_focused(keys.Key_2, "2")
+        _press_focused(keys.Key_Return, "\r")
+        _assert_numeric_focus(editor, "free")
+        assert table.selected_keys() == selected
+        expected = [multiplier, multiplier * 3]
+        assert _values("free") == _values("count") == expected
+
+
 def _arithmetic_draft(
     editor: ChannelBoxWidget, name: str, expression: str
 ) -> qt.QLineEdit:
@@ -728,6 +853,7 @@ def test_arithmetic_source_type_and_display_units(
     _arithmetic_draft(editor, "gain", "+=0.25")
     editor.filter_combo.setFocus()
     _events()
+    assert editor.filter_combo.hasFocus()
     assert _values("free") == _values("gain") == [1.25, 3.25]
     assert _values("count") == [1, 3]
     assert _values("translateX") == [1, 0]

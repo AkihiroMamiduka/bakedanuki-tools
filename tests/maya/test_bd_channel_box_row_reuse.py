@@ -122,6 +122,13 @@ def test_tab_uses_display_order_of_reused_fields(
             )
             _events()
             assert target.hasFocus()
+            attribute = rows[fields.index(target)].row.attribute
+            assert editor.table_view.selected_keys() == (
+                (attribute.path, attribute.kind),
+            )
+            if target is text:
+                assert isinstance(text, qt.QLineEdit)
+                assert text.selectedText() == text.text() == "note0"
 
 
 def test_selection_reuses_views_with_new_bindings(
