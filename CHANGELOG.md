@@ -11,9 +11,11 @@
 
 - `bdCtrlShpEditor` と `bdChannelBox` の値編集で、数値の値欄・Step欄から
   [縦にドラッグして行を選び](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-12-属性編集uiの調整)、
-  そのまま押し始めた欄に入力できます。`bdChannelBox` のString欄と数値の一時入力欄にも対応します。
+  そのまま押し始めた欄に入力できます。ドラッグ中から同じ列の編集対象の文字を全選択し、
+  Enterで確定すると、次の通常入力で編集できる欄の文字を全選択し直します。
+  `bdChannelBox` のString欄と数値の一時入力欄にも対応します。
   選択を始める前の下書きは破棄します。横ドラッグは文字選択に使えます。
-  `AttributeRowSelection.set_rows(fields=...)` 対応版の `bakedanuki-util` に更新してください。
+  `FieldTextSelection` と `AttributeRowSelection.set_rows(field_names=...)` 対応版の `bakedanuki-util` に更新してください。
   設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` と `bdChannelBox` の値編集で、[TabとShift＋Tab](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-6-1-tabで主入力欄を移動)
   が表示順に各行の主入力欄を移動します。Step欄とSlider本体はクリックで操作できます。

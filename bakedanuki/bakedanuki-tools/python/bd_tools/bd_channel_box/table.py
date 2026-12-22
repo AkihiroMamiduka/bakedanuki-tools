@@ -13,6 +13,7 @@ from bd_util.maya.ui import MayaAttributeRow
 from bd_util.ui import (
     FieldSelectionDrag,
     FieldSelectionTarget,
+    FieldTextSelection,
     apply_standard_control_style,
     parse_arithmetic,
     qt,
@@ -44,6 +45,14 @@ class TableRow:
     select_on_right_click: bool = True
     direct_numeric_input: bool = False
     step_field: qt.QDoubleSpinBox | qt.QSpinBox | None = None
+
+    def input_field(self, column: str) -> FieldSelectionTarget | None:
+        """入力を開始した列に対応する欄を返す。一時欄は値欄と同じ列として扱う。"""
+        if column == "step":
+            return self.step_field
+        if column == "text":
+            return self.text_field
+        return self.value_field
 
 
 class _RowModel(qt.QtCore.QAbstractTableModel):
@@ -212,9 +221,13 @@ class ChannelTableView(qt.QTableView):
         # 一時欄を開閉するたびに全行の監視を付け直さずに済むよう分ける
         self._field_drag = FieldSelectionDrag(self)
         self._draft_drag = FieldSelectionDrag(self)
+        self._field_text = FieldTextSelection(self)
+        self._field_column = ""
+        self._field_end = -1
         for drag in (self._field_drag, self._draft_drag):
             drag.started.connect(self._start_field_range)
             drag.moved.connect(self._extend_field_range)
+            drag.cancelled.connect(self._field_text.clear)
         self._disposed = False
         self._selection_update_depth = 0
         self._selection_paint_pending = False
@@ -243,6 +256,7 @@ class ChannelTableView(qt.QTableView):
             qt.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self.selectionModel().selectionChanged.connect(self._paint_selection)
+        self.selectionModel().selectionChanged.connect(self._clear_field_text)
         self.verticalScrollBar().valueChanged.connect(self._scroll_changed)
 
     def setupViewport(self, viewport: qt.QWidget) -> None:
@@ -355,12 +369,10 @@ class ChannelTableView(qt.QTableView):
         for index, row in enumerate(self.rows):
             if not row.direct_numeric_input:
                 continue
-            if row.value_field is not None:
-                fields[index, "value"] = row.value_field
-            if row.text_field is not None:
-                fields[index, "text"] = row.text_field
-            if row.step_field is not None:
-                fields[index, "step"] = row.step_field
+            for column in ("value", "text", "step"):
+                field = row.input_field(column)
+                if field is not None:
+                    fields[index, column] = field
         self._field_drag.set_fields(fields)
 
     def _add_row_targets(self, row: TableRow, index: int) -> None:
@@ -418,6 +430,7 @@ class ChannelTableView(qt.QTableView):
         """指定した行だけを表示し、隠れた行を属性選択から外す。"""
         self._field_drag.cancel()
         self._draft_drag.cancel()
+        self._field_text.clear()
         with self._selection_update():
             selected = self.selected_keys()
             current = self.currentIndex().row()
@@ -515,7 +528,9 @@ class ChannelTableView(qt.QTableView):
 
     def _commit_numeric_key(self, *, forward: bool | None = None) -> None:
         """入力開始時の対象に確定し、Enterなら元の値欄、Tabなら隣へ移る。"""
-        field = self.rows[self._numeric_row].value_field
+        index = self._numeric_row
+        field = self.rows[index].value_field
+        from_range = self._field_text.source is self._numeric_editor
         self.finish_numeric_edit(commit=True)
         if (
             self._disposed
@@ -528,16 +543,21 @@ class ChannelTableView(qt.QTableView):
 
         # 複数選択の先頭と入力元が異なる場合も、入力元をTabの起点にする
         field.setFocus()
-        if forward is None:
-            field.selectAll()
-        else:
+        if forward is not None:
             self.focusNextPrevChild(forward)
+        elif from_range and self._anchor == index and field.hasFocus():
+            # 一時欄を閉じた後は、次の通常入力で編集できる値欄に戻す
+            self._field_text.begin(field)
+            self._refresh_field_text()
+        else:
+            field.selectAll()
 
     def cancel_input(self) -> None:
         """一時入力と、名前欄・入力欄で始めた選択操作を中断する。"""
         self.finish_numeric_edit(commit=False)
         self._finish_drag()
         self._field_drag.cancel()
+        self._field_text.clear()
 
     def finish_numeric_edit(self, *, commit: bool) -> None:
         """明示入力だけを確定し、閉じた後で凍結した対象へ通知する。"""
@@ -546,6 +566,7 @@ class ChannelTableView(qt.QTableView):
         index, self._numeric_row = self._numeric_row, -1
         if editor is None:
             return
+        self._field_text.clear()
         self._draft_drag.set_fields({})
         source = self.rows[index]
         entered = editor.text().strip()
@@ -737,15 +758,44 @@ class ChannelTableView(qt.QTableView):
             assert row.value_field is not None
             self._numeric_editor.setText(row.value_field.cleanText())
             self._numeric_editor.setModified(False)
-        elif isinstance(row.widget, MayaAttributeRow):
-            row.widget.discard_pending_input()
+            field: FieldSelectionTarget = self._numeric_editor
+        else:
+            if isinstance(row.widget, MayaAttributeRow):
+                row.widget.discard_pending_input()
+            target = row.input_field(column)
+            assert target is not None
+            field = target
         self._anchor = index
+        self._field_column = column
+        self._field_end = -1
+        self._field_text.begin(field)
 
     def _extend_field_range(self, position: qt.QPoint) -> None:
         """列をまたいでも開始行を入力元に保ち、一時欄の次の入力先も揃える。"""
         self._select_to_position(self._anchor, position, from_field=True)
-        if self._numeric_editor is not None:
-            self._numeric_keys = self.selected_keys()
+
+    def _clear_field_text(self) -> None:
+        """名前欄などからの行選択に前回の文字選択を持ち越さない。"""
+        if not self._field_drag.is_active and not self._draft_drag.is_active:
+            self._field_text.clear()
+
+    def _refresh_field_text(self, text: str = "") -> None:
+        """同じ列を選び、加減算を入力中は同じ種類の数値だけに絞る。"""
+        if self._field_text.source is None:
+            return
+        source = self._anchor
+        additive = text.lstrip().startswith(("+=", "-="))
+        fields: list[FieldSelectionTarget] = []
+        for index in self.selectionModel().selectedRows():
+            if index.row() == source or self.isRowHidden(index.row()):
+                continue
+            row = self.rows[index.row()]
+            if additive and row.key[1] != self.rows[source].key[1]:
+                continue
+            field = row.input_field(self._field_column)
+            if field is not None:
+                fields.append(field)
+        self._field_text.set_targets(fields)
 
     def _begin_drag(
         self, index: int, event: qt.QtGui.QMouseEvent, *, editable: bool
@@ -799,6 +849,11 @@ class ChannelTableView(qt.QTableView):
         if row_index < 0 and self.rows:
             row_index = 0 if local.y() < 0 else len(self.rows) - 1
         if row_index >= 0:
+            if from_field:
+                # 同じ行の中で動く間は、行選択も文字選択も作り直さない
+                if self._field_end == row_index:
+                    return
+                self._field_end = row_index
             start, end = sorted((source, row_index))
             base = () if from_field else self._drag_base
             self.select_keys(
@@ -809,6 +864,10 @@ class ChannelTableView(qt.QTableView):
             )
             self._anchor = source
             self._set_current(source if from_field else row_index)
+            if from_field:
+                if self._numeric_editor is not None:
+                    self._numeric_keys = self.selected_keys()
+                self._refresh_field_text()
             if self._numeric_editor is None:
                 self.scrollTo(self._row_model.index(row_index, 0))
 
@@ -876,6 +935,9 @@ class ChannelTableView(qt.QTableView):
         )
         editor.installEventFilter(self)
         self._draft_drag.set_fields({(index, "draft"): editor})
+        # 直接入力でフォーカスが一時欄に移る間も、他行の選択表示を保つ
+        self._field_text.transfer(field, editor)
+        editor.textEdited.connect(self._refresh_field_text)
         editor.show()
         editor.raise_()
         editor.setFocus()

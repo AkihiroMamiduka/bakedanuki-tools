@@ -702,6 +702,8 @@ def test_numeric_enter_repeats_arithmetic_on_selected_rows(
     """一覧から演算を続けて入力し、Enterでは操作元と複数選択を維持する。"""
     table = editor.table_view
     selected = _keys(editor, "free", "count")
+    other = _row(editor, "count").editor
+    assert isinstance(other, IntSliderSpinBox)
     table.select_keys(selected)
     table.setFocus()
     keys = qt.Qt.Key
@@ -711,6 +713,7 @@ def test_numeric_enter_repeats_arithmetic_on_selected_rows(
         _press_focused(keys.Key_2, "2")
         _press_focused(keys.Key_Return, "\r")
         _assert_numeric_focus(editor, "free")
+        assert not other.spin_box.lineEdit().hasSelectedText()
         assert table.selected_keys() == selected
         expected = [multiplier, multiplier * 3]
         assert _values("free") == _values("count") == expected
@@ -968,6 +971,17 @@ def _drag_mouse(
     _events()
 
 
+def _assert_field_selection(
+    field: qt.QDoubleSpinBox | qt.QLineEdit, selected: bool = True
+) -> None:
+    """数値欄と文字欄で全選択または選択解除の状態を検証する。"""
+    line = field if isinstance(field, qt.QLineEdit) else field.lineEdit()
+    if selected:
+        assert line.selectedText() == line.text() != ""
+    else:
+        assert line.selectedText() == ""
+
+
 def _drag_field_range(line: qt.QLineEdit, target: qt.QWidget) -> None:
     """文字部分で縦に動き始め、別の欄の中央まで移動して解放する。"""
     offset = target.mapToGlobal(target.rect().center()) - line.mapToGlobal(
@@ -979,6 +993,7 @@ def _drag_field_range(line: qt.QLineEdit, target: qt.QWidget) -> None:
     for dy in (2, 4, 6):
         _drag_mouse(line, kind.MouseMove, dy=direction * dy)
     _drag_mouse(line, kind.MouseMove, offset.x(), offset.y())
+    _assert_field_selection(line)
     _drag_mouse(line, kind.MouseButtonRelease, offset.x(), offset.y())
 
 
@@ -994,7 +1009,61 @@ def _translation_views(
     return views
 
 
-@pytest.mark.parametrize("mode", ["value", "draft", "replace_draft"])
+def test_field_range_tracks_selection_before_release(
+    editor: ChannelBoxWidget,
+) -> None:
+    """ドラッグ中に範囲を広げて戻すと、選択した値欄だけが全選択になる。"""
+    views = _translation_views(editor)
+    line = views[0].spin_box.lineEdit()
+    kind = qt.QEvent.Type
+    start = line.mapToGlobal(line.rect().center())
+    dy = 6
+    _drag_mouse(line, kind.MouseButtonPress)
+    _drag_mouse(line, kind.MouseMove, dy=dy)
+    _assert_field_selection(line)
+    for last in (1, 2, 1):
+        target = views[last].spin_box
+        dy = target.mapToGlobal(target.rect().center()).y() - start.y()
+        _drag_mouse(line, kind.MouseMove, dy=dy)
+        for index, view in enumerate(views):
+            _assert_field_selection(view.spin_box, index <= last)
+            _assert_field_selection(view.step_spin_box, False)
+    _drag_mouse(line, kind.MouseButtonRelease, dy=dy)
+    assert editor.table_view.selected_keys() == _keys(
+        editor, "translateX", "translateY"
+    )
+    _assert_field_selection(views[1].spin_box)
+    _assert_field_selection(views[2].spin_box, False)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_field_range_skips_locked_and_clears_on_name_selection(
+    editor: ChannelBoxWidget,
+) -> None:
+    """ロック行の値欄は強調せず、属性名で選び直すと他行の強調を解除する。"""
+    cmds.setAttr("bulkReference.translateY", lock=True)
+    editor.refresh()
+    _events()
+    views = _translation_views(editor)
+    cmds.flushUndo()
+    _drag_field_range(views[0].spin_box.lineEdit(), views[2].spin_box)
+    assert editor.table_view.selected_keys() == _keys(
+        editor, "translateX", "translateY", "translateZ"
+    )
+    _assert_field_selection(views[1].spin_box, False)
+    _assert_field_selection(views[2].spin_box)
+
+    # 名前欄からの選択には値欄の文字選択を付けない
+    label = _row(editor, "translateZ").name_label
+    kind = qt.QEvent.Type
+    _drag_mouse(label, kind.MouseButtonPress)
+    _drag_mouse(label, kind.MouseButtonRelease)
+    assert editor.table_view.selected_keys() == _keys(editor, "translateZ")
+    _assert_field_selection(views[2].spin_box, False)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.mark.parametrize("mode", ["value", "cancel", "draft", "replace_draft"])
 def test_field_range_numeric_input(
     editor: ChannelBoxWidget, mode: str
 ) -> None:
@@ -1004,7 +1073,7 @@ def test_field_range_numeric_input(
     steps = [view.singleStep() for view in views]
     source = views[0].spin_box
     keys = qt.Qt.Key
-    if mode == "value":
+    if mode in ("value", "cancel"):
         line = source.findChild(qt.QLineEdit)
     else:
         editor.table_view.select_keys(_keys(editor, names[0]))
@@ -1015,21 +1084,104 @@ def test_field_range_numeric_input(
     assert isinstance(line, qt.QLineEdit)
     _drag_field_range(line, views[-1].step_spin_box)
     assert editor.table_view.selected_keys() == _keys(editor, *names)
+    for view in views[1:]:
+        _assert_field_selection(view.spin_box)
+        _assert_field_selection(view.step_spin_box, False)
     assert all(_values(name) == [0, 0] for name in names)
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
-    # 追加入力せずフォーカスを移しても元の行へ下書きを書き戻さない
+    # 確定後は更新した値を全選択し、取消・フォーカス移動では解除する
     if mode == "draft":
         editor.filter_combo.setFocus()
         _events()
     else:
         _press_focused(keys.Key_5, "5")
-        _press_focused(keys.Key_Return, "\r")
-        assert all(_values(name) == [5, 5] for name in names)
+        for view in views[1:]:
+            _assert_field_selection(view.spin_box)
+        if mode == "cancel":
+            _press_focused(keys.Key_Escape)
+        else:
+            _press_focused(keys.Key_Return, "\r")
+            _assert_numeric_focus(editor, names[0])
+            assert all(_values(name) == [5, 5] for name in names)
+    if mode in ("value", "replace_draft"):
+        assert editor.table_view.selected_keys() == _keys(editor, *names)
+        for view in views:
+            assert view.spin_box.value() == 5
+            _assert_field_selection(view.spin_box)
         cmds.undo()
         _events()
+    else:
+        for view in views[1:]:
+            _assert_field_selection(view.spin_box, False)
     assert [view.singleStep() for view in views] == steps
     assert all(_values(name) == [0, 0] for name in names)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_field_range_enter_from_bottom(editor: ChannelBoxWidget) -> None:
+    """下から選ぶ場合も、確定ごとに開始欄へ戻り全行を上書きできる。"""
+    names = ("translateX", "translateY", "translateZ")
+    views = _translation_views(editor)
+    _drag_field_range(views[-1].spin_box.lineEdit(), views[0].spin_box)
+    keys = qt.Qt.Key
+    for key, value in ((keys.Key_5, 5), (keys.Key_6, 6)):
+        _press_focused(key, str(value))
+        _press_focused(keys.Key_Return, "\r")
+        _assert_numeric_focus(editor, names[-1])
+        assert editor.table_view.selected_keys() == _keys(editor, *names)
+        for name, view in zip(names, views):
+            assert _values(name) == [value, value]
+            _assert_field_selection(view.spin_box)
+
+    # 文字選択の復元はUndoの履歴に含めない
+    cmds.undo()
+    _events()
+    assert all(_values(name) == [5, 5] for name in names)
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_field_range_arithmetic_columns(editor: ChannelBoxWidget) -> None:
+    """加減算で除いた異なる単位の強調を戻し、次の入力をTabで確定する。"""
+    first, second, third = _translation_views(editor)
+    angle = _row(editor, "rotateX").editor
+    assert isinstance(angle, FloatValueStepSpinBox)
+    _drag_field_range(first.spin_box.lineEdit(), angle.spin_box)
+    _assert_field_selection(angle.spin_box)
+    keys = qt.Qt.Key
+    _press_focused(keys.Key_Plus, "+")
+    _press_focused(keys.Key_Equal, "=")
+    _assert_field_selection(second.spin_box)
+    _assert_field_selection(angle.spin_box, False)
+    _press_focused(keys.Key_Backspace)
+    _assert_field_selection(angle.spin_box)
+    _press_focused(keys.Key_Equal, "=")
+    _press_focused(keys.Key_2, "2")
+    _assert_field_selection(angle.spin_box, False)
+    _press_focused(keys.Key_Enter, "\r", qt.Qt.KeyboardModifier.KeypadModifier)
+    _assert_numeric_focus(editor, "translateX")
+    assert _values("translateY") == [2, 2]
+    assert _values("rotateX") == [0, 0]
+    for view in (first, second, third, angle):
+        _assert_field_selection(view.spin_box)
+
+    # そのまま直接入力すると再び角度にも適用し、Tabで移動先だけを選ぶ
+    _press_focused(keys.Key_7, "7")
+    _assert_field_selection(angle.spin_box)
+    _press_focused(keys.Key_Tab, "\t")
+    _assert_numeric_focus(editor, "translateY")
+    assert editor.table_view.selected_keys() == _keys(editor, "translateY")
+    assert _values("translateX") == _values("rotateX") == [7, 7]
+    _assert_field_selection(third.spin_box, False)
+    _assert_field_selection(angle.spin_box, False)
+    cmds.undo()
+    _events()
+    assert _values("translateY") == [2, 2]
+    assert _values("rotateX") == [0, 0]
+    cmds.undo()
+    _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -1055,13 +1207,26 @@ def test_field_range_step_input(
     assert editor.table_view.selected_keys() == _keys(editor, *names)
     assert source.hasFocus()
     assert [view.singleStep() for view in views] == steps
+    slider = _row(editor, "gain").editor
+    assert isinstance(slider, FloatSliderSpinBox)
+    _assert_field_selection(slider.spin_box, False)
+    for view in views:
+        _assert_field_selection(view.step_spin_box)
+        _assert_field_selection(view.spin_box, False)
 
     keys = qt.Qt.Key
     _press_focused(keys.Key_0, "0")
     _press_focused(keys.Key_Period, ".")
     _press_focused(keys.Key_1, "1")
+    for view in views[1:]:
+        _assert_field_selection(view.step_spin_box)
     _press_focused(keys.Key_Return, "\r")
-    assert all(view.singleStep() == 0.1 for view in views)
+    assert source.hasFocus()
+    for view in views:
+        assert view.singleStep() == view.step_spin_box.value() == 0.1
+        _assert_field_selection(view.step_spin_box)
+        _assert_field_selection(view.spin_box, False)
+    _assert_field_selection(slider.spin_box, False)
     _assert_values(before)
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
@@ -1079,13 +1244,23 @@ def test_field_range_string_input(
     _events()
     cmds.flushUndo()
     source = _row(editor, "note").editor
+    other = _row(editor, "label").editor
+    number = _row(editor, "free").editor
     assert isinstance(source, StringLineEdit)
-    _drag_field_range(source, _row(editor, "label").editor)
+    assert isinstance(other, StringLineEdit)
+    assert isinstance(number, FloatValueStepSpinBox)
+    _drag_field_range(source, other)
     assert editor.table_view.selected_keys() == _keys(editor, *names)
     assert source.hasFocus() and source.selectedText() == "abc"
+    _assert_field_selection(other)
+    _assert_field_selection(number.spin_box, False)
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _press_focused(qt.Qt.Key.Key_A, "a")
+    _assert_field_selection(other)
     _press_focused(qt.Qt.Key.Key_Return, "\r")
+    assert source.hasFocus()
+    assert source.selectedText() == other.selectedText() == "a"
+    _assert_field_selection(number.spin_box, False)
     assert _values("note") == _values("label") == ["a", "a"]
     assert _values("free") == [1, 3]
     cmds.undo()
@@ -1468,6 +1643,9 @@ def test_value_drag_vertical_and_modified_press_keep_selection_gestures(
     assert editor.table_view.selected_keys() == _keys(
         editor, "translateX", "translateY", "translateZ"
     )
+    for view in _translation_views(editor):
+        _assert_field_selection(view.spin_box, False)
+        _assert_field_selection(view.step_spin_box, False)
     for modifier in (
         qt.Qt.KeyboardModifier.ControlModifier,
         qt.Qt.KeyboardModifier.ShiftModifier,

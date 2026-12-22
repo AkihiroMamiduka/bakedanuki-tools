@@ -3486,13 +3486,21 @@ def _attribute_mouse(
     _events()
 
 
+def _assert_text_selected(*fields: qt.QDoubleSpinBox) -> None:
+    """指定した各欄の表示文字がすべて選択されていることを確認する。"""
+    for field in fields:
+        line = field.lineEdit()
+        assert line.selectedText() == line.text() != ""
+
+
 def _drag_attribute_field(
     field: qt.QDoubleSpinBox,
     target: qt.QWidget,
     *,
     parent: bool = False,
+    peer: qt.QDoubleSpinBox | None = None,
 ) -> None:
-    """縦に動き始め、別の列や行で離して開始欄の選択とフォーカスを調べる。"""
+    """縦に動かし、解放の前後で開始欄と同じ列の文字選択を調べる。"""
     field.window().activateWindow()
     field.setFocus(qt.Qt.FocusReason.MouseFocusReason)
     _events()
@@ -3508,17 +3516,32 @@ def _drag_attribute_field(
             source, kind.MouseMove, 1, distance if dy > 0 else -distance
         )
     _attribute_mouse(source, kind.MouseMove, dx, dy)
+    if peer is not None:
+        _assert_text_selected(field, peer)
     _attribute_mouse(source, kind.MouseButtonRelease, dx, dy)
     assert field.hasFocus()
-    assert line.selectedText() == line.text() != ""
+    _assert_text_selected(field)
+    if peer is not None:
+        _assert_text_selected(peer)
 
 
-def _enter_selected_field(text: str) -> None:
-    """再クリックせず選択終了時のフォーカス先へ入力し、Enterで確定する。"""
+def _enter_selected_field(
+    text: str,
+    *,
+    key: qt.Qt.Key = qt.Qt.Key.Key_Return,
+    peer: qt.QDoubleSpinBox | None = None,
+) -> None:
+    """再クリックせずに入力し、Enterで対象の表示文字が再選択されるか調べる。"""
     focused = qt.QApplication.focusWidget()
-    assert isinstance(focused, qt.QWidget)
+    assert isinstance(focused, qt.QDoubleSpinBox)
     _send_attribute_text(focused, text)
-    _press(focused, qt.Qt.Key.Key_Return)
+    if peer is not None:
+        _events()
+        _assert_text_selected(peer)
+    _press(focused, key)
+    if peer is not None:
+        assert focused.hasFocus()
+        _assert_text_selected(focused, peer)
 
 
 def test_shape_field_drag_values_and_steps(
@@ -3528,9 +3551,9 @@ def test_shape_field_drag_values_and_steps(
     _select_cubes(window)
     panel = window.shape_attributes
     names = ("geoOffsetX", "geoOffsetY", "geoOffsetZ")
-    first = panel.rows[names[0]].editor
-    last = panel.rows[names[-1]].editor
+    first, middle, last = (panel.rows[n].editor for n in names)
     assert isinstance(first, FloatValueStepSpinBox)
+    assert isinstance(middle, FloatValueStepSpinBox)
     assert isinstance(last, FloatValueStepSpinBox)
     panel.ensureWidgetVisible(last)
     window.editor.set_values("hand", values={"geoOffsetX": 5})
@@ -3540,17 +3563,31 @@ def test_shape_field_drag_values_and_steps(
     cmds.flushUndo()
 
     # 文字部分からの選択だけでは値やStepを揃えない
-    _drag_attribute_field(first.spin_box, last.step_spin_box)
+    _drag_attribute_field(
+        first.spin_box, last.step_spin_box, peer=last.spin_box
+    )
+    assert not last.step_spin_box.lineEdit().hasSelectedText()
     assert panel.selection.selected_names() == names
     assert not panel.value_drag.is_active
     assert window.editor.get_values("arm", "hand", names=names) == before
     assert first.singleStep() == 0.1 and last.singleStep() == 1
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    _enter_selected_field("5")
-    for values in window.editor.get_values(
-        "arm", "hand", names=names
-    ).values():
-        assert values == dict.fromkeys(names, 5)
+
+    # 通常のEnterで確定した直後に上書きし、テンキーのEnterでも全選択に戻る
+    keys = qt.Qt.Key
+    for value, key in ((5, keys.Key_Return), (8, keys.Key_Enter)):
+        _enter_selected_field(str(value), key=key, peer=last.spin_box)
+        _assert_text_selected(middle.spin_box)
+        assert panel.selection.selected_names() == names
+        for editor in (first, middle, last):
+            assert editor.spin_box.value() == value
+        for values in window.editor.get_values(
+            "arm", "hand", names=names
+        ).values():
+            assert values == dict.fromkeys(names, value)
+    cmds.undo()
+    _events()
+    assert first.spin_box.value() == last.spin_box.value() == 5
     cmds.undo()
     _events()
     assert window.editor.get_values("arm", "hand", names=names) == before
@@ -3558,17 +3595,79 @@ def test_shape_field_drag_values_and_steps(
 
     # Step欄で入力を始め、値欄で離しても全てのStepだけが変わる
     panel.selection.clear()
-    _drag_attribute_field(first.step_spin_box, last.spin_box)
+    _drag_attribute_field(
+        first.step_spin_box, last.spin_box, peer=last.step_spin_box
+    )
+    assert not last.spin_box.lineEdit().hasSelectedText()
     assert panel.selection.selected_names() == names
     assert last.singleStep() == 1
-    _enter_selected_field("0.1")
-    for name in names:
-        editor = panel.rows[name].editor
-        assert isinstance(editor, FloatValueStepSpinBox)
-        assert editor.singleStep() == 0.1
+    for step, key in ((0.1, keys.Key_Return), (0.25, keys.Key_Enter)):
+        _enter_selected_field(str(step), key=key, peer=last.step_spin_box)
+        _assert_text_selected(middle.step_spin_box)
+        assert panel.selection.selected_names() == names
+        for editor in (first, middle, last):
+            assert editor.singleStep() == step
     assert window.editor.get_values("arm", "hand", names=names) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _assert_synced(window, "arm", "hand")
+
+
+def test_shape_field_drag_highlight_matches_input(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """ロックと単位を考慮して強調し、取消や名前欄からの選択で解除する。"""
+    _select_cubes(window)
+    window.editor.set_values("arm", values={"geoOffsetX": 2, "geoRotateX": 15})
+    cmds.setAttr("armBDMainShape.geoOffsetY", lock=True)
+    cmds.select("arm", replace=True)
+    _events()
+    panel = window.shape_attributes
+    names = ("geoOffsetX", "geoOffsetY", "geoOffsetZ", "geoRotateX")
+    first, locked, last, angle = (panel.rows[n].editor for n in names)
+    assert isinstance(first, FloatValueStepSpinBox)
+    assert isinstance(locked, FloatValueStepSpinBox)
+    assert isinstance(last, FloatValueStepSpinBox)
+    assert isinstance(angle, FloatValueStepSpinBox)
+    assert not locked.spin_box.isEnabled() and locked.step_spin_box.isEnabled()
+    panel.ensureWidgetVisible(angle)
+    cmds.flushUndo()
+
+    # 距離の入力から乗算に変わると、角度の値も対象に加わる
+    spin = first.spin_box
+    _drag_attribute_field(spin, angle.spin_box)
+    assert panel.selection.selected_names() == names
+    _assert_text_selected(last.spin_box)
+    assert not locked.spin_box.lineEdit().hasSelectedText()
+    assert not angle.spin_box.lineEdit().hasSelectedText()
+    _send_attribute_text(spin, "*=")
+    _events()
+    _assert_text_selected(last.spin_box, angle.spin_box)
+    assert not locked.spin_box.lineEdit().hasSelectedText()
+    _enter_selected_field("2", peer=last.spin_box)
+    assert spin.value() == 4
+    assert not angle.spin_box.lineEdit().hasSelectedText()
+
+    # 確定後に再び演算を入力し、Escで単位をまたぐ強調も解除する
+    cmds.flushUndo()
+    _send_attribute_text(spin, "*=")
+    _events()
+    _assert_text_selected(last.spin_box, angle.spin_box)
+    _press(spin, qt.Qt.Key.Key_Escape)
+    assert not last.spin_box.lineEdit().hasSelectedText()
+    assert not angle.spin_box.lineEdit().hasSelectedText()
+
+    # Step欄は値のロックや単位を問わず対象になる
+    _drag_attribute_field(first.step_spin_box, angle.step_spin_box)
+    _assert_text_selected(
+        locked.step_spin_box, last.step_spin_box, angle.step_spin_box
+    )
+    _click_attribute(window, names[0])
+    _click_attribute(window, names[-1], _SHIFT)
+    assert panel.selection.selected_names() == names
+    for editor in (locked, last, angle):
+        assert not editor.step_spin_box.lineEdit().hasSelectedText()
+        assert not editor.spin_box.lineEdit().hasSelectedText()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 @pytest.mark.parametrize("draft", ["9", "*=3", "0.5"])
@@ -3618,6 +3717,7 @@ def test_draw_field_drag_skips_rows_without_steps(
         "drawWidth",
     )
     assert window.shape_attributes.selection.selected_names() == ()
+    assert not transparency.spin_box.lineEdit().hasSelectedText()
     assert width.singleStep() != 8
     _enter_selected_field("0.25")
     assert width.singleStep() == 0.25
@@ -3639,7 +3739,7 @@ def test_color_field_drag_uses_slider_value(
     assert isinstance(first, FloatSliderSpinBox)
     assert isinstance(last, FloatSliderSpinBox)
     cmds.flushUndo()
-    _drag_attribute_field(first.spin_box, last.slider)
+    _drag_attribute_field(first.spin_box, last.slider, peer=last.spin_box)
     assert panel.selection.selected_names() == names
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _enter_selected_field("0.25")

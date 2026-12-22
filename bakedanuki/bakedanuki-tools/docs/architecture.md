@@ -929,6 +929,16 @@ bdChannelBoxは `ChannelTableView` で属性名と同じ行順・絞り込みを
 一時入力欄は独立して監視し、縦の選択中は未確定の文字を消して次の入力先を更新します。
 Maya本体で内部文字欄のPython参照が無効になっても入力元を判定できるよう、数値欄は親のSpinBoxで識別します。
 
+範囲選択中の文字の強調には `bd_util.ui.FieldTextSelection` を使います。
+bdCtrlShpEditorは `AttributeRowSelection` に同じ列の対象を返す関数を渡し、bdChannelBoxは
+一覧の選択行と入力列から対象を決めます。操作元だけがフォーカスを持ち、一時入力欄を開くときは
+フォーカスが移る前に監視を引き継ぎます。カーソルが同じ行にある間は範囲を作り直さず、
+演算式の入力中も選択への追加・除外があった欄だけを更新します。
+Enterで確定すると、`FieldTextSelection.committed` を受けて通常入力の対象を再判定し、
+確定後の表示文字を全選択します。bdChannelBoxの数値の一時入力欄では、入力欄からの
+範囲選択に限り、Enterで元の値欄に戻った時点で選択表示を復元します。
+文字選択には表示中の部品と取得済みの属性情報を使い、Mayaへの追加照会は行いません。
+
 属性名からの加算・乗算は従来の
 `ValueDrag` が担当します。画面上の選択だけでBindingに値を書き込まず、カラーの連動は
 カラータブからの入力時に `ShapeAttributes.color_settings()` で決定します。

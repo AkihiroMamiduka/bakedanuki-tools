@@ -643,7 +643,9 @@ class ShapeAttributes(qt.QScrollArea):
                     editor, (BoolCheckBox, BoolComboBox, EnumComboBox)
                 ):
                     targets[name] = (label, editor)
-            self.selection.set_rows(active, fields=fields)
+            self.selection.set_rows(
+                active, fields=fields, field_names=self._field_names
+            )
             # 後から取り付けた監視が名前欄の左押下の方向を先に判定する
             self.value_drag.set_rows(targets)
         if self._retyped is not None and self._retyped[0] not in active:
@@ -660,6 +662,20 @@ class ShapeAttributes(qt.QScrollArea):
         """縦選択の開始前に入力した値やStepを、新しい範囲に反映させない。"""
         self._retyped = None
         self.rows[name].discard_pending_input()
+
+    def _field_names(self, source: str, column: int) -> tuple[str, ...]:
+        """Stepは単位を問わず、値欄は入力中の演算に合う属性だけを強調する。"""
+        if column == 1:
+            return self._input_names(source)
+        editor = self.rows[source].editor
+        assert isinstance(editor, _NUMERIC_EDITORS)
+        if editor.spin_box.cleanText().lstrip().startswith(("*=", "/=")):
+            names = self.numeric_input_names(source)
+        else:
+            names = self._matching_names(source)
+        return tuple(
+            name for name in names if self.rows[name].binding.writable_count
+        )
 
     def focusNextPrevChild(self, next: bool) -> bool:
         """遅れて作成した行もグループの並びに沿ってTabで辿る。"""
@@ -777,7 +793,8 @@ class ShapeAttributes(qt.QScrollArea):
         self.edit_requested.emit(names, ArithmeticEdit(operator, operand))
 
     def _track_input(self, name: str, text: str) -> None:
-        """表示中と同じ値を明示的に入力した場合だけ、確定まで記録する。"""
+        """演算に合わせて強調範囲を更新し、同値の明示入力を確定まで記録する。"""
+        self.selection.refresh_field_selection()
         self._retyped = None
         editor = self.rows[name].editor
         if isinstance(editor, _NUMERIC_EDITORS):
