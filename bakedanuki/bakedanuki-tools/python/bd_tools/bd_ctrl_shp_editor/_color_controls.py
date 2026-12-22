@@ -62,14 +62,8 @@ class ColorControls(qt.QWidget):
         )
 
     def _select_index(self, index: int) -> None:
-        """現在と同じ色番号のクリックでも全対象へ有効化と色の適用を要求する。"""
-        self.color_chosen.emit(
-            {
-                "overrideEnabled": True,
-                "overrideRGBColors": False,
-                "overrideColor": index,
-            }
-        )
+        """現在と同じ色番号をクリックした場合も、選んだ番号を通知する。"""
+        self.color_chosen.emit({"overrideColor": index})
 
     def _open_picker(self) -> None:
         """確定までシーンへ書き込まず、Aはコントローラーごとに維持する。"""
@@ -100,13 +94,7 @@ class ColorControls(qt.QWidget):
         rgb = self._rgb
         if color.rgb() != self._color.rgb():
             rgb = color.redF(), color.greenF(), color.blueF()
-        self.color_chosen.emit(
-            {
-                "overrideEnabled": True,
-                "overrideRGBColors": True,
-                **dict(zip(RGB_NAMES, rgb)),
-            }
-        )
+        self.color_chosen.emit(dict(zip(RGB_NAMES, rgb)))
 
     def close_picker(self) -> None:
         """古いコントローラーへの操作を、新しい編集対象に持ち越さない。"""

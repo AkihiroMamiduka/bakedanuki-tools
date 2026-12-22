@@ -141,6 +141,7 @@ class _ValueDragEdit:
     panel: ShapeAttributes
     controllers: tuple[str, ...]
     attributes: tuple[str, ...]
+    refresh_names: tuple[str, ...]
     edit: ctrl_shp.ValueDragEdit | ctrl_shp.ValueScaleEdit
     increments: dict[str, int | float] | None
     step_ladder: _StepLadder | None
@@ -792,8 +793,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             panel.slider_edit.finish()
             increments = None
             step_ladder = None
+            linked = panel.color_settings(source)
             if mode == "multiply":
-                edit = self.editor.begin_scale_edit(*names, names=attributes)
+                edit = self.editor.begin_scale_edit(
+                    *names, names=attributes, linked_values=linked
+                )
                 # 倍率の範囲は全対象で共有し、感度の切り替えは操作元だけで決める
                 drag.set_factor_range(
                     minimum=edit.minimum, maximum=edit.maximum
@@ -816,14 +820,22 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     else:
                         increments = panel.drag_increments(attributes)
                 edit = self.editor.begin_value_drag_edit(
-                    *names, names=attributes
+                    *names, names=attributes, linked_values=linked
                 )
             self._warn_skipped(edit.skipped)
             if not edit.has_targets:
                 drag.cancel()
                 return
+            # ラダーの増減量は操作行だけに対応し、表示は連動する設定も更新する
+            refresh_names = (*attributes, *linked) if linked else attributes
             self._value_drag = _ValueDragEdit(
-                panel, names, attributes, edit, increments, step_ladder
+                panel,
+                names,
+                attributes,
+                refresh_names,
+                edit,
+                increments,
+                step_ladder,
             )
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             drag.cancel()
@@ -836,7 +848,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             return
         try:
             active.preview(value)
-            active.panel.refresh_values(active.attributes)
+            active.panel.refresh_values(active.refresh_names)
             if active.step_ladder is not None and self._value_drag is active:
                 active.panel.value_drag.set_applied_delta(
                     active.step_ladder.applied_delta()
@@ -865,7 +877,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             finally:
                 # 確定済みなら取消は何もしない。失敗時も復元後の実値を表示する
                 active.edit.cancel()
-                panel.refresh_values(active.attributes)
+                panel.refresh_values(active.refresh_names)
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
         finally:
@@ -891,9 +903,16 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if not isinstance(edit, MayaAttributeEdit) or edit.kind != "slider":
             session.finish()
         try:
+            # 色の入力時だけ連動する。初期化や指定行を揃える操作は対象を広げない
+            linked = (
+                None
+                if isinstance(edit, str)
+                else panel.color_settings(attributes[0])
+            )
             if isinstance(edit, dict):
-                # 色の確定では有効化・方式・色を同じ検証とUndoで処理する
-                result = self.editor.set_values(*names, values=edit)
+                result = self.editor.set_values(
+                    *names, values=edit, linked_values=linked
+                )
             elif isinstance(edit, ArithmeticEdit):
                 operand = edit.operand
                 if edit.operator == "*=":
@@ -911,7 +930,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     if edit.operator == "-=":
                         operand = -operand
                 result = calculate(
-                    *names, values=dict.fromkeys(attributes, operand)
+                    *names,
+                    values=dict.fromkeys(attributes, operand),
+                    linked_values=linked,
                 )
             elif edit == "negate":
                 result = self.editor.negate_values(*names, names=attributes)
@@ -937,9 +958,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     result = apply_values(
                         *names,
                         values={name: edit.value for name in attributes},
+                        linked_values=linked,
                     )
             self._warn_skipped(result.skipped, slider=session.is_editing)
-            panel.refresh_values(attributes)
+            panel.refresh_values(
+                (*attributes, *linked) if linked else attributes
+            )
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             session.finish()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")

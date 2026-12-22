@@ -567,14 +567,22 @@ class ShapeAttributes(qt.QScrollArea):
                 )
             )
 
+    def color_settings(self, source: str) -> dict[str, bool] | None:
+        """色の入力元に対応する上書きとモードを、演算対象とは分けて返す。"""
+        if self._category != "color":
+            return None
+        rgb = source in _RGBA
+        if not rgb and source != "overrideColor":
+            return None
+        return {"overrideEnabled": True, "overrideRGBColors": rgb}
+
     def _request_color(
         self, values: dict[str, ctrl_shp.AttributeValue]
     ) -> None:
         """パレットとピッカーでは属性行の選択に関係なく一括適用する。"""
         if not self._names or "overrideRGBColors" not in self._active_names:
             return
-        rgb = "overrideColorR" in self._active_names
-        if values["overrideRGBColors"] == rgb:
+        if values.keys() <= self._active_names:
             self.edit_requested.emit(tuple(values), values)
 
     @qt.Slot()

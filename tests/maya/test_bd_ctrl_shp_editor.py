@@ -5542,6 +5542,174 @@ def test_color_picker_closes_on_selection_change(
         assert cmds.getAttr(node + "BDMainShape.overrideColorR") == 0
 
 
+@pytest.mark.parametrize(
+    "name",
+    ("overrideColor", "overrideColorA", "overrideColorG", "overrideColorB"),
+)
+def test_color_numeric_fields_link_mode_and_undo(
+    window: CtrlShpEditorWindow, name: str
+) -> None:
+    """直接入力・上下ボタン・ホイールで、本体の色と設定だけをまとめて変える。"""
+    _select_cubes(window)
+    editor = window.editor
+    rgb = name != "overrideColor"
+    editor.set_values(
+        "arm",
+        values={
+            "overrideEnabled": True,
+            "overrideRGBColors": not rgb,
+            "overrideColor": 13,
+            "overrideColorR": 1.0,
+            "overrideColorA": 0.5,
+        },
+    )
+    editor.set_values(
+        "hand",
+        values={
+            "overrideRGBColors": rgb,
+            "overrideColor": 6,
+            "overrideColorR": 0.5,
+            "overrideColorA": 0.75,
+        },
+    )
+    _set_scalar("hand.overrideEnabled", True)
+    _set_scalar("hand.overrideColor", 13)
+    names = _color_attribute_names()
+    before = editor.get_values("arm", "hand", names=names)
+    assert not before["hand"]["overrideEnabled"]
+    cmds.flushUndo()
+
+    # タブ表示とフォーカス移動だけでは代表の親の色を引き続き表示する
+    _show_color_tab(window)
+    panel = window.color_attributes
+    field = panel.rows[name].editor
+    assert isinstance(field, (IntSliderSpinBox, FloatSliderSpinBox))
+    enabled = panel.rows["overrideEnabled"].editor
+    assert isinstance(enabled, BoolCheckBox)
+    window.activateWindow()
+    spin = field.spin_box
+    spin.setFocus()
+    _events()
+    hand = window.controller_tree.topLevelItem(1)
+    assert "親コントローラー" in hand.toolTip(0)
+    assert not enabled.isChecked()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # Aだけを変えた場合も各本体のRGBと非表示の番号をすべて照合する
+    value = 0.25 if rgb else 17
+    if name in ("overrideColorG", "overrideColorB"):
+        assert isinstance(field, FloatSliderSpinBox)
+        field.spin_box.setSingleStep(0.25)
+        if name == "overrideColorG":
+            spin.stepBy(1)
+        else:
+            _wheel(spin, 120)
+    else:
+        _type_attribute(spin, str(value))
+        _press(spin, qt.Qt.Key.Key_Return)
+    _events()
+    expected = {
+        node: {
+            **original,
+            "overrideEnabled": True,
+            "overrideRGBColors": rgb,
+            name: value,
+        }
+        for node, original in before.items()
+    }
+    assert editor.get_values("arm", "hand", names=names) == expected
+    assert enabled.isChecked() and "シェイプ" in hand.toolTip(0)
+    assert cmds.getAttr("hand.overrideEnabled")
+    assert cmds.getAttr("hand.overrideColor") == 13
+    assert not cmds.getAttr("arm.overrideEnabled")
+    cmds.undo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert not enabled.isChecked() and "親コントローラー" in hand.toolTip(0)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == expected
+    assert enabled.isChecked() and "シェイプ" in hand.toolTip(0)
+
+
+def test_color_retyping_links_only_after_valid_input(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """未編集の確定や一部で範囲外になる演算と、色番号の再入力を区別する。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values(
+        "arm", values={"overrideRGBColors": True, "overrideColor": 31}
+    )
+    editor.set_values("hand", values={"overrideColor": 6})
+    _show_color_tab(window)
+    field = window.color_attributes.rows["overrideColor"].editor
+    assert isinstance(field, IntSliderSpinBox)
+    spin = field.spin_box
+    spin.setFocus()
+    names = _color_attribute_names()
+    before = editor.get_values("arm", "hand", names=names)
+    cmds.flushUndo()
+
+    # 代表の値は範囲に収まっても、他の本体が上限を超えたら全体を変更しない
+    _press(spin, qt.Qt.Key.Key_Return)
+    _type_attribute(spin, "+=1")
+    _press(spin, qt.Qt.Key.Key_Return)
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 同じ番号の再入力は、パレットで同じ色を選び直した場合と同じ扱いにする
+    _type_attribute(spin, "6")
+    _press(spin, qt.Qt.Key.Key_Return)
+    _events()
+    for values in editor.get_values("arm", "hand", names=names).values():
+        assert values["overrideColor"] == 6
+        assert values["overrideEnabled"] and not values["overrideRGBColors"]
+    cmds.undo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.mark.parametrize("blocked", ("overrideEnabled", "overrideRGBColors"))
+def test_color_skips_incompatible_override_settings(
+    window: CtrlShpEditorWindow, blocked: str
+) -> None:
+    """必要な設定が変更不可なら本体を除外し、設定済みなら色を編集できる。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values(
+        "hand", values={"overrideRGBColors": True, "overrideEnabled": True}
+    )
+    source = "arm." + blocked
+    driven = "armBDMainShape." + blocked
+    cmds.connectAttr(source, driven)
+    cmds.setAttr("handBDMainShape." + blocked, lock=True)
+    _show_color_tab(window)
+    field = window.color_attributes.rows["overrideColorA"].editor
+    assert isinstance(field, FloatSliderSpinBox)
+    names = _color_attribute_names()
+    before = editor.get_values("arm", "hand", names=names)
+    cmds.flushUndo()
+
+    field.spin_box.setValue(0.5)
+    _events()
+    after = editor.get_values("arm", "hand", names=names)
+    assert after["arm"] == before["arm"]
+    assert cmds.isConnected(source, driven)
+    assert after["hand"] == {
+        **before["hand"],
+        "overrideEnabled": True,
+        "overrideColorA": 0.5,
+    }
+    cmds.undo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_color_index_drag_skips_locked_representative(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -5562,10 +5730,13 @@ def test_color_index_drag_skips_locked_representative(
         assert panel.colors.index_palette.current_index() == 0
         assert cmds.getAttr("armBDMainShape.overrideColor") == index
         assert cmds.getAttr("handBDMainShape.overrideColor") == 0
+        assert cmds.getAttr("armBDMainShape.overrideEnabled")
+        assert not cmds.getAttr("handBDMainShape.overrideEnabled")
     field.slider.sliderReleased.emit()
     cmds.undo()
     _events()
     assert cmds.getAttr("armBDMainShape.overrideColor") == 0
+    assert not cmds.getAttr("armBDMainShape.overrideEnabled")
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     cmds.select("hand", replace=True)
     _events()
@@ -5577,7 +5748,9 @@ def test_color_arithmetic_rounds_each_index(
 ) -> None:
     """色番号ごとに四捨五入し、除算の中間値も正しい番号で表示する。"""
     _select_cubes(window)
-    window.editor.set_values("arm", values={"overrideColor": 3})
+    window.editor.set_values(
+        "arm", values={"overrideColor": 3, "overrideRGBColors": True}
+    )
     window.editor.set_values("hand", values={"overrideColor": 13})
     _show_color_tab(window)
     panel = window.color_attributes
@@ -5596,11 +5769,13 @@ def test_color_arithmetic_rounds_each_index(
         for ctrl, expected in (("arm", arm), ("hand", hand)):
             prefix = ctrl + "BDMainShape."
             assert cmds.getAttr(prefix + "overrideColor") == expected
-            assert not cmds.getAttr(prefix + "overrideEnabled")
+            assert cmds.getAttr(prefix + "overrideEnabled")
             assert not cmds.getAttr(prefix + "overrideRGBColors")
         cmds.undo()
         _events()
         assert panel.colors.index_palette.current_index() == 13
+        assert not cmds.getAttr("armBDMainShape.overrideEnabled")
+        assert cmds.getAttr("armBDMainShape.overrideRGBColors")
 
 
 def test_color_value_drag_uses_index_step_without_step_field(
@@ -5629,9 +5804,10 @@ def test_color_value_drag_uses_index_step_without_step_field(
     _attribute_mouse(row.name_label, kind.MouseButtonRelease, -50)
     assert cmds.getAttr("armBDMainShape.overrideColor") == 30 - 5 * step
     assert panel.colors.index_palette.current_index() == 0
-    assert not cmds.getAttr("handBDMainShape.overrideEnabled")
+    assert cmds.getAttr("handBDMainShape.overrideEnabled")
     cmds.undo()
     _events()
+    assert not cmds.getAttr("handBDMainShape.overrideEnabled")
     assert cmds.getAttr("armBDMainShape.overrideColor") == 30
     assert panel.colors.index_palette.current_index() == 3
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -5679,6 +5855,45 @@ def test_color_switch_connected_representative(
     assert red.spin_box.value() == 0.125
 
 
+@pytest.mark.parametrize("button", (_LEFT, _MIDDLE))
+def test_color_drag_cancel_restores_settings(
+    window: CtrlShpEditorWindow, button: qt.Qt.MouseButton
+) -> None:
+    """属性名からの加算・乗算を取り消すと、色と各本体の設定が元に戻る。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_values("arm", values={"overrideColorB": 0.125})
+    editor.set_values(
+        "hand",
+        values={
+            "overrideEnabled": True,
+            "overrideRGBColors": True,
+            "overrideColorB": 0.25,
+        },
+    )
+    _show_color_tab(window)
+    row = window.color_attributes.rows["overrideColorB"]
+    assert isinstance(row.editor, FloatSliderSpinBox)
+    row.editor.spin_box.setSingleStep(0.125)
+    names = _color_attribute_names()
+    before = editor.get_values("arm", "hand", names=names)
+    label = row.name_label
+    kind = qt.QEvent.Type
+    dx = 10 if button == _LEFT else 150
+    cmds.flushUndo()
+
+    _attribute_mouse(label, kind.MouseButtonPress, button=button)
+    _attribute_mouse(label, kind.MouseMove, dx, button=button)
+    assert cmds.getAttr("armBDMainShape.overrideColorB") == 0.25
+    assert cmds.getAttr("armBDMainShape.overrideEnabled")
+    assert cmds.getAttr("armBDMainShape.overrideRGBColors")
+    _press(label, qt.Qt.Key.Key_Escape)
+    _attribute_mouse(label, kind.MouseButtonRelease, dx, button=button)
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.undoInfo(query=True, redoQueueEmpty=True)
+
+
 def test_color_value_drag_skips_connected_representative(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -5699,7 +5914,10 @@ def test_color_value_drag_skips_connected_representative(
     _attribute_mouse(row.name_label, kind.MouseMove, 10)
     assert row.editor.spin_box.value() == 0.5
     assert cmds.getAttr("armBDMainShape.overrideColorR") == 0.375
+    assert cmds.getAttr("armBDMainShape.overrideEnabled")
+    assert cmds.getAttr("armBDMainShape.overrideRGBColors")
     _attribute_mouse(row.name_label, kind.MouseButtonRelease, 10)
+    assert not cmds.getAttr("handBDMainShape.overrideEnabled")
     assert cmds.getAttr("handBDMainShape.overrideColorR") == 0.5
     assert cmds.isConnected(
         "arm.overrideColorR", "handBDMainShape.overrideColorR"
@@ -5707,6 +5925,8 @@ def test_color_value_drag_skips_connected_representative(
     cmds.undo()
     _events()
     assert cmds.getAttr("armBDMainShape.overrideColorR") == 0.25
+    assert not cmds.getAttr("armBDMainShape.overrideEnabled")
+    assert not cmds.getAttr("armBDMainShape.overrideRGBColors")
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -5734,9 +5954,10 @@ def test_color_multiplier_drag_rounds_from_initial_index(
         assert cmds.getAttr("armBDMainShape.overrideColor") == arm
         assert cmds.getAttr("handBDMainShape.overrideColor") == hand
     _attribute_mouse(label, kind.MouseButtonRelease, 150, button=_MIDDLE)
-    assert not cmds.getAttr("handBDMainShape.overrideEnabled")
+    assert cmds.getAttr("handBDMainShape.overrideEnabled")
     cmds.undo()
     _events()
+    assert not cmds.getAttr("handBDMainShape.overrideEnabled")
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     assert cmds.getAttr("armBDMainShape.overrideColor") == 3
     assert panel.colors.index_palette.current_index() == 13
@@ -5745,7 +5966,7 @@ def test_color_multiplier_drag_rounds_from_initial_index(
 def test_color_arithmetic_uses_unclipped_rgb(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """スライダー範囲外のRGBも実値を使い、有効状態とモードを維持する。"""
+    """スライダー範囲外のRGBも実値を使い、選択した本体をRGB表示に揃える。"""
     _select_cubes(window)
     window.editor.set_values("arm", values={"overrideColorR": 1.25})
     window.editor.set_values(
@@ -5762,14 +5983,14 @@ def test_color_arithmetic_uses_unclipped_rgb(
         prefix = ctrl + "BDMainShape."
         assert cmds.getAttr(prefix + "overrideColorR") == expected
         assert cmds.getAttr(prefix + "overrideColorA") == 0.5
-        assert not cmds.getAttr(prefix + "overrideEnabled")
-        assert cmds.getAttr(prefix + "overrideRGBColors") == (ctrl == "hand")
+        assert cmds.getAttr(prefix + "overrideEnabled")
+        assert cmds.getAttr(prefix + "overrideRGBColors")
 
 
 def test_color_rgb_drag_multiple_components(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """RGBの複数行へドラッグ入力してもモードや有効化、他の成分は維持する。"""
+    """Sliderで複数行を調整し、未選択成分を保ったままRGBを有効にする。"""
     _select_cubes(window)
     window.editor.set_values("hand", values={"overrideRGBColors": True})
     _show_color_tab(window)
@@ -5779,6 +6000,8 @@ def test_color_rgb_drag_multiple_components(
     _click_attribute(window, "overrideColorG", _CTRL)
     red = panel.rows["overrideColorR"].editor
     assert isinstance(red, FloatSliderSpinBox)
+    names = _color_attribute_names()
+    before = window.editor.get_values("arm", "hand", names=names)
     cmds.flushUndo()
     red.slider.sliderPressed.emit()
     for value in (0.25, 0.5):
@@ -5790,15 +6013,14 @@ def test_color_rgb_drag_multiple_components(
             assert cmds.getAttr(prefix + "overrideColorG") == value
             assert cmds.getAttr(prefix + "overrideColorB") == 0
             assert cmds.getAttr(prefix + "overrideColorA") == 1
-            assert not cmds.getAttr(prefix + "overrideEnabled")
-            assert cmds.getAttr(prefix + "overrideRGBColors") == (
-                node == "hand"
-            )
+            assert cmds.getAttr(prefix + "overrideEnabled")
+            assert cmds.getAttr(prefix + "overrideRGBColors")
     red.slider.sliderReleased.emit()
     assert panel.colors.swatch.text() == "#808000"
     cmds.undo()
     _events()
     assert panel.colors.swatch.text() == "#000000"
+    assert window.editor.get_values("arm", "hand", names=names) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 

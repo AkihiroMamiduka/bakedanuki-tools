@@ -110,6 +110,29 @@ assert_type(
     ctrl_shp.AttributeEditResult,
 )
 assert_type(editor.can_negate_values(group, names="geoOffsetX"), bool)
+linked = {"overrideEnabled": True, "overrideRGBColors": True}
+for operation in (
+    editor.set_values,
+    editor.add_values,
+    editor.multiply_values,
+    editor.divide_values,
+):
+    assert_type(
+        operation(group, values={"overrideColorA": 0.5}, linked_values=linked),
+        ctrl_shp.AttributeEditResult,
+    )
+assert_type(
+    editor.begin_value_drag_edit(
+        group, names="overrideColorA", linked_values=linked
+    ),
+    ctrl_shp.ValueDragEdit,
+)
+assert_type(
+    editor.begin_scale_edit(
+        group, names="overrideColorA", linked_values=linked
+    ),
+    ctrl_shp.ValueScaleEdit,
+)
 drag_edit = editor.begin_value_drag_edit(group, names=("geoScaleX", "size"))
 assert_type(drag_edit, ctrl_shp.ValueDragEdit)
 assert_type(

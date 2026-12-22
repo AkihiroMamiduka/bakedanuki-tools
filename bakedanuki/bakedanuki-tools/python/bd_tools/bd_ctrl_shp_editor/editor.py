@@ -592,63 +592,105 @@ class Editor:
         self,
         *items: str | Group,
         values: Mapping[str, ctrl_shp.AttributeValue],
+        linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
     ) -> ctrl_shp.AttributeEditResult:
         """登録名やグループを指定して通常版Cubeの属性を指定値に揃える。
 
         `values`に末端属性名と値を指定する。重複と欠損を除き、ロックや入力接続などの
         除外理由は結果の`skipped`から取得できる。編集可能な項目のうち
         1件でも範囲外なら全体を中止する。変更分は1回のUndoで戻せる。
+        `linked_values`は編集可能な本体に同時に設定する別の属性と絶対値。
+        この値に揃えられない本体は除外する。省略時は指定した属性だけを変更する。
         """
-        return ctrl_shp.set_values(*self._target_nodes(items), values=values)
+        return ctrl_shp.set_values(
+            *self._target_nodes(items),
+            values=values,
+            linked_values=linked_values,
+        )
 
     def add_values(
-        self, *items: str | Group, values: Mapping[str, int | float]
+        self,
+        *items: str | Group,
+        values: Mapping[str, int | float],
+        linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
     ) -> ctrl_shp.AttributeEditResult:
-        """各本体の現在値に、末端属性ごとに指定した数値を加算する。"""
-        return ctrl_shp.add_values(*self._target_nodes(items), values=values)
+        """各本体に指定量を加算し、`linked_values`は絶対値で設定する。"""
+        return ctrl_shp.add_values(
+            *self._target_nodes(items),
+            values=values,
+            linked_values=linked_values,
+        )
 
     def multiply_values(
-        self, *items: str | Group, values: Mapping[str, int | float]
+        self,
+        *items: str | Group,
+        values: Mapping[str, int | float],
+        linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
     ) -> ctrl_shp.AttributeEditResult:
         """各本体の現在値に、末端属性ごとに指定した倍率を掛ける。
 
         0倍と負の倍率も指定できる。編集可能な項目で結果が1件でも範囲外なら
         全体を中止する。整数属性の中間値は0から遠い方の整数に丸める。
+        `linked_values`には倍率を掛けず、絶対値で設定する。
         """
         return ctrl_shp.multiply_values(
-            *self._target_nodes(items), values=values
+            *self._target_nodes(items),
+            values=values,
+            linked_values=linked_values,
         )
 
     def begin_value_drag_edit(
-        self, *items: str | Group, names: Iterable[str]
+        self,
+        *items: str | Group,
+        names: Iterable[str],
+        linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
     ) -> ctrl_shp.ValueDragEdit:
         """登録先の開始値を控え、段数や真偽値を仮反映する操作を作る。
 
         数値は `preview_steps()` に各属性の1段分の増分を渡し、列挙は段数だけを
         渡す。真偽値は `preview_bool(None)` で対象ごとの開始値に戻せる。
+        `linked_values`は値が変化している間だけ、指定した絶対値を仮反映する。
         最後に `commit()` で差分を確定するか、`cancel()` で復元する。
         """
-        return ctrl_shp.ValueDragEdit(*self._target_nodes(items), names=names)
+        return ctrl_shp.ValueDragEdit(
+            *self._target_nodes(items),
+            names=names,
+            linked_values=linked_values,
+        )
 
     def begin_scale_edit(
-        self, *items: str | Group, names: Iterable[str]
+        self,
+        *items: str | Group,
+        names: Iterable[str],
+        linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
     ) -> ctrl_shp.ValueScaleEdit:
         """登録先の開始値を控え、正の倍率で数値属性を仮反映する操作を作る。
 
         `preview()` で倍率を変え、`commit()` で最終値だけを1回のUndoに
         まとめる。確定しない場合は必ず `cancel()` で開始値に戻す。
+        `linked_values`は倍率に含めず、値が変化している間だけ仮反映する。
         """
-        return ctrl_shp.ValueScaleEdit(*self._target_nodes(items), names=names)
+        return ctrl_shp.ValueScaleEdit(
+            *self._target_nodes(items),
+            names=names,
+            linked_values=linked_values,
+        )
 
     def divide_values(
-        self, *items: str | Group, values: Mapping[str, int | float]
+        self,
+        *items: str | Group,
+        values: Mapping[str, int | float],
+        linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
     ) -> ctrl_shp.AttributeEditResult:
         """各本体の現在値を末端属性ごとの除数で割り、整数の商を四捨五入する。
 
         編集可能な属性の除数が0なら全体を中止し、`ZeroDivisionError`を送出する。
+        `linked_values`は除算せず、絶対値で設定する。
         """
         return ctrl_shp.divide_values(
-            *self._target_nodes(items), values=values
+            *self._target_nodes(items),
+            values=values,
+            linked_values=linked_values,
         )
 
     def can_negate_values(

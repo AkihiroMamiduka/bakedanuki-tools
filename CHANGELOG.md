@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[カラータブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-5-色の編集と同時に上書きを有効化)
+  で、色番号やRGBAを数値欄、Slider、属性名のドラッグで編集すると、シェイプの上書きがONになり、
+  番号ならインデックスカラー、Aを含む各成分ならRGBカラーに切り替わります。色と設定は一緒にUndoできます。
+  パレット・ピッカーを含め、必要な設定を変更できない本体は除外します。
+  `linked_values` に対応した `bakedanuki-util` に更新してください。既存のスクリプト、設定、シーンの移行は不要です。
 - `bdCtrlShpEditor` と `bdChannelBox` の「設定」にある「未フォーカス時のホイール編集」を
   [共通設定とツール個別設定](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-12-属性編集uiの調整)
   に変更しました。初期状態は共通OFF・個別は「共通設定を使用」です。以前のON／OFFは引き継ぎません。
