@@ -2346,6 +2346,45 @@ def test_shape_attributes_layout_and_axis_edits(
     _assert_synced(window, "arm", "hand")
 
 
+def test_tab_follows_group_order_after_expanding_offset(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """遅れて生成するOffsetの前後でも、Tabで各区画の値欄だけを往復する。"""
+    panel = window.shape_attributes
+    panel.groups["Offset"].set_expanded(False)
+    _select_cubes(window)
+    window.activateWindow()
+    swap = panel.rows["axisSwap"].editor
+    scale = panel.rows["scale1P2"].editor
+    assert isinstance(scale, FloatValueStepSpinBox)
+    swap.setFocus()
+    _events()
+    _press(swap, qt.Qt.Key.Key_Tab)
+    assert scale.spin_box.hasFocus()
+
+    # 後から現れた値欄と、直前のBool欄を逆順でも辿る
+    panel.groups["Offset"].set_expanded(True)
+    _events()
+    offset = _offset_editor(window)
+    swap.setFocus()
+    _press(swap, qt.Qt.Key.Key_Tab)
+    assert offset.spin_box.hasFocus()
+    _press(offset.spin_box, qt.Qt.Key.Key_Backtab, _SHIFT)
+    assert swap.hasFocus()
+
+    # Step欄を経由せず連続入力し、移動ごとに両コントローラーへ反映する
+    second = panel.rows["offset1N"].editor
+    assert isinstance(second, FloatValueStepSpinBox)
+    step = offset.singleStep()
+    offset.spin_box.setFocus()
+    offset.spin_box.lineEdit().setText("2.5")
+    _press(offset.spin_box, qt.Qt.Key.Key_Tab)
+    assert second.spin_box.hasFocus()
+    assert offset.singleStep() == step
+    for shape in ("armBDMainShape", "handBDMainShape"):
+        assert cmds.getAttr(shape + ".offset1P") == 2.5
+
+
 def test_shape_attributes_offset_step_and_absolute_edit(
     window: CtrlShpEditorWindow,
 ) -> None:

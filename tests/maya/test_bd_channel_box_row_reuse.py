@@ -16,6 +16,7 @@ from bd_util.ui import (
     StringLineEdit,
     qt,
 )
+from bd_tools.bd_channel_box import config
 from bd_tools.bd_channel_box.widget import (
     AttributeRowWidget,
     AttributeStateRowWidget,
@@ -87,6 +88,40 @@ def editor(qt_application: qt.QApplication) -> Iterator[ChannelBoxWidget]:
         _events()
         cmds.autoKeyframe(state=auto_key)
         cast(Callable[..., str], cmds.file)(new=True, force=True)
+
+
+def test_tab_uses_display_order_of_reused_fields(
+    editor: ChannelBoxWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """作成順と異なる表示順でBool・Slider横の値・Enum・文字欄を往復する。"""
+    names = ("visibility", "gain", "mode", "note")
+    rows = [_row(editor, name) for name in names]
+    monkeypatch.setattr(config, "ATTRIBUTE_PRIORITY_PATHS", names)
+    editor.refresh()
+    editor.activateWindow()
+    _events()
+    assert list(editor.row_widgets[:4]) == rows
+    toggle, slider, mode, text = (row.editor for row in rows)
+    assert isinstance(slider, FloatSliderSpinBox)
+    fields = (toggle, slider.spin_box, mode, text)
+    toggle.setFocus()
+    _events()
+
+    # 既存の値欄をそのまま使い、テーブル上で隣り合う欄へ移動する
+    keys = qt.Qt.Key
+    modifiers = qt.Qt.KeyboardModifier
+    for order, key, flags in (
+        (fields, keys.Key_Tab, modifiers.NoModifier),
+        (fields[::-1], keys.Key_Backtab, modifiers.ShiftModifier),
+    ):
+        for current, target in zip(order, order[1:]):
+            assert current.hasFocus()
+            qt.QApplication.sendEvent(
+                current,
+                qt.QtGui.QKeyEvent(qt.QEvent.Type.KeyPress, key, flags),
+            )
+            _events()
+            assert target.hasFocus()
 
 
 def test_selection_reuses_views_with_new_bindings(

@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` と `bdChannelBox` の値編集で、[TabとShift＋Tab](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-6-1-tabで主入力欄を移動)
+  が表示順に各行の主入力欄を移動します。Step欄とSlider本体はクリックで操作できます。
+  `MayaAttributeRow.focus_adjacent()` に対応した `bakedanuki-util` に更新してください。
+  既存の設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` の[カラータブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-5-色の編集と同時に上書きを有効化)
   で、色番号やRGBAを数値欄、Slider、属性名のドラッグで編集すると、シェイプの上書きがONになり、
   番号ならインデックスカラー、Aを含む各成分ならRGBカラーに切り替わります。色と設定は一緒にUndoできます。

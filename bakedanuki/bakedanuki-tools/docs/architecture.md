@@ -911,6 +911,12 @@ Editorの `QHBoxLayout` では左側だけに伸縮分を割り当て、リス�
 入力欄へ送ります。閉じるときは `wheel_menu.dispose()` で接続を解除します。
 旧ホイール設定の `QAction` は `UiStateManager` に登録せず、Stepなどの個人設定は保持します。
 
+工程4-12-6-1では、`ShapeAttributes` と `ChannelTableView` が `focusNextPrevChild()` から
+表示順の行を `MayaAttributeRow.focus_adjacent()` に渡します。折りたたみや絞り込みの後も
+非表示・無効な入力を除外し、戻り値の欄までスクロールします。Qtの生成順による移動では、
+後から生成した行や並べ替えて再利用した行が表示順に並ばず、Maya本体でBool欄を飛ばすためです。
+移動先がない場合と一時的な一括入力欄・表示ロックモードでは親の処理を使用します。
+
 入力欄は縦の範囲選択と横の文字選択を区別します。属性名からの加算・乗算は従来の
 `ValueDrag` が担当します。画面上の選択だけでBindingに値を書き込まず、カラーの連動は
 カラータブからの入力時に `ShapeAttributes.color_settings()` で決定します。

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from math import isfinite
 from typing import Protocol, cast
 
+from bd_util.maya.ui import MayaAttributeRow
 from bd_util.ui import apply_standard_control_style, parse_arithmetic, qt
 
 __all__ = ["ChannelTableView", "TableRow"]
@@ -453,10 +454,23 @@ class ChannelTableView(qt.QTableView):
                     self._set_current(index)
                     return
 
+    def focusNextPrevChild(self, next: bool) -> bool:
+        """再利用した入力欄も現在の表の順に移動し、対象行を表示する。"""
+        rows = (
+            row.widget
+            for row in self.rows
+            if isinstance(row.widget, MayaAttributeRow)
+        )
+        target = MayaAttributeRow.focus_adjacent(rows, forward=next)
+        if target is None:
+            return super().focusNextPrevChild(next)
+        self.ensureWidgetVisible(target)
+        return True
+
     def ensureWidgetVisible(
         self, widget: qt.QWidget, xmargin: int = 50, ymargin: int = 50
     ) -> None:
-        """既存の操作確認コードから、部品を含む属性行へスクロールする。"""
+        """フォーカスの移動先など、指定部品を含む属性行へスクロールする。"""
         del xmargin, ymargin
         for index, row in enumerate(self.rows):
             if widget is row.widget or row.widget.isAncestorOf(widget):

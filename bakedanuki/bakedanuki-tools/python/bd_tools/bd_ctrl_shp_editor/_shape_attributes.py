@@ -647,6 +647,16 @@ class ShapeAttributes(qt.QScrollArea):
             if row.isHidden() != (name in hidden):
                 row.setVisible(name not in hidden)
 
+    def focusNextPrevChild(self, next: bool) -> bool:
+        """遅れて作成した行もグループの並びに沿ってTabで辿る。"""
+        target = MayaAttributeRow.focus_adjacent(
+            self.rows.values(), forward=next
+        )
+        if target is None:
+            return super().focusNextPrevChild(next)
+        self.ensureWidgetVisible(target)
+        return True
+
     def finish_drag_rows(self) -> None:
         """仮反映中に入れ替わった行を、確定または復元した状態で登録し直す。"""
         if self._drag_rows_pending:
