@@ -179,7 +179,15 @@ def _active_ladder(
     popup = field.window().findChild(ValueLadder)
     assert isinstance(popup, ValueLadder)
     info = popup.info
-    assert popup.isVisible() and info.isVisible()
+
+    def check_info(dx: int, dy: int) -> None:
+        """加算・乗算とも情報窓の上辺中央がカーソルの真下にあるか調べる。"""
+        assert popup.isVisible() and info.isVisible()
+        rect = info.geometry()
+        assert abs(rect.center().x() - (origin.x() + dx)) <= 1
+        assert rect.top() == origin.y() + dy + 14
+
+    check_info(start, 0)
     send(kind.MouseButtonRelease, start)
     assert not popup.isVisible() and not info.isVisible()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -187,10 +195,12 @@ def _active_ladder(
     # 1段上げてから加算または乗算し、ボタンを離さずに終了処理へ進む
     send(kind.MouseButtonPress, 0)
     send(kind.MouseMove, start)
-    assert popup.isVisible() and info.isVisible()
     dy = -popup.row_rect(0).height()
+    dx = start + (150 if multiply else 10)
     send(kind.MouseMove, start, dy)
-    send(kind.MouseMove, start + (150 if multiply else 10), dy)
+    check_info(start, dy)
+    send(kind.MouseMove, dx, dy)
+    check_info(dx, dy)
     expected = before * 10 if multiply else before + 10 * step
     assert before != expected and isclose(cmds.getAttr(plug), expected)
     assert field.singleStep() == step

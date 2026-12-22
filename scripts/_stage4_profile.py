@@ -316,7 +316,13 @@ def _watch_drag(watch: Callable[..., None]) -> None:
     if hasattr(ui, "ValueLadder"):
         watch(ui.ValueLadder, "display", "move", "show")
     if hasattr(ui, "ValueDragInfo"):
-        watch(ui.ValueDragInfo, "display_beside", "move", "show")
+        # 工程4-11との比較では当時の左右配置の処理を測る
+        display = (
+            "display_beside"
+            if hasattr(ui.ValueDragInfo, "display_beside")
+            else "display"
+        )
+        watch(ui.ValueDragInfo, display, "move", "show")
 
 
 def _watch_query(watch: Callable[..., None]) -> None:

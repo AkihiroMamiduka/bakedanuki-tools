@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` と `bdChannelBox` のドラッグ中、[現在値と変化量の情報窓](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-78-ラダーと現在値の表示)が
+  カーソルの下に追従し、桁数に合わせて伸縮します。ラダーと情報窓の背景は不透明度75%にし、
+  重なったときは情報窓を手前に表示します。工程4-12-8対応の `bakedanuki-util` に更新してください。
+  設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` と `bdChannelBox` の[ラダー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)を
   属性名の左に固定し、カーソルの高さを赤い横線で示します。標準の段高は72論理px、
   最初の切り替えは36論理px、戻りの遊びは6論理pxです。工程4-12-7対応の
@@ -352,7 +356,7 @@
   工程4-11-6以降の `bakedanuki-util` が必要です。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` のStep欄がある数値行で、属性名を中ボタンでドラッグしながら
   [×2・×10・×100の感度を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#中ドラッグの乗算)。
-  カーソルの左に代表の現在値と、全対象に適用した倍率を表示します。
+  情報窓に代表の現在値と、全対象に適用した倍率を表示します。
   工程4-11-5以降の `bakedanuki-util` が必要です。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` のStep欄がある数値行で、属性名を左ボタンで横にドラッグした後、
   上下に動かすと[一時的に刻み幅を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)。

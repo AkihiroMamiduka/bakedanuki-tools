@@ -86,6 +86,11 @@ def test_editor_drag_profile() -> None:
         }
         for label, calls in expected.items():
             assert parts[label]["calls"] == [calls] * 3, (name, label)
+        # ラダーを更新するごとに、対応する情報窓の処理も一度だけ測る
+        assert (
+            parts["ValueDragInfo.display"]["calls"]
+            == parts["ValueLadder.display"]["calls"]
+        )
 
 
 def test_editor_drag_profile_restores_methods_on_error() -> None:
