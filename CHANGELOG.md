@@ -322,6 +322,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor` のカラータブから、ビューポートの[選択項目のハイライト](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-5-1-ビューポートの選択項目のハイライト切替)
+  を切り替えられるようにしました。アクティブビューだけの切替と、非表示を含む全ビューへのON／OFFに対応します。
+  `bd_util.maya.ui.add_selection_highlighting_menu()` を含む `bakedanuki-util` に更新してください。
+  設定やシーンの移行は不要です。
 - `bdChannelBox` の値編集モードで、Step欄がある数値行の属性名からドラッグ中に
   [上下移動で加算の刻み幅と乗算の感度を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/help/tool/bd-channel-box/index.md#属性名をドラッグして値を変える)。
   `ChannelBoxController` に `value_drag_step_keys()` と `preview_value_drag_deltas()` を追加しました。

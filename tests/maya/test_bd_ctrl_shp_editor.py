@@ -5042,6 +5042,105 @@ def _color_attribute_names() -> tuple[str, ...]:
     )
 
 
+def _open_highlight_menu(widget: qt.QWidget) -> qt.QMenu:
+    """子ウィジェットからの右クリックで開いたメニューを取得する。"""
+    point = widget.rect().center()
+    event = qt.QtGui.QContextMenuEvent(
+        qt.QtGui.QContextMenuEvent.Reason.Mouse,
+        point,
+        widget.mapToGlobal(point),
+    )
+    qt.QApplication.sendEvent(widget, event)
+    _events()
+    menu = qt.QApplication.activePopupWidget()
+    assert isinstance(menu, qt.QMenu)
+    return menu
+
+
+def _assert_highlight_section(menu: qt.QMenu) -> None:
+    """最後のセクションがビューの個別切り替えと一括指定を持つことを調べる。"""
+    section, active, views = menu.actions()[-3:]
+    assert section.text() == "選択項目のハイライト"
+    assert active.text().startswith("アクティブビュー")
+    assert active.isCheckable()
+    assert views.text() == "全てのビュー"
+    submenu = views.menu()
+    assert isinstance(submenu, qt.QMenu)
+    assert [item.text() for item in submenu.actions()] == ["ON", "OFF"]
+
+
+def test_color_highlight_menu_on_rows_and_header(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """カラータブだけで、属性行とグループ見出しの既存操作の後に追加する。"""
+    _select_cubes(window)
+    for panel, name, group in (
+        (window.shape_attributes, "offset1P", "Axis"),
+        (window.draw_attributes, "drawWidth", "Draw"),
+    ):
+        if panel is window.draw_attributes:
+            _show_draw_tab(window)
+        for menu in (
+            panel.create_row_menu(name),
+            panel.groups[group].create_context_menu(),
+        ):
+            assert "選択項目のハイライト" not in [
+                item.text() for item in menu.actions()
+            ]
+
+    _show_color_tab(window)
+    panel = window.color_attributes
+    row = panel.rows["overrideColor"]
+    assert isinstance(row.editor, IntSliderSpinBox)
+    text = row.editor.spin_box.findChild(qt.QLineEdit)
+    assert isinstance(text, qt.QLineEdit)
+    for widget in (row.name_label, text, row.editor.slider):
+        menu = _open_highlight_menu(widget)
+        assert menu.actions()[-4].text() == "Step設定"
+        _assert_highlight_section(menu)
+        menu.close()
+        _events()
+        assert not qt.isValid(menu)
+
+    header = panel.groups["DrawOverride"]
+    header.set_expanded(False)
+    menu = header.create_context_menu()
+    assert menu.actions()[-4].text() == "初期値に戻す"
+    _assert_highlight_section(menu)
+
+
+@pytest.mark.parametrize("rgb", [False, True])
+def test_color_highlight_menu_on_swatches(
+    window: CtrlShpEditorWindow, rgb: bool
+) -> None:
+    """パレットとRGB見本はハイライトだけを表示し、色・選択・履歴を保つ。"""
+    _select_cubes(window)
+    if rgb:
+        _set_scalar("handBDMainShape.overrideRGBColors", True)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    colors = panel.colors
+    assert colors is not None
+    _click_attribute(window, "overrideEnabled")
+    names = _color_attribute_names()
+    before = window.editor.get_values("arm", "hand", names=names)
+    cmds.flushUndo()
+
+    widget = colors.swatch if rgb else colors.index_palette.button(13)
+    menu = _open_highlight_menu(widget)
+    assert len(menu.actions()) == 3
+    _assert_highlight_section(menu)
+    assert colors.findChild(qt.QtWidgets.QColorDialog) is None
+    assert panel.selection.selected_names() == ("overrideEnabled",)
+    _assert_synced(window, "arm", "hand")
+    assert window.editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 右クリックで開いたメニューは他の属性メニューと同様にタブ移動で破棄する
+    _show_draw_tab(window)
+    assert not qt.isValid(menu)
+
+
 def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     """色指定の7項目で、モードに合う入力欄と色見本だけを表示する。"""
     _select_cubes(window)

@@ -22,6 +22,7 @@ from bd_util.maya.ui import (
     MayaEnumPlugsBinding,
     MayaFloatPlugsBinding,
     MayaIntPlugsBinding,
+    add_selection_highlighting_menu,
     maya_standard_control_height,
     resolve_bool_plug,
     resolve_enum_plug,
@@ -147,7 +148,7 @@ def _binding(
 
 
 class _ShapeGroup(CollapsibleGroup):
-    """共通の一括開閉に、このグループだけの属性初期化を加える。"""
+    """共通の一括開閉に、グループごとの操作を加える。"""
 
     def __init__(
         self,
@@ -162,7 +163,7 @@ class _ShapeGroup(CollapsibleGroup):
         self._extend_menu = extend_menu
 
     def create_context_menu(self) -> qt.QMenu:
-        """親クラスの展開メニューを残し、末尾に初期化を追加する。"""
+        """親クラスの展開メニューを残し、末尾に各グループの項目を追加する。"""
         menu = super().create_context_menu()
         self._extend_menu(menu)
         return menu
@@ -224,7 +225,7 @@ class ShapeAttributes(qt.QScrollArea):
             box = _ShapeGroup(
                 _GROUP_TITLES.get(group.name, group.name),
                 page,
-                partial(self._add_group_reset, group.name),
+                partial(self._extend_group_menu, group.name),
             )
             box.toggle_action.toggled.connect(self._sync_visible_rows)
             layout.addWidget(box)
@@ -450,6 +451,14 @@ class ShapeAttributes(qt.QScrollArea):
                         self.groups[group].content_widget
                     )
                     self.colors.color_chosen.connect(self._request_color)
+                    # 各色ボタンの右クリックも色見本全体で受け取る
+                    use_row_context_menu(self.colors)
+                    self.colors.setContextMenuPolicy(
+                        qt.Qt.ContextMenuPolicy.CustomContextMenu
+                    )
+                    self.colors.customContextMenuRequested.connect(
+                        self._show_color_menu
+                    )
                     layout.insertWidget(positions[group], self.colors)
                 positions[group] += 1
         if self.colors is not None:
@@ -854,8 +863,8 @@ class ShapeAttributes(qt.QScrollArea):
         action.triggered.connect(trigger)
         cast(Callable[[qt.QAction], None], getattr(menu, "addAction"))(action)
 
-    def _add_group_reset(self, group: str, menu: qt.QMenu) -> None:
-        """属性行の選択にかかわらず、指定グループだけを一括初期化する。"""
+    def _extend_group_menu(self, group: str, menu: qt.QMenu) -> None:
+        """グループ全体の初期化と、カラータブでのハイライト操作を追加する。"""
         self._close_menu()
         self._menu = menu
         names = tuple(
@@ -869,6 +878,8 @@ class ShapeAttributes(qt.QScrollArea):
             "初期値に戻す",
             partial(self.edit_requested.emit, names, "reset"),
         )
+        if self._category == "color":
+            add_selection_highlighting_menu(menu)
 
     def create_row_menu(self, name: str) -> qt.QMenu:
         """右クリックした行を含む選択に対する属性操作とStep設定を作る。"""
@@ -917,7 +928,23 @@ class ShapeAttributes(qt.QScrollArea):
             self.step_profile.clear,
             enabled=bool(saved),
         )
+        if self._category == "color":
+            add_selection_highlighting_menu(menu)
         return menu
+
+    def _show_color_menu(self, position: qt.QPoint) -> None:
+        """色見本では属性行の選択を保ち、ビューの操作だけを表示する。"""
+        if (
+            self.colors is None
+            or "overrideRGBColors" not in self._active_names
+        ):
+            return
+        self._close_menu()
+        menu = qt.QMenu(self)
+        self._menu = menu
+        add_selection_highlighting_menu(menu)
+        menu.setAttribute(qt.Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(self.colors.mapToGlobal(position))
 
     def _show_row_menu(self, name: str, position: qt.QPoint) -> None:
         """入力欄からの右クリックも属性名と同じメニューにまとめる。"""
