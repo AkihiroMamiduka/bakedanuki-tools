@@ -62,8 +62,9 @@ def _compare(
     )
 
 
-def test_compare_ladders(tmp_path: Path) -> None:
-    """両ツールの5区間を揃え、段変更の欠測や導入前後の逆転を拒否する。"""
+@pytest.mark.parametrize("dy", [-24, -72])
+def test_compare_ladders(tmp_path: Path, dy: int) -> None:
+    """新旧の段高で記録した移動量を表示し、欠測や導入前後の逆転を拒否する。"""
     measurements = {
         f"{button}_{phase}_{count}": {"ms": [1], "median_ms": 1}
         for button in ("left", "middle")
@@ -73,7 +74,9 @@ def test_compare_ladders(tmp_path: Path) -> None:
     before = _result(
         1,
         ladder="before",
-        conditions=dict(_CONDITIONS, scenario="4-11-7", samples=1),
+        conditions=dict(
+            _CONDITIONS, scenario="4-11-7", samples=1, drag_path={"dy": dy}
+        ),
         bdCtrlShpEditor=measurements,
         bdChannelBox=measurements,
     )
@@ -81,6 +84,7 @@ def test_compare_ladders(tmp_path: Path) -> None:
     result = _compare(tmp_path, before, after)
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("middle_shifted_1000") == 2
+    assert f"vertical=上へ{-dy}px" in result.stdout
     assert "導入前、導入後" in _compare(tmp_path, after, before).stderr
 
     del measurements["left_vertical_100"]

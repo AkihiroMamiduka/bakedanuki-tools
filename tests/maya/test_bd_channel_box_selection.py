@@ -472,6 +472,7 @@ def _start_ladder(
     popup = editor.findChild(ValueLadder)
     assert isinstance(popup, ValueLadder)
     assert popup.isVisible() and popup.info.isVisible()
+    assert popup.geometry().right() < label.mapToGlobal(qt.QPoint()).x()
     return popup
 
 
@@ -1420,9 +1421,11 @@ def test_value_drag_ladder_preserves_each_step_and_selection(
     assert popup.info.current_text == "1 cm"
 
     # 上へ1段で両方のStepを10倍にし、戻したときには値を保つ
+    placement = popup.geometry()
     height = popup.row_rect(0).height()
     _drag_mouse(label, kind.MouseMove, 6, -height)
     _drag_mouse(label, kind.MouseMove, 16, -height)
+    assert popup.geometry() == placement
     assert (x.spin_box.value(), y.spin_box.value()) == (10, 11)
     _drag_mouse(label, kind.MouseMove, 16)
     assert popup.info.current_text == "11 cm"
@@ -2010,10 +2013,12 @@ def test_layer_input_uses_native_key_target_and_one_undo(
             kind = qt.QEvent.Type
             popup = _start_ladder(editor, label, button=middle)
             assert popup.texts == ("×100", "×10", "×2")
+            placement = popup.geometry()
             dy = -popup.row_rect(0).height()
             _drag_mouse(label, kind.MouseMove, 0, dy, button=middle)
             assert popup.info.result_text == "×1.000"
             _drag_mouse(label, kind.MouseMove, 150, dy, button=middle)
+            assert popup.geometry() == placement
             assert popup.info.result_text == f"×{10 / original:.3f}"
             assert isclose(cmds.getAttr("multiA.gain"), 10)
             assert isclose(cmds.getAttr("multiB.translateX"), 90 / original)

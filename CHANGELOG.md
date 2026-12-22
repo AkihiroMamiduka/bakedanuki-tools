@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` と `bdChannelBox` の[ラダー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)を
+  属性名の左に固定し、カーソルの高さを赤い横線で示します。標準の段高は72論理px、
+  最初の切り替えは36論理px、戻りの遊びは6論理pxです。工程4-12-7対応の
+  `bakedanuki-util` に更新してください。Stepの設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` と `bdChannelBox` の値編集で、数値の値欄・Step欄から
   [縦にドラッグして行を選び](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-12-属性編集uiの調整)、
   そのまま押し始めた欄に入力できます。ドラッグ中から同じ列の編集対象の文字を全選択し、
@@ -352,7 +356,7 @@
   工程4-11-5以降の `bakedanuki-util` が必要です。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` のStep欄がある数値行で、属性名を左ボタンで横にドラッグした後、
   上下に動かすと[一時的に刻み幅を切り替えられるようにしました](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-11-ドラッグ編集中のstepと感度の切り替え)。
-  カーソルの左に代表の現在値と増減量、右にStepの候補を表示します。
+  情報窓に代表の現在値と増減量、ラダーにStepの候補を表示します。
   工程4-11-4以降の `bakedanuki-util` と組み合わせてください。起動中のMayaでは
   `bd_tools.reload_package(reload_util=True)` で反映できます。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor`の`Editor.controller_query()`を追加しました。同じ表示更新で

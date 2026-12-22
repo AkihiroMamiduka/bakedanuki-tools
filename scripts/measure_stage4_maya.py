@@ -432,11 +432,17 @@ def _run(settings, result, meter):
     cmds.currentUnit(linear="cm", angle="deg")
     ladder = settings["ladder"]
     if ladder:
+        from _stage4_drag import LADDER_DY
+
         result["ladder"] = ladder
         conditions.update(
             scenario="4-11-7",
             drag_origin="screen_center",
-            drag_path={"left": [6, 16, 26], "middle": [150, 300], "dy": -24},
+            drag_path={
+                "left": [6, 16, 26],
+                "middle": [150, 300],
+                "dy": LADDER_DY,
+            },
         )
     if not standalone:
         from maya import utils

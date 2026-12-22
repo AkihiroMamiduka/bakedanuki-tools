@@ -3771,6 +3771,7 @@ def _start_ladder(
     popup = window.findChild(ValueLadder)
     assert isinstance(popup, ValueLadder)
     assert popup.isVisible() and popup.info.isVisible()
+    assert popup.geometry().right() < label.mapToGlobal(qt.QPoint()).x()
     return popup
 
 
@@ -3925,12 +3926,14 @@ def test_shape_value_drag_ladder_across_steps(
     popup = _start_ladder(window, label)
     assert popup.texts[3] == "1"
     assert popup.info.current_text == "100 cm"
+    placement = popup.geometry()
     height = popup.row_rect(0).height()
     _attribute_mouse(label, kind.MouseMove, 30)
     assert y.spin_box.value() == 103
     _attribute_mouse(label, kind.MouseMove, 30, height)
     assert y.spin_box.value() == 103
     _attribute_mouse(label, kind.MouseMove, 50, height)
+    assert popup.geometry() == placement
     assert (x.spin_box.value(), y.spin_box.value()) == (1.6, 103.2)
     _attribute_mouse(label, kind.MouseMove, 50, -height)
     assert popup.info.current_text == "103.2 cm"
@@ -4165,6 +4168,7 @@ def test_shape_multiplier_drag_from_each_value_is_one_undo(
     assert popup.texts == ("×100", "×10", "×2")
     assert popup.info.current_text == "-45 deg"
     assert popup.info.result_text == "×1.000"
+    placement = popup.geometry()
     height = popup.row_rect(0).height()
     current = before
     for dx, dy, factor in (
@@ -4176,6 +4180,7 @@ def test_shape_multiplier_drag_from_each_value_is_one_undo(
         (150, 0, 10),
     ):
         _attribute_mouse(label, kind.MouseMove, dx, dy, button=_MIDDLE)
+        assert popup.geometry() == placement
         current = editor.get_values("arm", "hand", names=names)
         for ctrl in ("arm", "hand"):
             for name in ("geoOffsetX", "geoRotateY", "geoScaleZ"):

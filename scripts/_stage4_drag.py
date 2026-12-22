@@ -13,7 +13,15 @@ if TYPE_CHECKING:
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
     from scripts._stage4_profile import Recorder
 
-__all__ = ["drain_idle_events", "exercise_drags", "exercise_drag_start"]
+__all__ = [
+    "LADDER_DY",
+    "drain_idle_events",
+    "exercise_drags",
+    "exercise_drag_start",
+]
+
+# ラダー導入前の比較対象にも、現行の標準高で1段上がる軌跡を送る
+LADDER_DY = -72
 
 
 def drain_idle_events(
@@ -141,7 +149,7 @@ def exercise_drags(
             dy = 0
             if ladder is not None:
                 # 同じ軌跡で上下だけの移動と、その次の横移動を別々に記録する
-                dy = -24
+                dy = LADDER_DY
                 time_step(
                     f"{key}_vertical", partial(send, kind.MouseMove, dx, dy)
                 )

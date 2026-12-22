@@ -845,7 +845,7 @@ toolsの検証用プロセスでMayaの選択通知からQtの表示更新まで
 | 担当 | 担当範囲 |
 | --- | --- |
 | `bd_util.py.value_ladder`（4-11-1で実装） | 開始時のStepから候補を生成し、行ごとの段、累積増減量、共通倍率をMaya・Qtに依存せず計算 |
-| `bd_util.ui.ValueLadder`（4-11-2で実装） | 候補・選択段を描画し、画面端で補正した表示位置から段選択用の縦移動量を求める |
+| `bd_util.ui.ValueLadder`（4-11-2、4-12-7） | 名前欄の左に候補を固定し、選択段とカーソルの高さを描画する。画面端で補正した位置と段高から縦移動量を求める |
 | `bd_util.ui.ValueDragInfo`（4-11-3で実装） | カーソルの移動に合わせ、操作元の現在値と累積増減量または適用倍率を別の小窓に表示 |
 | `bd_util.ui.ValueDrag`（4-11-3で実装） | 方向判定後の上下・左右移動とShiftの扱い、段の切り替え、小窓の表示と再利用 |
 | `bd_util.maya.ui.MayaAttributeRow.begin_step_ladder()`（4-11-4で実装） | 操作元のStep欄でラダーの有無を決め、各行の表示単位と刻みから加算候補を用意 |
@@ -853,7 +853,10 @@ toolsの検証用プロセスでMayaの選択通知からQtの表示更新まで
 | bdCtrlShpEditor | 形状・描画・カラーの対象行と単位を決め、`ValueDragEdit` と `ValueScaleEdit` で各本体に仮反映 |
 | bdChannelBox | 値編集モードの対象行と単位を決め、`MayaPlugsDragEdit` を通じて複数ノードに仮反映 |
 
-段の変更だけでMayaに書き込んだり、Stepの個人設定を更新したりしません。
+両ツールとも `ValueDrag` が開始時に名前欄の左端を `ValueLadder.begin()` へ渡します。
+候補一覧は開始画面に残し、情報窓だけをカーソルに追従させます。横移動だけでは候補一覧を
+描き直しません。段の変更だけでMayaに書き込んだり、Stepの個人設定を更新したりしません。
+
 bdCtrlShpEditorの加算では `started` の受信中に同じ型・単位の対象を操作元が先頭になるように並べ、
 行選択の順序は保ちます。`begin_step_ladder()` が `set_step_ladders()` で今回の操作に
 各行の候補を登録します。操作元にStep欄がなければ従来の `steps_changed` と `preview_steps()` を使います。
