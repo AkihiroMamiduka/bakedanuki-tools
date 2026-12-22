@@ -38,6 +38,7 @@ from bd_util.ui import (
     BoolComboBox,
     CollapsibleGroup,
     EnumComboBox,
+    FieldSelectionTarget,
     FloatSliderSpinBox,
     FloatStepProfile,
     FloatStepSetting,
@@ -204,6 +205,7 @@ class ShapeAttributes(qt.QScrollArea):
         self._retyped: tuple[str, float | int] | None = None
         self.selection = AttributeRowSelection(self)
         self.selection.selection_changed.connect(self._close_menu)
+        self.selection.field_drag_started.connect(self._discard_field_draft)
         self.value_drag = ValueDrag(self)
         self.selection.selection_changed.connect(self.value_drag.cancel)
         self._drag_rows_pending = False
@@ -625,17 +627,24 @@ class ShapeAttributes(qt.QScrollArea):
         # 方式の仮反映で行が入れ替わっても、ドラッグと開始時の選択を保つ
         self._drag_rows_pending = self.value_drag.is_active
         if not self._drag_rows_pending:
-            self.selection.set_rows(active)
             targets: dict[str, tuple[qt.QWidget, ValueDragField]] = {}
+            fields: dict[str, tuple[FieldSelectionTarget, ...]] = {}
             for name, label in active.items():
                 editor = self.rows[name].editor
                 if isinstance(editor, _NUMERIC_EDITORS):
                     targets[name] = (label, editor.spin_box)
+                    if isinstance(
+                        editor, (FloatValueStepSpinBox, IntValueStepSpinBox)
+                    ):
+                        fields[name] = (editor.spin_box, editor.step_spin_box)
+                    else:
+                        fields[name] = (editor.spin_box,)
                 elif isinstance(
                     editor, (BoolCheckBox, BoolComboBox, EnumComboBox)
                 ):
                     targets[name] = (label, editor)
-            # 後から取り付けた監視が左押下の方向を先に判定する
+            self.selection.set_rows(active, fields=fields)
+            # 後から取り付けた監視が名前欄の左押下の方向を先に判定する
             self.value_drag.set_rows(targets)
         if self._retyped is not None and self._retyped[0] not in active:
             self._retyped = None
@@ -646,6 +655,11 @@ class ShapeAttributes(qt.QScrollArea):
                 continue
             if row.isHidden() != (name in hidden):
                 row.setVisible(name not in hidden)
+
+    def _discard_field_draft(self, name: str) -> None:
+        """縦選択の開始前に入力した値やStepを、新しい範囲に反映させない。"""
+        self._retyped = None
+        self.rows[name].discard_pending_input()
 
     def focusNextPrevChild(self, next: bool) -> bool:
         """遅れて作成した行もグループの並びに沿ってTabで辿る。"""

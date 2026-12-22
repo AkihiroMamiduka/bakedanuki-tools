@@ -1875,7 +1875,7 @@ class ChannelBoxWidget(qt.QWidget):
         """Bindingを破棄する前に、古い選択への入力とメニューを終了する。"""
         self._search_timer.stop()
         self.value_drag.cancel()
-        self.table_view.finish_numeric_edit(commit=False)
+        self.table_view.cancel_input()
         self.state_sweep.finish()
         self.lock_sweep.finish()
         self.context_menu.close()
@@ -1919,64 +1919,17 @@ class ChannelBoxWidget(qt.QWidget):
             ):
                 continue
             editor = widget.editor
-            if isinstance(editor, StringLineEdit):
-                # 値が変化しないUndoでも、旧下書きを次の確定へ持ち越さない
-                enabled = editor.isInputEnabled()
-                editor.setInputEnabled(False)
-                editor.setInputEnabled(enabled)
-            elif isinstance(
-                editor,
-                (
-                    FloatValueStepSpinBox,
-                    FloatSliderSpinBox,
-                    IntValueStepSpinBox,
-                    IntSliderSpinBox,
-                ),
+            if isinstance(editor, StringLineEdit) or (
+                focused is not None and editor.isAncestorOf(focused)
             ):
-                if isinstance(editor, (FloatSliderSpinBox, IntSliderSpinBox)):
-                    editor.slider.finish_edit()
-                if focused is None or not editor.isAncestorOf(focused):
-                    continue
-                # 値の読取りや書込みを行わず、入力欄を最後の確定値へ戻す
-                spin_box = editor.spin_box
-                blocker = qt.QtCore.QSignalBlocker(spin_box)
-                try:
-                    if isinstance(
-                        editor, (IntValueStepSpinBox, IntSliderSpinBox)
-                    ):
-                        binding = widget.row.binding
-                        assert isinstance(binding, MayaIntPlugsBinding)
-                        editor.spin_box.setValue(binding.value)
-                    else:
-                        binding = widget.row.binding
-                        assert isinstance(binding, MayaFloatPlugsBinding)
-                        editor.spin_box.setValue(
-                            binding.view_model.presentation.to_display(
-                                binding.value
-                            )
-                        )
-                finally:
-                    del blocker
-                if isinstance(
-                    editor, (FloatValueStepSpinBox, IntValueStepSpinBox)
-                ):
-                    step = editor.step_spin_box
-                    step_blocker = qt.QtCore.QSignalBlocker(step)
-                    try:
-                        if isinstance(editor, IntValueStepSpinBox):
-                            editor.step_spin_box.setValue(
-                                editor.step_spin_box.value()
-                            )
-                        else:
-                            editor.step_spin_box.setValue(
-                                editor.step_spin_box.value()
-                            )
-                    finally:
-                        del step_blocker
+                # 選択の拡張時と同じ手順で、同値のStep再入力も破棄する
+                widget.discard_pending_input()
+            elif isinstance(editor, (FloatSliderSpinBox, IntSliderSpinBox)):
+                editor.slider.finish_edit()
 
     def _interrupt_value_input(self, was_editing: bool) -> None:
         """時刻変更前のドラッグと未確定数値を、新しい時刻へ持ち越さない。"""
-        self.table_view.finish_numeric_edit(commit=False)
+        self.table_view.cancel_input()
         if was_editing:
             for widget in self.row_widgets:
                 if isinstance(
@@ -3235,6 +3188,14 @@ class ChannelBoxWidget(qt.QWidget):
                         widget.editor
                         if isinstance(widget, AttributeRowWidget)
                         and isinstance(widget.editor, StringLineEdit)
+                        else None
+                    ),
+                    step_field=(
+                        widget.editor.step_spin_box
+                        if isinstance(
+                            widget.editor,
+                            (FloatValueStepSpinBox, IntValueStepSpinBox),
+                        )
                         else None
                     ),
                     input_indicator=(

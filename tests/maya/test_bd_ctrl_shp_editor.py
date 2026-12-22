@@ -3320,6 +3320,11 @@ def _type_attribute(spin: qt.QDoubleSpinBox | qt.QSpinBox, text: str) -> None:
     spin.setFocus()
     _events()
     spin.selectAll()
+    _send_attribute_text(spin, text)
+
+
+def _send_attribute_text(spin: qt.QWidget, text: str) -> None:
+    """フォーカスや文字選択を動かさずにキー入力を送る。"""
     for char in text:
         for kind in (qt.QEvent.Type.KeyPress, qt.QEvent.Type.KeyRelease):
             event = qt.QtGui.QKeyEvent(
@@ -3479,6 +3484,174 @@ def _attribute_mouse(
     )
     qt.QApplication.sendEvent(source, event)
     _events()
+
+
+def _drag_attribute_field(
+    field: qt.QDoubleSpinBox,
+    target: qt.QWidget,
+    *,
+    parent: bool = False,
+) -> None:
+    """縦に動き始め、別の列や行で離して開始欄の選択とフォーカスを調べる。"""
+    field.window().activateWindow()
+    field.setFocus(qt.Qt.FocusReason.MouseFocusReason)
+    _events()
+    line = field.lineEdit()
+    source = field if parent else line
+    start = source.mapToGlobal(source.rect().center())
+    end = target.mapToGlobal(target.rect().center())
+    dx, dy = end.x() - start.x(), end.y() - start.y()
+    kind = qt.QEvent.Type
+    _attribute_mouse(source, kind.MouseButtonPress)
+    for distance in (2, 5, 8):
+        _attribute_mouse(
+            source, kind.MouseMove, 1, distance if dy > 0 else -distance
+        )
+    _attribute_mouse(source, kind.MouseMove, dx, dy)
+    _attribute_mouse(source, kind.MouseButtonRelease, dx, dy)
+    assert field.hasFocus()
+    assert line.selectedText() == line.text() != ""
+
+
+def _enter_selected_field(text: str) -> None:
+    """再クリックせず選択終了時のフォーカス先へ入力し、Enterで確定する。"""
+    focused = qt.QApplication.focusWidget()
+    assert isinstance(focused, qt.QWidget)
+    _send_attribute_text(focused, text)
+    _press(focused, qt.Qt.Key.Key_Return)
+
+
+def test_shape_field_drag_values_and_steps(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """XYZの値とStepを選択元の列から連続入力し、同値も明示的に揃える。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    names = ("geoOffsetX", "geoOffsetY", "geoOffsetZ")
+    first = panel.rows[names[0]].editor
+    last = panel.rows[names[-1]].editor
+    assert isinstance(first, FloatValueStepSpinBox)
+    assert isinstance(last, FloatValueStepSpinBox)
+    panel.ensureWidgetVisible(last)
+    window.editor.set_values("hand", values={"geoOffsetX": 5})
+    first.setSingleStep(0.1)
+    _events()
+    before = window.editor.get_values("arm", "hand", names=names)
+    cmds.flushUndo()
+
+    # 文字部分からの選択だけでは値やStepを揃えない
+    _drag_attribute_field(first.spin_box, last.step_spin_box)
+    assert panel.selection.selected_names() == names
+    assert not panel.value_drag.is_active
+    assert window.editor.get_values("arm", "hand", names=names) == before
+    assert first.singleStep() == 0.1 and last.singleStep() == 1
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _enter_selected_field("5")
+    for values in window.editor.get_values(
+        "arm", "hand", names=names
+    ).values():
+        assert values == dict.fromkeys(names, 5)
+    cmds.undo()
+    _events()
+    assert window.editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # Step欄で入力を始め、値欄で離しても全てのStepだけが変わる
+    panel.selection.clear()
+    _drag_attribute_field(first.step_spin_box, last.spin_box)
+    assert panel.selection.selected_names() == names
+    assert last.singleStep() == 1
+    _enter_selected_field("0.1")
+    for name in names:
+        editor = panel.rows[name].editor
+        assert isinstance(editor, FloatValueStepSpinBox)
+        assert editor.singleStep() == 0.1
+    assert window.editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _assert_synced(window, "arm", "hand")
+
+
+@pytest.mark.parametrize("draft", ["9", "*=3", "0.5"])
+def test_shape_field_drag_discards_old_input(
+    window: CtrlShpEditorWindow, draft: str
+) -> None:
+    """縦に決まるまでの下書きは新しい範囲に適用せず、次の入力だけ確定する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    spin = _offset_editor(window).spin_box
+    names = ("offset1P", "offset1N")
+    window.editor.set_values("arm", values={"offset1N": 2})
+    _events()
+    cmds.flushUndo()
+    _type_attribute(spin, draft)
+    _drag_attribute_field(spin, panel.rows["offset1N"].name_label)
+    assert panel.selection.selected_names() == names
+    _press(spin, qt.Qt.Key.Key_Return)
+    assert cmds.getAttr("armBDMainShape.offset1N") == 2
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _enter_selected_field("4")
+    for name in names:
+        assert cmds.getAttr(f"armBDMainShape.{name}") == 4
+        assert cmds.getAttr(f"handBDMainShape.{name}") == 4
+
+
+def test_draw_field_drag_skips_rows_without_steps(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """描画タブで下から上に範囲を取り、Step欄のない行も選んで設定から外す。"""
+    _select_cubes(window)
+    _show_draw_tab(window)
+    panel = window.draw_attributes
+    width = panel.rows["drawWidth"].editor
+    transparency = panel.rows["transparency"].editor
+    assert isinstance(width, FloatValueStepSpinBox)
+    assert isinstance(transparency, FloatSliderSpinBox)
+    old_step = transparency.spin_box.singleStep()
+    cmds.flushUndo()
+    _type_attribute(width.step_spin_box, "8")
+    _drag_attribute_field(
+        width.step_spin_box, transparency.spin_box, parent=True
+    )
+    assert panel.selection.selected_names() == (
+        "transparency",
+        "drawStyle",
+        "drawWidth",
+    )
+    assert window.shape_attributes.selection.selected_names() == ()
+    assert width.singleStep() != 8
+    _enter_selected_field("0.25")
+    assert width.singleStep() == 0.25
+    assert transparency.spin_box.singleStep() == old_step
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_color_field_drag_uses_slider_value(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """RGBのSlider横から選んだ値欄だけを入力対象にして、カラーの連動も保つ。"""
+    _select_cubes(window)
+    _set_scalar("handBDMainShape.overrideRGBColors", True)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    names = ("overrideColorR", "overrideColorG", "overrideColorB")
+    first = panel.rows[names[0]].editor
+    last = panel.rows[names[-1]].editor
+    assert isinstance(first, FloatSliderSpinBox)
+    assert isinstance(last, FloatSliderSpinBox)
+    cmds.flushUndo()
+    _drag_attribute_field(first.spin_box, last.slider)
+    assert panel.selection.selected_names() == names
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _enter_selected_field("0.25")
+    for shape in ("armBDMainShape", "handBDMainShape"):
+        assert cmds.getAttr(f"{shape}.overrideEnabled")
+        assert cmds.getAttr(f"{shape}.overrideRGBColors")
+        assert [cmds.getAttr(f"{shape}.{name}") for name in names] == [
+            0.25
+        ] * 3
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def _start_ladder(

@@ -43,6 +43,7 @@ from bd_util.ui import (
     qt,
 )
 import bd_tools.bd_channel_box.controller as controller_module
+from bd_tools.bd_channel_box import config
 from bd_tools.bd_channel_box.widget import (
     AttributeRowWidget,
     AttributeStateRowWidget,
@@ -965,6 +966,158 @@ def _drag_mouse(
     )
     qt.QApplication.sendEvent(source, event)
     _events()
+
+
+def _drag_field_range(line: qt.QLineEdit, target: qt.QWidget) -> None:
+    """文字部分で縦に動き始め、別の欄の中央まで移動して解放する。"""
+    offset = target.mapToGlobal(target.rect().center()) - line.mapToGlobal(
+        line.rect().center()
+    )
+    kind = qt.QEvent.Type
+    direction = 1 if offset.y() > 0 else -1
+    _drag_mouse(line, kind.MouseButtonPress)
+    for dy in (2, 4, 6):
+        _drag_mouse(line, kind.MouseMove, dy=direction * dy)
+    _drag_mouse(line, kind.MouseMove, offset.x(), offset.y())
+    _drag_mouse(line, kind.MouseButtonRelease, offset.x(), offset.y())
+
+
+def _translation_views(
+    editor: ChannelBoxWidget,
+) -> list[FloatValueStepSpinBox]:
+    """範囲選択で操作する移動XYZの数値欄とStep欄を取得する。"""
+    views: list[FloatValueStepSpinBox] = []
+    for name in ("translateX", "translateY", "translateZ"):
+        view = _row(editor, name).editor
+        assert isinstance(view, FloatValueStepSpinBox)
+        views.append(view)
+    return views
+
+
+@pytest.mark.parametrize("mode", ["value", "draft", "replace_draft"])
+def test_field_range_numeric_input(
+    editor: ChannelBoxWidget, mode: str
+) -> None:
+    """縦の範囲選択で下書きを破棄し、選択後に入力した値だけを共有する。"""
+    names = ("translateX", "translateY", "translateZ")
+    views = _translation_views(editor)
+    steps = [view.singleStep() for view in views]
+    source = views[0].spin_box
+    keys = qt.Qt.Key
+    if mode == "value":
+        line = source.findChild(qt.QLineEdit)
+    else:
+        editor.table_view.select_keys(_keys(editor, names[0]))
+        source.setFocus()
+        source.selectAll()
+        _press_focused(keys.Key_9, "9")
+        line = qt.QApplication.focusWidget()
+    assert isinstance(line, qt.QLineEdit)
+    _drag_field_range(line, views[-1].step_spin_box)
+    assert editor.table_view.selected_keys() == _keys(editor, *names)
+    assert all(_values(name) == [0, 0] for name in names)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 追加入力せずフォーカスを移しても元の行へ下書きを書き戻さない
+    if mode == "draft":
+        editor.filter_combo.setFocus()
+        _events()
+    else:
+        _press_focused(keys.Key_5, "5")
+        _press_focused(keys.Key_Return, "\r")
+        assert all(_values(name) == [5, 5] for name in names)
+        cmds.undo()
+        _events()
+    assert [view.singleStep() for view in views] == steps
+    assert all(_values(name) == [0, 0] for name in names)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.mark.parametrize("retype", [False, True])
+def test_field_range_step_input(
+    editor: ChannelBoxWidget, monkeypatch: pytest.MonkeyPatch, retype: bool
+) -> None:
+    """Step欄から値欄へ移動しても、途中のSlider行を除くStepだけを揃える。"""
+    names = ("translateX", "gain", "translateY", "translateZ")
+    paths = tuple(path for path, _ in _keys(editor, *names))
+    monkeypatch.setattr(config, "ATTRIBUTE_PRIORITY_PATHS", paths)
+    editor.refresh()
+    _events()
+    views = _translation_views(editor)
+    before = {name: _values(name) for name in names}
+    source = views[0].step_spin_box
+    if retype:
+        source.setValue(0.1)
+    steps = [view.singleStep() for view in views]
+    line = source.findChild(qt.QLineEdit)
+    assert isinstance(line, qt.QLineEdit)
+    _drag_field_range(line, views[-1].spin_box)
+    assert editor.table_view.selected_keys() == _keys(editor, *names)
+    assert source.hasFocus()
+    assert [view.singleStep() for view in views] == steps
+
+    keys = qt.Qt.Key
+    _press_focused(keys.Key_0, "0")
+    _press_focused(keys.Key_Period, ".")
+    _press_focused(keys.Key_1, "1")
+    _press_focused(keys.Key_Return, "\r")
+    assert all(view.singleStep() == 0.1 for view in views)
+    _assert_values(before)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_field_range_string_input(
+    editor: ChannelBoxWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """文字欄から上へ選択を広げ、間にある数値欄を変えず文字列だけを編集する。"""
+    for node in ("bulkOther", "bulkReference"):
+        cmds.addAttr(node, longName="note", dataType="string", keyable=True)
+        cmds.setAttr(node + ".note", "abc", type="string")
+    names = ("label", "free", "note")
+    monkeypatch.setattr(config, "ATTRIBUTE_PRIORITY_PATHS", names)
+    editor.refresh()
+    _events()
+    cmds.flushUndo()
+    source = _row(editor, "note").editor
+    assert isinstance(source, StringLineEdit)
+    _drag_field_range(source, _row(editor, "label").editor)
+    assert editor.table_view.selected_keys() == _keys(editor, *names)
+    assert source.hasFocus() and source.selectedText() == "abc"
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _press_focused(qt.Qt.Key.Key_A, "a")
+    _press_focused(qt.Qt.Key.Key_Return, "\r")
+    assert _values("note") == _values("label") == ["a", "a"]
+    assert _values("free") == [1, 3]
+    cmds.undo()
+    _events()
+    assert _values("note") == ["abc", "abc"]
+    assert _values("label") == ["bulkOther", "bulkReference"]
+
+
+def test_field_range_horizontal_drag_keeps_text_selection(
+    editor: ChannelBoxWidget,
+) -> None:
+    """文字を選んだ後に別の行の高さへ動いても属性の選択範囲を広げない。"""
+    source = _row(editor, "label").editor
+    assert isinstance(source, StringLineEdit)
+    source.setFocus()
+    source.deselect()
+    kind = qt.QEvent.Type
+    # 上端へ外れた時も先頭までの文字選択が残るよう、2文字目から始める
+    center = source.rect().center()
+    start = next(
+        x - center.x()
+        for x in range(source.width())
+        if source.cursorPositionAt(qt.QPoint(x, center.y())) == 1
+    )
+    _drag_mouse(source, kind.MouseButtonPress, start)
+    _drag_mouse(source, kind.MouseMove, start + 30)
+    assert source.hasSelectedText()
+    _drag_mouse(source, kind.MouseMove, start + 30, -80)
+    _drag_mouse(source, kind.MouseButtonRelease, start + 30, -80)
+    assert source.hasSelectedText()
+    assert editor.table_view.selected_keys() == _keys(editor, "label")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def _start_step_ladder(

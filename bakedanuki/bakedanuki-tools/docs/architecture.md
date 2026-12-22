@@ -922,7 +922,14 @@ bdChannelBoxの一時的な一括入力欄は表の上に重ねた文字欄で�
 Enterでは属性選択を維持し、Tab／Shift＋Tabでは通常の値欄と同じ経路で隣の主入力欄へ進み、
 属性選択と範囲選択の起点を移動先に揃えます。マウス等によるフォーカス移動では戻しません。
 
-入力欄は縦の範囲選択と横の文字選択を区別します。属性名からの加算・乗算は従来の
+`FieldSelectionDrag` が入力欄の縦の範囲選択と横の文字選択を区別します。
+縦に決まると `MayaAttributeRow.discard_pending_input()` で開始欄の下書きを破棄します。
+bdCtrlShpEditorは `AttributeRowSelection` に表示中の入力欄を渡し、タブごとに選択を管理します。
+bdChannelBoxは `ChannelTableView` で属性名と同じ行順・絞り込みを使います。
+一時入力欄は独立して監視し、縦の選択中は未確定の文字を消して次の入力先を更新します。
+Maya本体で内部文字欄のPython参照が無効になっても入力元を判定できるよう、数値欄は親のSpinBoxで識別します。
+
+属性名からの加算・乗算は従来の
 `ValueDrag` が担当します。画面上の選択だけでBindingに値を書き込まず、カラーの連動は
 カラータブからの入力時に `ShapeAttributes.color_settings()` で決定します。
 色番号とRGBAの演算対象に上書きやモードを含めず、`Editor` を経て `bd_util.maya.ctrl_shp` に

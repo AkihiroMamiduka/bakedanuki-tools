@@ -10,7 +10,13 @@ from math import isfinite
 from typing import Protocol, cast
 
 from bd_util.maya.ui import MayaAttributeRow
-from bd_util.ui import apply_standard_control_style, parse_arithmetic, qt
+from bd_util.ui import (
+    FieldSelectionDrag,
+    FieldSelectionTarget,
+    apply_standard_control_style,
+    parse_arithmetic,
+    qt,
+)
 
 __all__ = ["ChannelTableView", "TableRow"]
 
@@ -37,6 +43,7 @@ class TableRow:
     input_indicator: qt.QWidget | None = None
     select_on_right_click: bool = True
     direct_numeric_input: bool = False
+    step_field: qt.QDoubleSpinBox | qt.QSpinBox | None = None
 
 
 class _RowModel(qt.QtCore.QAbstractTableModel):
@@ -202,6 +209,12 @@ class ChannelTableView(qt.QTableView):
         self._numeric_editor: qt.QLineEdit | None = None
         self._numeric_keys: tuple[_RowKey, ...] = ()
         self._numeric_row = -1
+        # 一時欄を開閉するたびに全行の監視を付け直さずに済むよう分ける
+        self._field_drag = FieldSelectionDrag(self)
+        self._draft_drag = FieldSelectionDrag(self)
+        for drag in (self._field_drag, self._draft_drag):
+            drag.started.connect(self._start_field_range)
+            drag.moved.connect(self._extend_field_range)
         self._disposed = False
         self._selection_update_depth = 0
         self._selection_paint_pending = False
@@ -259,8 +272,7 @@ class ChannelTableView(qt.QTableView):
                 if 0 <= current < len(self.rows)
                 else None
             )
-            self.finish_numeric_edit(commit=False)
-            self._finish_drag()
+            self.cancel_input()
             if not targets_unchanged:
                 self._remove_targets()
             self._anchor = -1
@@ -318,6 +330,8 @@ class ChannelTableView(qt.QTableView):
                     self.setRowHidden(index, False)
                 if not targets_unchanged:
                     self._add_row_targets(row, index)
+            if not targets_unchanged:
+                self._register_fields()
             # 全行の高さと位置を確定してから、新規editorだけを開く
             for index, row in enumerate(self.rows):
                 if id(row.widget) in created_widgets:
@@ -335,6 +349,20 @@ class ChannelTableView(qt.QTableView):
                         break
             self._paint_selection()
 
+    def _register_fields(self) -> None:
+        """値編集モードの文字入力欄だけに、縦横の方向判定を取り付ける。"""
+        fields: dict[tuple[int, str], FieldSelectionTarget] = {}
+        for index, row in enumerate(self.rows):
+            if not row.direct_numeric_input:
+                continue
+            if row.value_field is not None:
+                fields[index, "value"] = row.value_field
+            if row.text_field is not None:
+                fields[index, "text"] = row.text_field
+            if row.step_field is not None:
+                fields[index, "step"] = row.step_field
+        self._field_drag.set_fields(fields)
+
     def _add_row_targets(self, row: TableRow, index: int) -> None:
         """新しい行番号と入力部品へ、選択・入力のイベント監視を接続する。"""
         self._add_target(row.widget, index, numeric=False, editable=False)
@@ -348,12 +376,7 @@ class ChannelTableView(qt.QTableView):
             self._add_target(
                 row.value_field, index, numeric=True, editable=True
             )
-            find_children = cast(
-                Callable[[type[qt.QLineEdit]], list[qt.QLineEdit]],
-                getattr(row.value_field, "findChildren"),
-            )
-            for child in find_children(qt.QLineEdit):
-                self._add_target(child, index, numeric=True, editable=True)
+            row.value_field.lineEdit().installEventFilter(self)
         if row.text_field is not None:
             self._add_target(
                 row.text_field, index, numeric=False, editable=True
@@ -393,6 +416,8 @@ class ChannelTableView(qt.QTableView):
 
     def set_visible_keys(self, keys: Sequence[_RowKey] | None) -> int:
         """指定した行だけを表示し、隠れた行を属性選択から外す。"""
+        self._field_drag.cancel()
+        self._draft_drag.cancel()
         with self._selection_update():
             selected = self.selected_keys()
             current = self.currentIndex().row()
@@ -508,6 +533,12 @@ class ChannelTableView(qt.QTableView):
         else:
             self.focusNextPrevChild(forward)
 
+    def cancel_input(self) -> None:
+        """一時入力と、名前欄・入力欄で始めた選択操作を中断する。"""
+        self.finish_numeric_edit(commit=False)
+        self._finish_drag()
+        self._field_drag.cancel()
+
     def finish_numeric_edit(self, *, commit: bool) -> None:
         """明示入力だけを確定し、閉じた後で凍結した対象へ通知する。"""
         editor, self._numeric_editor = self._numeric_editor, None
@@ -515,6 +546,7 @@ class ChannelTableView(qt.QTableView):
         index, self._numeric_row = self._numeric_row, -1
         if editor is None:
             return
+        self._draft_drag.set_fields({})
         source = self.rows[index]
         entered = editor.text().strip()
         modified = editor.isModified()
@@ -579,9 +611,12 @@ class ChannelTableView(qt.QTableView):
 
     def _remove_targets(self) -> None:
         """再構築前にイベント監視と選択の配色を解除する。"""
+        self._field_drag.set_fields({})
         for target in self._targets:
             if qt.isValid(target):
                 target.removeEventFilter(self)
+                if isinstance(target, (qt.QSpinBox, qt.QDoubleSpinBox)):
+                    target.lineEdit().removeEventFilter(self)
         self._targets.clear()
         for widget, palette, fill in self._palettes:
             if qt.isValid(widget):
@@ -690,6 +725,28 @@ class ChannelTableView(qt.QTableView):
             self._anchor = index
         self._set_current(index)
 
+    def _start_field_range(
+        self, key: tuple[int, str], _origin: qt.QPoint
+    ) -> None:
+        """縦選択に決まったときだけ、拡張前の対象に対する下書きを取り消す。"""
+        index, column = key
+        row = self.rows[index]
+        if column == "draft":
+            # 文字欄とフォーカスを保ち、解放後に入力した文字だけを確定する
+            assert self._numeric_editor is not None
+            assert row.value_field is not None
+            self._numeric_editor.setText(row.value_field.cleanText())
+            self._numeric_editor.setModified(False)
+        elif isinstance(row.widget, MayaAttributeRow):
+            row.widget.discard_pending_input()
+        self._anchor = index
+
+    def _extend_field_range(self, position: qt.QPoint) -> None:
+        """列をまたいでも開始行を入力元に保ち、一時欄の次の入力先も揃える。"""
+        self._select_to_position(self._anchor, position, from_field=True)
+        if self._numeric_editor is not None:
+            self._numeric_keys = self.selected_keys()
+
     def _begin_drag(
         self, index: int, event: qt.QtGui.QMouseEvent, *, editable: bool
     ) -> None:
@@ -730,22 +787,30 @@ class ChannelTableView(qt.QTableView):
             application = qt.QApplication.instance()
             if application is not None:
                 application.installEventFilter(self)
+        self._select_to_position(self._press_row, position, from_field=False)
+        return True
+
+    def _select_to_position(
+        self, source: int, position: qt.QPoint, *, from_field: bool
+    ) -> None:
+        """属性名・入力欄に共通の行範囲を求め、表示中の行だけを選択する。"""
         local = self.viewport().mapFromGlobal(position)
         row_index = self.rowAt(local.y())
         if row_index < 0 and self.rows:
             row_index = 0 if local.y() < 0 else len(self.rows) - 1
         if row_index >= 0:
-            start, end = sorted((self._press_row, row_index))
+            start, end = sorted((source, row_index))
+            base = () if from_field else self._drag_base
             self.select_keys(
                 (
-                    *self._drag_base,
+                    *base,
                     *(r.key for r in self.rows[start : end + 1]),
                 )
             )
-            self._anchor = self._press_row
-            self._set_current(row_index)
-            self.scrollTo(self._row_model.index(row_index, 0))
-        return True
+            self._anchor = source
+            self._set_current(source if from_field else row_index)
+            if self._numeric_editor is None:
+                self.scrollTo(self._row_model.index(row_index, 0))
 
     def _is_numeric_input(self, event: qt.QtGui.QKeyEvent) -> bool:
         """直接の数値文字と貼付けだけを一括入力の開始として扱う。"""
@@ -810,6 +875,7 @@ class ChannelTableView(qt.QTableView):
             qt.QRect(field.mapTo(self.viewport(), qt.QPoint()), field.size())
         )
         editor.installEventFilter(self)
+        self._draft_drag.set_fields({(index, "draft"): editor})
         editor.show()
         editor.raise_()
         editor.setFocus()
@@ -901,6 +967,11 @@ class ChannelTableView(qt.QTableView):
         ):
             self._finish_drag()
         target = self._targets.get(watched)
+        if target is None and isinstance(watched, qt.QLineEdit):
+            # Mayaで内部文字欄のラッパーが変わっても、数値欄の行と列を引ける
+            parent = watched.parent()
+            if isinstance(parent, (qt.QSpinBox, qt.QDoubleSpinBox)):
+                target = self._targets.get(parent)
         if target is None:
             return False
         index, numeric, editable = target
@@ -918,13 +989,15 @@ class ChannelTableView(qt.QTableView):
                     return True
                 self._select_pressed(index, event, editable=editable)
                 if event.button() == qt.Qt.MouseButton.LeftButton:
-                    self._begin_drag(index, event, editable=editable)
                     if not editable or event.modifiers() & (
                         qt.Qt.KeyboardModifier.ControlModifier
                         | qt.Qt.KeyboardModifier.ShiftModifier
                     ):
+                        self._begin_drag(index, event, editable=editable)
                         self.setFocus()
                         return True
+                    if not self.rows[index].direct_numeric_input:
+                        self._begin_drag(index, event, editable=True)
         elif isinstance(event, qt.QtGui.QKeyEvent) and numeric:
             if kind == qt.QEvent.Type.ShortcutOverride and (
                 self._is_numeric_input(event)
@@ -942,8 +1015,7 @@ class ChannelTableView(qt.QTableView):
     def keyPressEvent(self, event: qt.QtGui.QKeyEvent) -> None:
         """一覧にフォーカスがある場合も選択数値属性へ直接入力する。"""
         if event.key() == qt.Qt.Key.Key_Escape:
-            self.finish_numeric_edit(commit=False)
-            self._finish_drag()
+            self.cancel_input()
             event.accept()
             return
         index = self.currentIndex().row()
@@ -960,8 +1032,7 @@ class ChannelTableView(qt.QTableView):
 
     def hideEvent(self, event: qt.QtGui.QHideEvent) -> None:
         """Windowが隠れた場合は未確定入力とドラッグを破棄する。"""
-        self.finish_numeric_edit(commit=False)
-        self._finish_drag()
+        self.cancel_input()
         super().hideEvent(event)
 
     def clear(self) -> None:
@@ -973,6 +1044,5 @@ class ChannelTableView(qt.QTableView):
         if self._disposed:
             return
         self._disposed = True
-        self.finish_numeric_edit(commit=False)
-        self._finish_drag()
+        self.cancel_input()
         self._remove_targets()
