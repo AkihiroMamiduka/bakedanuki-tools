@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` と `bdChannelBox` の[ラダー編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#操作の開始と終了)で、
+  横移動中は値だけ、縦移動中は段だけが変わります。ボタンを押したまま0.2秒止めると
+  情報窓の枠の強調が消え、方向を切り替えられます。標準段高を24論理px、遊びを3論理pxに戻しました。
+  工程4-12-8の方向ロックに対応した `bakedanuki-util` に更新してください。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` と `bdChannelBox` のドラッグ中、[現在値と変化量の情報窓](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-78-ラダーと現在値の表示)が
   カーソルの下に追従し、桁数に合わせて伸縮します。ラダーと情報窓の背景は不透明度75%にし、
   重なったときは情報窓を手前に表示します。工程4-12-8対応の `bakedanuki-util` に更新してください。

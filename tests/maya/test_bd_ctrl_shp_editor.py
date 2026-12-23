@@ -48,6 +48,7 @@ from bd_util.ui import (
     ValueLadder,
     qt,
 )
+from scripts._stage4_drag import wait_ladder_unlock
 
 _REMOVE_EMPTY = "空グループ/全ての空グループを削除"
 _SELECT_ALL = "選択/全て選択する"
@@ -3930,24 +3931,30 @@ def test_shape_value_drag_ladder_across_steps(
     height = popup.row_rect(0).height()
     _attribute_mouse(label, kind.MouseMove, 30)
     assert y.spin_box.value() == 103
+    wait_ladder_unlock()
     _attribute_mouse(label, kind.MouseMove, 30, height)
+    # 縦移動中の横ぶれは値に加算せず、静止後の横移動にも持ち越さない
+    _attribute_mouse(label, kind.MouseMove, 42, height)
     assert y.spin_box.value() == 103
-    _attribute_mouse(label, kind.MouseMove, 50, height)
+    wait_ladder_unlock()
+    _attribute_mouse(label, kind.MouseMove, 62, height)
     assert popup.geometry() == placement
     assert (x.spin_box.value(), y.spin_box.value()) == (1.6, 103.2)
-    _attribute_mouse(label, kind.MouseMove, 50, -height)
+    wait_ladder_unlock()
+    _attribute_mouse(label, kind.MouseMove, 62, -height)
     assert popup.info.current_text == "103.2 cm"
     assert popup.info.result_text == "+3.2 cm"
 
     # 2段上げてShiftで100 px戻す。選択中の回転や個人設定は変更しない
-    _attribute_mouse(label, kind.MouseMove, -49, -height, modifiers=_SHIFT)
+    wait_ladder_unlock()
+    _attribute_mouse(label, kind.MouseMove, -37, -height, modifiers=_SHIFT)
     assert y.spin_box.value() == 103.2
-    _attribute_mouse(label, kind.MouseMove, -50, -height, modifiers=_SHIFT)
+    _attribute_mouse(label, kind.MouseMove, -38, -height, modifiers=_SHIFT)
     assert popup.info.current_text == "93.2 cm"
     assert popup.info.result_text == "-6.8 cm"
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _attribute_mouse(
-        label, kind.MouseButtonRelease, -50, -height, modifiers=_SHIFT
+        label, kind.MouseButtonRelease, -38, -height, modifiers=_SHIFT
     )
     assert not popup.isVisible() and not popup.info.isVisible()
     assert panel.selection.selected_names() == names
@@ -3995,8 +4002,10 @@ def test_shape_value_drag_angle_ladder_cancel(
         assert len(popup.texts) == 10
         assert popup.texts[6] == f"{second:g}"
         height = popup.row_rect(0).height()
+        wait_ladder_unlock()
         _attribute_mouse(label, qt.QEvent.Type.MouseMove, 6, height)
         assert popup.info.current_text == f"0 {unit}"
+        wait_ladder_unlock()
         _attribute_mouse(label, qt.QEvent.Type.MouseMove, 16, height)
         result = "+15 deg" if unit == "deg" else "+0.261799 rad"
         assert popup.info.result_text == result
@@ -4171,14 +4180,18 @@ def test_shape_multiplier_drag_from_each_value_is_one_undo(
     placement = popup.geometry()
     height = popup.row_rect(0).height()
     current = before
-    for dx, dy, factor in (
+    trajectory = (
         (-150, 0, 0.5),
         (150, 0, 2),
         (150, -height, 2),
         (300, -height, 20),
         (300, 0, 20),
         (150, 0, 10),
-    ):
+    )
+    for index, (dx, dy, factor) in enumerate(trajectory):
+        # 左右の往復の後は、縦・横を交互に操作する
+        if index >= 2:
+            wait_ladder_unlock()
         _attribute_mouse(label, kind.MouseMove, dx, dy, button=_MIDDLE)
         assert popup.geometry() == placement
         current = editor.get_values("arm", "hand", names=names)
@@ -4219,7 +4232,11 @@ def test_shape_multiplier_drag_ladder_round_trip(
     cmds.flushUndo()
     popup = _start_ladder(window, label, button=_MIDDLE)
     dy = -2 * popup.row_rect(0).height()
+    assert popup.info.direction is None
+    _attribute_mouse(label, kind.MouseMove, 8, dy, button=_MIDDLE)
+    assert popup.info.result_text == "×1.000"
     _attribute_mouse(label, kind.MouseMove, 0, dy, button=_MIDDLE)
+    wait_ladder_unlock()
     _attribute_mouse(label, kind.MouseMove, 150, dy, button=_MIDDLE)
     assert popup.info.current_text == "50 cm"
     assert popup.info.result_text == "×100.000"
@@ -4867,8 +4884,10 @@ def test_draw_value_drag_ladder_applied_delta(
     # 線幅だけを10刻みに変更し、代表の実際の変化量を表示する
     popup = _start_ladder(window, label)
     height = popup.row_rect(0).height()
+    wait_ladder_unlock()
     _attribute_mouse(label, kind.MouseMove, 6, -height)
     assert editor.get_values("arm", "hand", names=names) == before
+    wait_ladder_unlock()
     _attribute_mouse(label, kind.MouseMove, -4, -height)
     assert popup.info.current_text == ("2" if locked else "1")
     assert popup.info.result_text == ("0" if locked else "-1")
@@ -5183,6 +5202,7 @@ def test_draw_multiplier_drag_limits_all_editable_values(
         popup = _start_ladder(window, label, button=_MIDDLE)
         dy = -popup.row_rect(0).height()
         _attribute_mouse(label, kind.MouseMove, 0, dy, button=_MIDDLE)
+        wait_ladder_unlock()
         _attribute_mouse(label, kind.MouseMove, -150, dy, button=_MIDDLE)
         assert popup.info.current_text == "1.5"
         assert popup.info.result_text == "×0.500"

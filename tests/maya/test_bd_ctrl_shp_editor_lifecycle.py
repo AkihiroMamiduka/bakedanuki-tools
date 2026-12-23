@@ -192,16 +192,17 @@ def _active_ladder(
     assert not popup.isVisible() and not info.isVisible()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
-    # 1段上げてから加算または乗算し、ボタンを離さずに終了処理へ進む
+    # 横ロックのまま1段上までずらし、解除タイマーが有効な状態で終了処理へ進む
     send(kind.MouseButtonPress, 0)
     send(kind.MouseMove, start)
     dy = -popup.row_rect(0).height()
     dx = start + (150 if multiply else 10)
-    send(kind.MouseMove, start, dy)
-    check_info(start, dy)
+    send(kind.MouseMove, dx)
+    check_info(dx, 0)
     send(kind.MouseMove, dx, dy)
     check_info(dx, dy)
-    expected = before * 10 if multiply else before + 10 * step
+    assert info.direction == "horizontal"
+    expected = before * 2 if multiply else before + step
     assert before != expected and isclose(cmds.getAttr(plug), expected)
     assert field.singleStep() == step
     yield

@@ -49,6 +49,7 @@ from bd_tools.bd_channel_box.widget import (
     AttributeStateRowWidget,
     ChannelBoxWidget,
 )
+from scripts._stage4_drag import wait_ladder_unlock
 
 
 def _events() -> None:
@@ -1334,15 +1335,20 @@ def test_value_drag_applies_each_display_step_in_one_undo(
     created = _record_bulk_drag_rows(editor, monkeypatch)
     cmds.flushUndo()
 
-    # 斜め移動は直前の段で計算し、次の横移動から新しい刻みを使う
+    # 横編集中に1段上まで逸れても刻みを維持し、静止後の縦移動で初めて段を変える
     popup = _start_step_ladder(editor, label)
     dy = -popup.row_rect(0).height()
-    _drag_mouse(label, kind.MouseMove, 20)
+    _drag_mouse(label, kind.MouseMove, 20, dy)
     assert _values("translateX") == [1.5, 3.5]
     assert _values("translateY") == [0, 1]
     _drag_mouse(label, kind.MouseMove, 120, dy, modifiers=shift)
     assert (x.spin_box.value(), y.spin_box.value()) == (3.75, 1.5)
     assert popup.info.current_text == "3.75 m"
+    assert popup.info.direction == "horizontal"
+    wait_ladder_unlock()
+    _drag_mouse(label, kind.MouseMove, 120, 0, modifiers=shift)
+    _drag_mouse(label, kind.MouseMove, 120, dy, modifiers=shift)
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 220, dy, modifiers=shift)
     assert (x.spin_box.value(), y.spin_box.value()) == (6.25, 6.5)
     assert popup.info.current_text == "6.25 m"
@@ -1390,7 +1396,9 @@ def test_value_drag_ladder_skips_locked_row_and_shows_applied_delta(
     # freeは5刻み、gainは固定の0.25刻みで、代表のfreeだけ上限に達する
     popup = _start_step_ladder(editor, label)
     dy = -popup.row_rect(0).height()
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 6, dy)
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 16, dy)
     assert editor.table_view.selected_keys() == selected
     assert _values("scaleX") == [1, 1]

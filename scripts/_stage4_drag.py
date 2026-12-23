@@ -18,10 +18,25 @@ __all__ = [
     "drain_idle_events",
     "exercise_drags",
     "exercise_drag_start",
+    "wait_ladder_unlock",
 ]
 
 # ラダー導入前の比較対象にも、現行の標準高で1段上がる軌跡を送る
-LADDER_DY = -72
+LADDER_DY = -24
+
+
+def wait_ladder_unlock() -> None:
+    """テストと計測で、方向転換する前に200msの静止判定を進める。"""
+    from bd_util.ui import qt
+
+    # 低精度タイマーの早期発火を避け、先に始まった解除タイマーを処理する
+    loop = qt.QtCore.QEventLoop()
+    timer = qt.QTimer()
+    timer.setTimerType(qt.Qt.TimerType.PreciseTimer)
+    timer.setSingleShot(True)
+    timer.timeout.connect(loop.quit)
+    timer.start(220)
+    loop.exec()
 
 
 def drain_idle_events(
@@ -62,6 +77,7 @@ def exercise_drags(
     from maya import cmds
 
     from bd_tools.bd_channel_box.widget import ChannelBoxWidget
+    from bd_util import ui
     from bd_util.ui import FloatValueStepSpinBox, qt
 
     if isinstance(panel, ChannelBoxWidget):
@@ -90,6 +106,8 @@ def exercise_drags(
     origin = label.mapToGlobal(center)
     if ladder is not None:
         origin = label.screen().availableGeometry().center()
+    # 方向ロックのある版だけ、方向転換前に計測区間の外で静止する
+    locked = ladder and hasattr(ui.ValueDragInfo, "direction")
     before = [cmds.getAttr(plug) for plug in plugs]
     assert any(before), "倍率による変化を確認できる開始値が必要です"
     kind = qt.QEvent.Type
@@ -150,6 +168,8 @@ def exercise_drags(
             if ladder is not None:
                 # 同じ軌跡で上下だけの移動と、その次の横移動を別々に記録する
                 dy = LADDER_DY
+                if locked:
+                    wait_ladder_unlock()
                 time_step(
                     f"{key}_vertical", partial(send, kind.MouseMove, dx, dy)
                 )
@@ -162,6 +182,8 @@ def exercise_drags(
                 else:
                     dx += 150
                     after = [v * (10 if ladder else 2) for v in after]
+                if locked:
+                    wait_ladder_unlock()
                 time_step(
                     f"{key}_shifted", partial(send, kind.MouseMove, dx, dy)
                 )

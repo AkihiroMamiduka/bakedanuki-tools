@@ -32,6 +32,7 @@ from bd_tools.bd_channel_box.controller import (
     RotationDestination,
 )
 from bd_tools.bd_channel_box.widget import AttributeRowWidget, ChannelBoxWidget
+from scripts._stage4_drag import wait_ladder_unlock
 
 
 def test_batch_selection_notifies_native_and_final_state_once(
@@ -1423,13 +1424,20 @@ def test_value_drag_ladder_preserves_each_step_and_selection(
     # 上へ1段で両方のStepを10倍にし、戻したときには値を保つ
     placement = popup.geometry()
     height = popup.row_rect(0).height()
+    assert popup.info.direction == "horizontal"
+    wait_ladder_unlock()
+    assert popup.info.direction is None
     _drag_mouse(label, kind.MouseMove, 6, -height)
+    assert popup.info.direction == "vertical"
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 16, -height)
     assert popup.geometry() == placement
     assert (x.spin_box.value(), y.spin_box.value()) == (10, 11)
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 16)
     assert popup.info.current_text == "11 cm"
     assert popup.info.result_text == "+10 cm"
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 26)
     assert popup.info.current_text == "12 cm"
     assert popup.info.result_text == "+11 cm"
@@ -1472,7 +1480,9 @@ def test_value_drag_angle_ladder_cancels_all_nodes(
         "1",
     )
     height = popup.row_rect(0).height()
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 6, -height)
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 16, -height)
     assert popup.info.current_text == "30 deg"
     assert popup.info.result_text == "+30 deg"
@@ -1511,7 +1521,9 @@ def test_value_drag_integer_ladder_reports_clamped_delta(
     popup = _start_ladder(editor, label)
     assert popup.texts[-3:] == ("25", "2", "1")
     height = popup.row_rect(0).height()
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, 6, height)
+    wait_ladder_unlock()
     _drag_mouse(label, kind.MouseMove, -4, height)
     assert popup.info.current_text == "0"
     assert popup.info.result_text == "-1"
@@ -1610,7 +1622,9 @@ def test_animated_numeric_rows_mix_keyed_and_static_targets(
         label = _row(editor, "translateX").name_label
         popup = _start_ladder(editor, label)
         height = popup.row_rect(0).height()
+        wait_ladder_unlock()
         _drag_mouse(label, qt.QEvent.Type.MouseMove, 6, -height)
+        wait_ladder_unlock()
         _drag_mouse(label, qt.QEvent.Type.MouseMove, 16, -height)
         assert popup.info.current_text == "15 cm"
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -2017,6 +2031,7 @@ def test_layer_input_uses_native_key_target_and_one_undo(
             dy = -popup.row_rect(0).height()
             _drag_mouse(label, kind.MouseMove, 0, dy, button=middle)
             assert popup.info.result_text == "×1.000"
+            wait_ladder_unlock()
             _drag_mouse(label, kind.MouseMove, 150, dy, button=middle)
             assert popup.geometry() == placement
             assert popup.info.result_text == f"×{10 / original:.3f}"
@@ -2028,7 +2043,9 @@ def test_layer_input_uses_native_key_target_and_one_undo(
 
             # 2倍段に戻して確定するまで途中の打鍵とUndo履歴は作らない
             _drag_mouse(label, kind.MouseMove, 0, dy, button=middle)
+            wait_ladder_unlock()
             _drag_mouse(label, kind.MouseMove, 0, button=middle)
+            wait_ladder_unlock()
             _drag_mouse(label, kind.MouseMove, 150, button=middle)
             assert popup.info.current_text == "10 cm"
             assert popup.info.result_text == "×2.000"
