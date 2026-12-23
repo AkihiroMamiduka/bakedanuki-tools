@@ -64,7 +64,7 @@ def _compare(
 
 @pytest.mark.parametrize("dy", [-24, -72])
 def test_compare_ladders(tmp_path: Path, dy: int) -> None:
-    """新旧の段高で記録した移動量を表示し、欠測や導入前後の逆転を拒否する。"""
+    """ラダー導入時と導入後の比較で、同じ軌跡と全区間の記録を必須とする。"""
     measurements = {
         f"{button}_{phase}_{count}": {"ms": [1], "median_ms": 1}
         for button in ("left", "middle")
@@ -85,7 +85,33 @@ def test_compare_ladders(tmp_path: Path, dy: int) -> None:
     assert result.returncode == 0, result.stderr
     assert result.stdout.count("middle_shifted_1000") == 2
     assert f"vertical=上へ{-dy}px" in result.stdout
+    assert "静止時間は未記録" in result.stdout
+    assert "導入済み同士" not in result.stdout
     assert "導入前、導入後" in _compare(tmp_path, after, before).stderr
+
+    # 導入後の比較では移動量と方向転換前の静止時間の両方を揃える
+    conditions = dict(_CONDITIONS, scenario="4-11-7", samples=1)
+    after = dict(
+        after,
+        conditions=dict(conditions, drag_path={"dy": dy, "pause_ms": 220}),
+    )
+    updated = dict(after, revisions={"tools": "v2", "util": "v2"})
+    result = _compare(tmp_path, after, updated, "--parts")
+    assert result.returncode == 0, result.stderr
+    assert "ラダー導入済み同士" in result.stdout
+    assert "各220ms（計測外）" in result.stdout
+    assert result.stdout.count("middle_shifted_1000") == 2
+    for path in (
+        {"dy": dy * 2, "pause_ms": 220},
+        {"dy": dy, "pause_ms": 0},
+        {"dy": dy},
+    ):
+        updated["conditions"] = dict(conditions, drag_path=path)
+        assert "drag_path" in _compare(tmp_path, after, updated).stderr
+    updated["conditions"] = dict(
+        conditions, drag_path={"dy": dy, "pause_ms": -1}
+    )
+    assert "静止時間が不正" in _compare(tmp_path, after, updated).stderr
 
     del measurements["left_vertical_100"]
     assert "ラダー指標" in _compare(tmp_path, before, after).stderr

@@ -432,7 +432,7 @@ def _run(settings, result, meter):
     cmds.currentUnit(linear="cm", angle="deg")
     ladder = settings["ladder"]
     if ladder:
-        from _stage4_drag import LADDER_DY
+        from _stage4_drag import LADDER_DY, LADDER_PAUSE_MS
 
         result["ladder"] = ladder
         conditions.update(
@@ -442,6 +442,7 @@ def _run(settings, result, meter):
                 "left": [6, 16, 26],
                 "middle": [150, 300],
                 "dy": LADDER_DY,
+                "pause_ms": LADDER_PAUSE_MS,
             },
         )
     if not standalone:

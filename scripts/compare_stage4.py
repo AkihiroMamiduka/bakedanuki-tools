@@ -113,6 +113,10 @@ def _load(path: Path) -> dict:
         dy = path_data.get("dy") if isinstance(path_data, dict) else None
         if type(dy) is not int or dy >= 0:
             raise ValueError(f"{path} のラダーの上方向の移動量が不正です")
+        if "pause_ms" in path_data:
+            pause = path_data["pause_ms"]
+            if type(pause) is not int or pause < 0:
+                raise ValueError(f"{path} の方向転換前の静止時間が不正です")
         # 両側から同じ区間が欠けた場合も計測漏れとして扱う
         for tool in _TOOLS:
             metrics = result.get(tool)
@@ -263,12 +267,23 @@ def _compare(before, after, *, parts: bool) -> str:
     if selection:
         lines[0] += "  詳細計測" if a["selection_detail"] else "  通常計測"
     elif a.get("scenario") == "4-11-7":
-        if before.get("ladder") != "before" or after.get("ladder") != "after":
-            raise ValueError("ラダー導入前、導入後の順に指定してください")
+        # 導入後の操作調整では、比較元でも同じ段を切り替える
+        modes = before.get("ladder"), after.get("ladder")
+        if modes == ("after", "after"):
+            lines[0] += "  ラダー導入済み同士"
+        elif modes != ("before", "after"):
+            raise ValueError(
+                "ラダー導入前、導入後の順か、導入済み同士で指定してください"
+            )
         lines.append(
             f"vertical=上へ{-a['drag_path']['dy']}px  shifted=その後の横移動  "
             "加算は+1→+10、乗算は×2→×10の感度で比較"
         )
+        pause = a["drag_path"].get("pause_ms")
+        if pause is None:
+            lines.append("方向転換前の静止時間は未記録です")
+        else:
+            lines.append(f"方向転換前の静止は各{pause}ms（計測外）")
     elif a.get("scenario") == "4-10-3":
         lines[0] += "  詳細計測" if a["binding_detail"] else "  通常計測"
         lines.append(

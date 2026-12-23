@@ -10,7 +10,7 @@ from typing import cast
 from maya import cmds
 import pytest
 
-from scripts._stage4_drag import exercise_drags
+from scripts import _stage4_drag
 
 
 def _flush() -> None:
@@ -30,7 +30,7 @@ def _observe(monkeypatch: pytest.MonkeyPatch, channel: bool) -> Counter[str]:
     from bd_util.maya.ui.binding import plugs_drag_edit
     from bd_util.maya.ui.binding._float_plug_value import FloatPlugValue
     from bd_util.py.value_ladder import StepLadder
-    from bd_util.ui import ValueDrag
+    from bd_util.ui import ValueDrag, ValueDragInfo, ValueLadder
 
     calls: Counter[str] = Counter()
 
@@ -43,11 +43,16 @@ def _observe(monkeypatch: pytest.MonkeyPatch, channel: bool) -> Counter[str]:
             calls[label] += 1
             before = calls["read"]
             result = original(*args, **kwargs)
-            if label in ("current", "delta"):
+            if label in ("current", "delta", "info"):
                 calls["display_reads"] += calls["read"] - before
             return result
 
         monkeypatch.setattr(owner, method, count)
+
+    # ラダー本体の配置・再描画要求と、情報窓の追従を区別する
+    watch(ValueLadder, "move", "place")
+    watch(ValueLadder, "update", "redraw")
+    watch(ValueDragInfo, "display", "info")
 
     # 初期候補と、情報窓の現在値・増減量を監視する
     watch(StepLadder, "__post_init__", "candidates")
@@ -112,7 +117,17 @@ def test_ladder_activity(
             _flush()
             phases[key] = calls.copy()
 
-        exercise_drags(panel, nodes, measure, _flush, ladder=True)
+        # 静止中の枠の変更では、候補や表示値の取得も本体の描き直しも不要
+        wait = _stage4_drag.wait_ladder_unlock
+
+        def check_pause() -> None:
+            """操作後の実値照合を除き、方向を選び直せるまでの処理を調べる。"""
+            calls.clear()
+            wait()
+            assert not calls, calls
+
+        monkeypatch.setattr(_stage4_drag, "wait_ladder_unlock", check_pause)
+        _stage4_drag.exercise_drags(panel, nodes, measure, _flush, ladder=True)
     finally:
         if isinstance(panel, CtrlShpEditorWindow):
             panel.dock_closed.emit()
@@ -123,7 +138,7 @@ def test_ladder_activity(
         _flush()
         scene(new=True, force=True)
 
-    # 何も呼ばれないことが期待値の段変更でも、実際に計測したことを確認する
+    # 段変更では情報窓の追従とラダーの再描画要求だけを許す
     for button in ("left", "middle"):
         for phase in ("begin", "move", "vertical", "shifted", "commit"):
             key = f"{button}_{phase}"
@@ -131,6 +146,7 @@ def test_ladder_activity(
             moving = phase in ("move", "shifted")
             assert sample["candidates"] == int(phase == "begin"), key
             assert sample["display_reads"] == 0, key
+            assert sample["place"] == int(phase == "begin"), key
             if phase == "begin":
                 assert sample["resolve"] == len(nodes), sample
                 assert sample["current"] == 1
@@ -140,9 +156,12 @@ def test_ladder_activity(
                 if not channel:
                     assert sample["resolve"] == len(nodes), sample
             elif moving:
+                assert sample["redraw"] == 0 and sample["info"] == 1, sample
                 assert sample["resolve"] == 0
                 assert sample["validate"] == sample["preview"] == len(nodes)
                 assert sample["current"] == 1
                 assert sample["delta"] == int(button == "left")
             else:
-                assert not sample, sample
+                # 新旧の段と赤線を更新し、値は再取得せず情報窓だけを動かす
+                assert 1 <= sample["redraw"] <= 4, sample
+                assert sample == Counter(info=1, redraw=sample["redraw"])

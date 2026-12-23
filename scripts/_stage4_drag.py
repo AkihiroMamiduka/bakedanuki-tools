@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "LADDER_DY",
+    "LADDER_PAUSE_MS",
     "drain_idle_events",
     "exercise_drags",
     "exercise_drag_start",
@@ -23,6 +24,8 @@ __all__ = [
 
 # ラダー導入前の比較対象にも、現行の標準高で1段上がる軌跡を送る
 LADDER_DY = -24
+# 方向ロックの導入前後で、静止中にQtのイベントを処理する時間も揃える
+LADDER_PAUSE_MS = 220
 
 
 def wait_ladder_unlock() -> None:
@@ -35,7 +38,7 @@ def wait_ladder_unlock() -> None:
     timer.setTimerType(qt.Qt.TimerType.PreciseTimer)
     timer.setSingleShot(True)
     timer.timeout.connect(loop.quit)
-    timer.start(220)
+    timer.start(LADDER_PAUSE_MS)
     loop.exec()
 
 
@@ -72,12 +75,11 @@ def exercise_drags(
     Qtのイベント処理を1回ずつ実行し、その区間の所要時間を記録する。
     cancelの場合は移動後に計測外で取り消し、開始値への復元を確認する。
     ladderを指定した場合は同じ上下・左右操作を追加し、Falseで導入前、
-    Trueで導入後の感度を検証する。
+    Trueで導入後の感度を検証する。どちらも方向転換前に計測外で静止する。
     """
     from maya import cmds
 
     from bd_tools.bd_channel_box.widget import ChannelBoxWidget
-    from bd_util import ui
     from bd_util.ui import FloatValueStepSpinBox, qt
 
     if isinstance(panel, ChannelBoxWidget):
@@ -106,8 +108,6 @@ def exercise_drags(
     origin = label.mapToGlobal(center)
     if ladder is not None:
         origin = label.screen().availableGeometry().center()
-    # 方向ロックのある版だけ、方向転換前に計測区間の外で静止する
-    locked = ladder and hasattr(ui.ValueDragInfo, "direction")
     before = [cmds.getAttr(plug) for plug in plugs]
     assert any(before), "倍率による変化を確認できる開始値が必要です"
     kind = qt.QEvent.Type
@@ -168,8 +168,7 @@ def exercise_drags(
             if ladder is not None:
                 # 同じ軌跡で上下だけの移動と、その次の横移動を別々に記録する
                 dy = LADDER_DY
-                if locked:
-                    wait_ladder_unlock()
+                wait_ladder_unlock()
                 time_step(
                     f"{key}_vertical", partial(send, kind.MouseMove, dx, dy)
                 )
@@ -182,8 +181,7 @@ def exercise_drags(
                 else:
                     dx += 150
                     after = [v * (10 if ladder else 2) for v in after]
-                if locked:
-                    wait_ladder_unlock()
+                wait_ladder_unlock()
                 time_step(
                     f"{key}_shifted", partial(send, kind.MouseMove, dx, dy)
                 )
