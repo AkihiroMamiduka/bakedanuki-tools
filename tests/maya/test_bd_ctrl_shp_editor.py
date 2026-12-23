@@ -1932,16 +1932,18 @@ def test_shape_combo_tracks_external_protection(
     combo = window.shape_combo
     assert combo.currentText() == "Cube" and combo.isEnabled()
 
-    # 補助シェイプがあれば通常版Cubeの削除を禁止する
-    focus = cmds.createNode(
-        "bdCtrlShp_FocusBoundingBox", parent="arm", skipSelect=True
-    )
-    _events()
-    assert combo.currentText() == "Cube" and not combo.isEnabled()
-    assert "FocusBoundingBox" in combo.toolTip()
-    cmds.delete(focus)
-    _events()
-    assert combo.isEnabled() and "FocusBoundingBox" not in combo.toolTip()
+    # 補助シェイプは両版とも選択を変えずに通常版Cubeの削除を抑止する
+    for focus_type in (
+        "bdCtrlShp_FocusBoundingBox",
+        "bdCtrlShp_DeformableFocusBoundingBox",
+    ):
+        focus = cmds.createNode(focus_type, parent="arm", skipSelect=True)
+        _events()
+        assert combo.currentText() == "Cube" and not combo.isEnabled()
+        assert "FocusBoundingBox" in combo.toolTip()
+        cmds.delete(focus)
+        _events()
+        assert combo.isEnabled() and "FocusBoundingBox" not in combo.toolTip()
 
     # 2つ目の本体を追加し、元の本体だけを削除して未対応型へ移る
     other = cmds.createNode("bdCtrlShp_Sphere", parent="arm", skipSelect=True)

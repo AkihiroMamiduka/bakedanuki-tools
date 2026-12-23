@@ -595,7 +595,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
 - [ ] **5. [変形とフォーカス範囲](bd_ctrl_shp_editor.md#第5段階-変形とフォーカス範囲)**
   Cubeを対象に[共通処理とEditorの分担](architecture.md#第5段階の分担)に沿って進める。
   [検証計画](testing.md#第5段階-変形とフォーカス範囲の検証計画)の各操作を小工程ごとに確認する。部品名は案。
-  - [ ] **5-0（util）**　`bdCtrlShp_DeformableFocusBoundingBox` の詳細設計・開発・性能検証
+  - [x] **5-0（util）**　`bdCtrlShp_DeformableFocusBoundingBox` の詳細設計・開発・性能検証
   - [ ] **5-1（util）**　本体・フォーカスの通常版／変形版の定義と設定情報の共通化
   - [ ] **5-2（util）**　追加属性の保護、全接続の事前切断と安全な削除
   - [ ] **5-3（util）**　通常版と変形版の作成・置換・削除、互換性のある入出力の復元

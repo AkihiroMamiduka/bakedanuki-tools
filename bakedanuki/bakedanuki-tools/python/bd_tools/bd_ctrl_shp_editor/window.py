@@ -553,7 +553,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             return
         node_type = om.MFnDependencyNode(node).typeName
         if (
-            node_type == node_types.BdCtrlShpFocusBoundingBox.NODE_TYPE
+            node_type
+            in (
+                node_types.BdCtrlShpFocusBoundingBox.NODE_TYPE,
+                node_types.BdCtrlShpDeformableFocusBoundingBox.NODE_TYPE,
+            )
             or ctrl_shp.definition_for_node_type(node_type) is not None
         ):
             self.controller_tree.appearance.child_changed(parent)
