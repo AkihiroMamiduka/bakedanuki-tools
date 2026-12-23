@@ -19,6 +19,7 @@ OUTPUT = ROOT / "build" / "stage49"
 OUTPUT_KEY = "BD_STAGE4_MEASURE_DIR"
 COUNTS = (1, 100, 1000)
 SMALL = 10
+RESPONSES = ("continuous", "pause", "step")
 
 
 def _revision(root: Path) -> str:
@@ -59,8 +60,8 @@ def _launch() -> int:
     mode.add_argument("--channel-only", action="store_true")
     mode.add_argument(
         "--ladder",
-        choices=("before", "after"),
-        help="両ツールで段の切り替えを含む同じ軌跡を送り、導入前後の実値を検証する",
+        choices=("before", "after", "response"),
+        help="ラダー導入前後の比較、または連続・静止・段変更後の横移動を測る",
     )
     mode.add_argument(
         "--editor-binding",
@@ -341,16 +342,22 @@ def _exercise(
 
         def time_step(key, operation):
             """1ジェスチャー内の各区間を同じ件数の別指標に分ける。"""
-            meter.step(f"{key}_{count}", operation)
+            meter.step(f"{prefix}{key}_{count}", operation)
 
-        for _ in meter.trials:
-            exercise_drags(
-                panel if panel is not None else channel,
-                targets,
-                time_step,
-                _flush,
-                ladder=ladder,
-            )
+        # 試行ごとに先頭をずらし、同じ条件が常に最初になる偏りを避ける
+        paths = RESPONSES if ladder == "response" else (None,)
+        for trial in meter.trials:
+            start = trial % len(paths)
+            for path in paths[start:] + paths[:start]:
+                prefix = f"{path}_" if path else ""
+                exercise_drags(
+                    panel if panel is not None else channel,
+                    targets,
+                    time_step,
+                    _flush,
+                    ladder=ladder != "before" if ladder else None,
+                    response=path,
+                )
 
     if panel is None:
         return
@@ -445,6 +452,18 @@ def _run(settings, result, meter):
                 "pause_ms": LADDER_PAUSE_MS,
             },
         )
+        if ladder == "response":
+            conditions.update(
+                scenario="4-12-9-1",
+                response_order=RESPONSES,
+                rotate_each_trial=True,
+                split_drag=True,
+            )
+            conditions["drag_path"].update(
+                left=[6, 16, 26, 36, 46],
+                middle=[150, 300, 450, 600],
+                pauses={"continuous": 0, "pause": 2, "step": 2},
+            )
     if not standalone:
         from maya import utils
 
@@ -552,7 +571,7 @@ def _run(settings, result, meter):
             lambda: widget.controller.node_names,
             lambda node: node + ".translateX",
             channel=widget if ladder else None,
-            ladder=ladder == "after" if ladder else None,
+            ladder=ladder,
         )
     if standalone:
         widget.dispose()
@@ -704,7 +723,7 @@ def _run_editor(settings, result, meter, nodes, *, prepare=None):
             panel.selected_controllers,
             lambda node: node + "BDMainShape.offset1P",
             panel=panel,
-            ladder=ladder == "after" if ladder else None,
+            ladder=ladder,
         )
     if standalone:
         panel.dock_closed.emit()
@@ -751,10 +770,12 @@ def _start(*, standalone: bool = False) -> None:
             dedicated = selection or binding or query or drag
             samples = 15 if dedicated else (7 if standalone else 5)
             detail = settings["selection_detail"]
+            response = settings["ladder"] == "response"
             meter = Recorder(
                 _flush,
                 samples,
                 split_selection=detail,
+                split_drag=response,
                 warmup=0 if drag else 2,
             )
             profile = nullcontext()
@@ -766,7 +787,7 @@ def _start(*, standalone: bool = False) -> None:
                 profile = meter.profile(editor=True, binding=True)
             elif detail and selection == "channel":
                 profile = meter.profile(editor=False)
-            elif standalone and not dedicated:
+            elif standalone and not dedicated and not response:
                 profile = meter.profile(
                     editor=not settings["channel_only"],
                     tabs=bool(settings["tabs"]),

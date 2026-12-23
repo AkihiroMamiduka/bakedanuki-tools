@@ -4,13 +4,19 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
-from typing import cast
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Literal, cast
 
 from maya import cmds
 import pytest
 
 from scripts import _stage4_drag
+from scripts._stage4_profile import Recorder
+
+if TYPE_CHECKING:
+    from bd_tools.bd_channel_box.widget import ChannelBoxWidget
+    from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
 
 
 def _flush() -> None:
@@ -74,11 +80,13 @@ def _observe(monkeypatch: pytest.MonkeyPatch, channel: bool) -> Counter[str]:
     return calls
 
 
-@pytest.mark.parametrize("channel", [False, True], ids=["editor", "channel"])
-def test_ladder_activity(
-    monkeypatch: pytest.MonkeyPatch, channel: bool
-) -> None:
-    """加算・乗算の各区間での対象解決、検証、仮反映と表示用の照会を検査する。"""
+@contextmanager
+def _ladder_panel(
+    channel: bool,
+) -> Generator[
+    tuple[ChannelBoxWidget | CtrlShpEditorWindow, tuple[str, str]], None, None
+]:
+    """両ツールで同じ2件を選択し、検査後にパネルとシーンを破棄する。"""
     from bd_tools.bd_channel_box.widget import ChannelBoxWidget
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
     from bd_util.ui import qt
@@ -105,7 +113,24 @@ def test_ladder_activity(
         cmds.select(*nodes, replace=True)
         panel.refresh()
         _flush()
+        yield panel, nodes
+    finally:
+        if isinstance(panel, CtrlShpEditorWindow):
+            panel.dock_closed.emit()
+        else:
+            panel.dispose()
+            panel.close()
+        panel.deleteLater()
+        _flush()
+        scene(new=True, force=True)
 
+
+@pytest.mark.parametrize("channel", [False, True], ids=["editor", "channel"])
+def test_ladder_activity(
+    monkeypatch: pytest.MonkeyPatch, channel: bool
+) -> None:
+    """加算・乗算の各区間での対象解決、検証、仮反映と表示用の照会を検査する。"""
+    with _ladder_panel(channel) as (panel, nodes):
         # 実値照合やUndoの呼び出しを含めず、イベント処理までを一つの区間にする
         calls = _observe(monkeypatch, channel)
         phases: dict[str, Counter[str]] = {}
@@ -128,15 +153,6 @@ def test_ladder_activity(
 
         monkeypatch.setattr(_stage4_drag, "wait_ladder_unlock", check_pause)
         _stage4_drag.exercise_drags(panel, nodes, measure, _flush, ladder=True)
-    finally:
-        if isinstance(panel, CtrlShpEditorWindow):
-            panel.dock_closed.emit()
-        else:
-            panel.dispose()
-            panel.close()
-        panel.deleteLater()
-        _flush()
-        scene(new=True, force=True)
 
     # 段変更では情報窓の追従とラダーの再描画要求だけを許す
     for button in ("left", "middle"):
@@ -165,3 +181,53 @@ def test_ladder_activity(
                 # 新旧の段と赤線を更新し、値は再取得せず情報窓だけを動かす
                 assert 1 <= sample["redraw"] <= 4, sample
                 assert sample == Counter(info=1, redraw=sample["redraw"])
+
+
+@pytest.mark.parametrize("channel", [False, True], ids=["editor", "channel"])
+@pytest.mark.parametrize("response", ["continuous", "pause", "step"])
+def test_ladder_response(
+    monkeypatch: pytest.MonkeyPatch,
+    channel: bool,
+    response: Literal["continuous", "pause", "step"],
+) -> None:
+    """静止を計測外に置き、再開直後と後続2回の入力・イベント処理を分ける。"""
+    meter = Recorder(_flush, samples=1, warmup=0, split_drag=True)
+    trace: list[str] = []
+    wait = _stage4_drag.wait_ladder_unlock
+
+    def pause() -> None:
+        """静止区間の位置を記録し、実際の方向ロックも解除する。"""
+        trace.append("wait")
+        wait()
+
+    def measure(key: str, operation: Callable[[], None]) -> None:
+        """計測した操作の順序を静止区間と合わせて記録する。"""
+        trace.append(key)
+        meter.step(key, operation)
+
+    monkeypatch.setattr(_stage4_drag, "wait_ladder_unlock", pause)
+    with _ladder_panel(channel) as (panel, nodes):
+        _stage4_drag.exercise_drags(
+            panel, nodes, measure, _flush, ladder=True, response=response
+        )
+
+    # 段変更の有無にかかわらず、静止する条件では同じ2回分を待つ
+    expected: list[str] = []
+    for button in ("left", "middle"):
+        expected.extend((f"{button}_begin", f"{button}_move"))
+        if response != "continuous":
+            expected.append("wait")
+            if response == "step":
+                expected.append(f"{button}_vertical")
+            expected.append("wait")
+        expected.extend(
+            f"{button}_{phase}"
+            for phase in ("resume", "next", "last", "commit")
+        )
+    assert trace == expected
+    result = meter.report()
+    assert list(result) == [key for key in expected if key != "wait"]
+    for key, sample in result.items():
+        parts = cast(dict[str, dict[str, list[int]]], sample["parts"])
+        for part in ("gesture", "events"):
+            assert parts[part]["calls"] == [1], (key, part)

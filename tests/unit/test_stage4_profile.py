@@ -66,6 +66,34 @@ def test_interrupted_drag(monkeypatch: pytest.MonkeyPatch) -> None:
     assert meter.report() == {}
 
 
+def test_drag_response_timing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """440msの静止を除き、再開入力と後続イベントを同じ境界で計測する。"""
+    with pytest.raises(ValueError, match="別々"):
+        profile.Recorder(
+            lambda: None, samples=1, split_selection=True, split_drag=True
+        )
+
+    times = iter((0, 3, 5, 445, 457, 461, 461, 462, 465))
+    monkeypatch.setattr(
+        profile, "perf_counter_ns", lambda: next(times) * 10**6
+    )
+    meter = profile.Recorder(
+        lambda: None, samples=1, split_drag=True, warmup=0
+    )
+    for phase in ("move", "resume", "next"):
+        meter.step(phase, lambda: None)
+    result = meter.report()
+    assert result["resume"] == {
+        "ms": [16.0],
+        "median_ms": 16.0,
+        "parts": {
+            "gesture": {"ms": [12.0], "calls": [1]},
+            "events": {"ms": [4.0], "calls": [1]},
+        },
+    }
+    assert result["next"]["ms"] == [4.0]
+
+
 def test_selection_timing(monkeypatch: pytest.MonkeyPatch) -> None:
     """選択中と選択後の境界を共用し、例外後に準備2回を除いた値を残す。"""
     now = 0

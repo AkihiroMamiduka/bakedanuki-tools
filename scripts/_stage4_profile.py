@@ -52,6 +52,7 @@ class Recorder:
         samples: int,
         *,
         split_selection: bool = False,
+        split_drag: bool = False,
         warmup: int = 2,
     ) -> None:
         """通常は先頭2回を除外し、warmup=0では初回の遅延も集計に含める。"""
@@ -62,11 +63,15 @@ class Recorder:
         self._records: dict[str, list[_Reading]] = {}
         self._observed: set[str] = set()
         self._split_selection = split_selection
-        self._split_drag = False
+        if split_selection and split_drag:
+            raise ValueError("選択とドラッグの内訳は別々に記録します")
+        self._split_drag = split_drag
         self._phase = ""
         self._gc_start = 0
         if split_selection:
             self._observed.update(("select", "events"))
+        if split_drag:
+            self._observed.update(("gesture", "events"))
 
     def _observe_gc(self, phase: str, info: dict[str, int]) -> None:
         """自動回収の設定を保ち、操作に重なったPythonのGCだけを世代別に測る。"""

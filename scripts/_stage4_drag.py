@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import partial
 from time import perf_counter_ns
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from bd_tools.bd_channel_box.widget import ChannelBoxWidget
@@ -68,6 +68,7 @@ def exercise_drags(
     *,
     cancel: bool = False,
     ladder: bool | None = None,
+    response: Literal["continuous", "pause", "step"] | None = None,
 ) -> None:
     """左・中ドラッグを1回ずつ送り、計測外で対象全件と1操作の履歴を検証する。
 
@@ -76,11 +77,15 @@ def exercise_drags(
     cancelの場合は移動後に計測外で取り消し、開始値への復元を確認する。
     ladderを指定した場合は同じ上下・左右操作を追加し、Falseで導入前、
     Trueで導入後の感度を検証する。どちらも方向転換前に計測外で静止する。
+    response指定時は連続・同段で静止・段変更後の横移動を3回ずつ測る。
     """
     from maya import cmds
 
     from bd_tools.bd_channel_box.widget import ChannelBoxWidget
     from bd_util.ui import FloatValueStepSpinBox, qt
+
+    if response is not None and ladder is not True:
+        raise ValueError("静止後の応答はラダー導入後の版で計測します")
 
     if isinstance(panel, ChannelBoxWidget):
         selected = tuple(
@@ -166,27 +171,37 @@ def exercise_drags(
             check(after)
             dy = 0
             if ladder is not None:
-                # 同じ軌跡で上下だけの移動と、その次の横移動を別々に記録する
-                dy = LADDER_DY
-                wait_ladder_unlock()
-                time_step(
-                    f"{key}_vertical", partial(send, kind.MouseMove, dx, dy)
+                # 静止だけの場合も、段変更時と同じ長さのイベントループを2回通す
+                if response != "continuous":
+                    wait_ladder_unlock()
+                    if response != "pause":
+                        dy = LADDER_DY
+                        time_step(
+                            f"{key}_vertical",
+                            partial(send, kind.MouseMove, dx, dy),
+                        )
+                        assert drag.is_active
+                        check_empty("vertical")
+                        check(after)
+                    wait_ladder_unlock()
+
+                # 連続入力の間は代表値だけを照合し、最後に全件と履歴を検査する
+                phases = (
+                    ("resume", "next", "last") if response else ("shifted",)
                 )
-                assert drag.is_active
-                check_empty("vertical")
-                check(after)
-                if key == "left":
-                    dx += 10
-                    after = [v + (10 if ladder else 1) for v in after]
-                else:
-                    dx += 150
-                    after = [v * (10 if ladder else 2) for v in after]
-                wait_ladder_unlock()
-                time_step(
-                    f"{key}_shifted", partial(send, kind.MouseMove, dx, dy)
-                )
-                assert drag.is_active
-                check_empty("shifted")
+                upper_step = ladder and dy != 0
+                for phase in phases:
+                    dx += 10 if key == "left" else 150
+                    time_step(
+                        f"{key}_{phase}", partial(send, kind.MouseMove, dx, dy)
+                    )
+                    assert drag.is_active
+                    if key == "left":
+                        after = [v + (10 if upper_step else 1) for v in after]
+                    else:
+                        after = [v * (10 if upper_step else 2) for v in after]
+                    assert editor.spin_box.value() == after[-1]
+                check_empty(phases[-1])
                 check(after)
             if cancel:
                 # 取消後のボタン解放でも仮反映が確定されないことを確認する
