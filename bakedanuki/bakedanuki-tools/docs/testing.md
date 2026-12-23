@@ -3035,6 +3035,11 @@ utilの `tests/maya/ctrl_shp` で検証しています。
 - 接続の切断を伴う削除はutilの `test_safe_deletion.py` などで検証します。
   Editorの `None` は、接続やフォーカス設定を再作成時に復元できるまで削除を制限します。
 
+工程5-3では、Black・Pyrightと単体342件、Maya 2025／2026／2027でEditorの各301件が
+通りました。同じオフスクリーン条件で `test_shape_combo_preserves_existing_shape` を実行し、
+変形版Cubeと本体なしの混在で、空の親への作成とUndoの前後に既存の実体と変形接続が残ること、
+Sphereとの混在では従来どおり置換を禁止することを確認しました。
+
 以下は実装後にMaya 2025／2026／2027で確認する項目です。UIと、UIを開かずに呼ぶ
 EditorのPython APIで、同じ操作後のノード構成・実値・接続・Undo履歴を照合します。
 

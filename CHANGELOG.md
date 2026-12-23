@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` で変形版Cubeと本体のない親を同時に選択して `Cube` を指定すると、
+  既存の変形版と接続を維持し、空の親だけに通常版を作成します。工程5-3対応の
+  `bakedanuki-util` が必要です。シーンと個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の `None` で削除予定のシェイプにユーザー追加属性がある場合、
   その親だけを警告して残します。形状欄のツールチップと `Editor.preview_shape()` の
   `skipped` で理由を確認できます。工程5-2対応の `bakedanuki-util` が必要です。

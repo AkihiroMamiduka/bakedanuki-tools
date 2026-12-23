@@ -2107,12 +2107,16 @@ def test_selection_refresh_after_undo_before_shape_commit(
 
 
 @pytest.mark.parametrize("shape", ("Sphere", "DeformableCube"))
-def test_shape_combo_preserves_unsupported_shape(
+def test_shape_combo_preserves_existing_shape(
     window: CtrlShpEditorWindow, shape: str
 ) -> None:
-    """未対応の形状を識別し、混在時にも対象全体の編集を制限する。"""
+    """混在時に変形版Cubeはそのまま残し、別形状の置換は禁止する。"""
     cmds.loadPlugin("bdUtilNodes", quiet=True)
     cmds.createNode("bdCtrlShp_" + shape, name="original", parent="arm")
+    can_create = shape == "DeformableCube"
+    if can_create:
+        cmds.connectAttr("arm.scale", "original.deformScale")
+    original = cmds.ls("original", uuid=True)
     window.editor.add_controllers("arm", "hand")
     cmds.select("arm", replace=True)
     window.refresh()
@@ -2120,14 +2124,26 @@ def test_shape_combo_preserves_unsupported_shape(
     assert not combo.isEnabled() and combo.currentIndex() == -1
     assert combo.placeholderText() == shape
 
-    # 検索条件で未対応の行を外したときだけ残りの親を編集できる
+    # 本体のない親だけを表示すればどちらの組み合わせでも作成できる
     cmds.select("arm", "hand", replace=True)
     _events()
-    assert not combo.isEnabled() and combo.placeholderText() == "Mixed"
+    assert (
+        combo.isEnabled() == can_create and combo.placeholderText() == "Mixed"
+    )
     window.search_edit.setText("hand")
     assert combo.isEnabled() and combo.currentText() == "None"
     window.search_edit.clear()
-    assert not combo.isEnabled() and combo.placeholderText() == "Mixed"
+    assert (
+        combo.isEnabled() == can_create and combo.placeholderText() == "Mixed"
+    )
+    if can_create:
+        cmds.flushUndo()
+        _activate_shape(window, 1)
+        assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_Cube"
+        assert cmds.isConnected("arm.scale", "original.deformScale")
+        cmds.undo()
+        assert not cmds.objExists("handBDMainShape")
+    assert cmds.ls("original", uuid=True) == original
     assert cmds.nodeType("original") == "bdCtrlShp_" + shape
 
 
