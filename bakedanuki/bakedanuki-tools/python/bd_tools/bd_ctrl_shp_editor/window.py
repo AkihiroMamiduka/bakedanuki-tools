@@ -12,7 +12,6 @@ from typing import Literal, cast
 
 from maya.api import OpenMaya as om
 
-from bd_util import node_types
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import (
     MayaAttributeEdit,
@@ -552,14 +551,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if not node.hasFn(om.MFn.kShape):
             return
         node_type = om.MFnDependencyNode(node).typeName
-        if (
-            node_type
-            in (
-                node_types.BdCtrlShpFocusBoundingBox.NODE_TYPE,
-                node_types.BdCtrlShpDeformableFocusBoundingBox.NODE_TYPE,
-            )
-            or ctrl_shp.definition_for_node_type(node_type) is not None
-        ):
+        definition = ctrl_shp.definition_for_node_type(
+            node_type, include_focus=True
+        )
+        if definition is not None:
             self.controller_tree.appearance.child_changed(parent)
             self._shape_pending = True
             if not self._timer.isActive():

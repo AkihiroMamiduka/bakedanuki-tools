@@ -10,8 +10,9 @@
 ### Changed
 
 - `bdCtrlShpEditor` で変形版フォーカスを認識し、通常版と同様に本体だけの削除を防ぎます。
-  外部からの追加・削除にも追従します。工程5-0対応の `bakedanuki-util` と
-  `bdUtilNodes.mll` に更新してください。既存のシーンや設定の移行は不要です。
+  外部からの追加・削除にも追従し、本体とフォーカスの判定には `bd_util.maya.ctrl_shp` の
+  共通定義を使います。工程5-1対応の `bakedanuki-util` と工程5-0以降の `bdUtilNodes.mll` を
+  使用してください。既存のシーンや設定の移行は不要です。
 - `bdCtrlShpEditor` と `bdChannelBox` の[ラダー編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#操作の開始と終了)で、
   横移動中は値だけ、縦移動中は段だけが変わります。ボタンを押したまま0.2秒止めると
   情報窓の枠の強調が消え、方向を切り替えられます。標準段高を24論理px、遊びを3論理pxに戻しました。
