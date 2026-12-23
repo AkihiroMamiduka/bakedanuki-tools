@@ -116,6 +116,8 @@ class _Target:
 class TreeAppearance(qt.QObject):
     """登録先の追加・削除と、既存の行への差分通知を分ける。"""
 
+    protection_changed = qt.Signal()
+
     def __init__(
         self, owner: qt.QWidget, apply: Callable[[object, Appearance], None]
     ) -> None:
@@ -232,8 +234,16 @@ class TreeAppearance(qt.QObject):
     def _attribute_changed(
         self, message: int, plug: om.MPlug, _other: om.MPlug, key: object
     ) -> None:
-        """値の設定と接続変更だけを扱い、読取りによる通知を無視する。"""
+        """追加属性の構成変更と色の再取得を分け、読取り通知を無視する。"""
         node = om.MNodeMessage
+        if message & (
+            node.kAttributeAdded
+            | node.kAttributeRemoved
+            | node.kAttributeRenamed
+        ):
+            # 削除中のプラグを参照せず、構成が確定した後の再判定を依頼する
+            self.protection_changed.emit()
+            return
         if message & (
             node.kAttributeSet | node.kConnectionMade | node.kConnectionBroken
         ):

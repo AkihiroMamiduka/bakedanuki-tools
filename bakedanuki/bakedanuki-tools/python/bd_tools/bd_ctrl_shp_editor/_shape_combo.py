@@ -100,10 +100,17 @@ class ShapeComboBox(qt.QComboBox):
             preview = query.preview_shape(*names, shape_type=shape)
             item.setEnabled(preview.can_apply)
             enabled |= preview.would_change
-            if preview.errors:
-                error = preview.errors[0]
+            errors = preview.errors
+            if errors:
+                error = errors[0]
                 reasons.append(
                     f"{shape}  {error.controller_name}  {error.reason}"
+                )
+            skipped = preview.skipped
+            if skipped:
+                first = skipped[0]
+                reasons.append(
+                    f"{shape}  {first.controller_name} を除外  {first.reason}"
                 )
         self.setEnabled(enabled)
         self.setToolTip("\n".join(reasons) or _HELP)

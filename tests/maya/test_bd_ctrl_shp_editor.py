@@ -27,6 +27,7 @@ from bd_tools.bd_ctrl_shp_editor import (
 from bd_tools.bd_ctrl_shp_editor import move_dialog
 from bd_tools.bd_ctrl_shp_editor import window as editor_window
 from bd_tools.bd_ctrl_shp_editor.editor import ControllerQuery
+from bd_util import node_types
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ctrl_shp import inspection
 from bd_util.maya.ui import (
@@ -598,6 +599,75 @@ def test_editor_cube_settings_use_latest_successful_delete() -> None:
     cmds.delete("armBDMainShape")
     editor.set_shape("arm", shape_type="Cube")
     assert cmds.getAttr("armBDMainShape.geoScaleX") == 3.0
+
+
+def test_editor_warns_when_all_cubes_are_protected() -> None:
+    """削除候補が全て保護されるときも、実行時だけ警告し履歴を残さない。"""
+    editor = Editor()
+    editor.add_controllers("arm", "hand")
+    editor.set_shape("arm", shape_type="Cube")
+    cmds.addAttr("armBDMainShape", longName="keepMe", attributeType="bool")
+    cmds.flushUndo()
+    warnings: list[str] = []
+
+    def record(message: str, kind: int, _data: object) -> None:
+        """対象の追加属性を含むMayaの警告を数える。"""
+        if kind == om.MCommandMessage.kWarning and "keepMe" in message:
+            warnings.append(message)
+
+    callback = om.MCommandMessage.addCommandOutputCallback(record)
+    try:
+        preview = editor.preview_shape("arm", "hand", shape_type=None)
+        assert not preview.errors and not preview.can_apply
+        assert not preview.would_change and not warnings
+        with patch.object(ctrl_shp, "capture_cube_settings") as capture:
+            editor.set_shape("arm", "hand", shape_type=None)
+            capture.assert_not_called()
+    finally:
+        om.MMessage.removeCallback(callback)
+    assert len(warnings) == 1 and "armBDMainShape" in warnings[0]
+    assert cmds.objExists("armBDMainShape.keepMe")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.mark.parametrize("late", (False, True))
+def test_editor_keeps_saved_settings_for_protected_cube(
+    monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
+    """初回確認時と実行直前のどちらで除外しても、前回の退避値を保つ。"""
+    editor = Editor()
+    editor.add_controllers("arm", "hand")
+    editor.set_shape("arm", "hand", shape_type="Cube")
+    body = "armBDMainShape"
+    _set_scalar(body + ".geoScaleX", 2.0)
+    editor.set_shape("arm", shape_type=None)
+    cmds.undo()
+    _set_scalar(body + ".geoScaleX", 3.0)
+    _set_scalar("handBDMainShape.geoScaleX", 4.0)
+    capture = ctrl_shp.capture_cube_settings
+    captured: list[str] = []
+
+    def capture_and_protect(shape: node_types.Shape) -> ctrl_shp.CubeSettings:
+        """事前確認後に追加属性が作られる状況も再現する。"""
+        settings = capture(shape)
+        captured.append(settings.name)
+        if late and settings.name == body:
+            cmds.addAttr(body, longName="keepMe", attributeType="bool")
+        return settings
+
+    if not late:
+        cmds.addAttr(body, longName="keepMe", attributeType="bool")
+    monkeypatch.setattr(ctrl_shp, "capture_cube_settings", capture_and_protect)
+    editor.set_shape("arm", "hand", shape_type=None)
+    assert (body in captured) == late
+    assert cmds.objExists(body + ".keepMe")
+    assert not cmds.objExists("handBDMainShape")
+
+    # 保護された本体を外部で削除し、各親で最後に成功した値を取り出す
+    cmds.delete(body)
+    editor.set_shape("arm", "hand", shape_type="Cube")
+    assert cmds.getAttr(body + ".geoScaleX") == 2.0
+    assert cmds.getAttr("handBDMainShape.geoScaleX") == 4.0
 
 
 def test_editor_rejects_connections_before_reading_cube_settings(
@@ -2082,6 +2152,42 @@ def test_shape_combo_restores_display_when_parent_locked(
     assert cmds.ls(long=True) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     _assert_synced(window, "arm", "hand")
+
+
+def test_shape_combo_shows_protected_cube_and_partial_delete(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """除外理由と混在状態を表示し、削除とUndoで選択順を維持する。"""
+    _select_cubes(window)
+    combo = window.shape_combo
+    cmds.addAttr("armBDMainShape", longName="keepMe", attributeType="bool")
+    _events()
+    assert combo.isEnabled() and "keepMe" in combo.toolTip()
+    cmds.flushUndo()
+    _activate_shape(window, 0)
+    assert combo.placeholderText() == "Mixed"
+    assert "keepMe" in combo.toolTip()
+    assert not combo.model().index(0, 0).flags() & qt.Qt.ItemFlag.ItemIsEnabled
+    assert cmds.objExists("armBDMainShape.keepMe")
+    assert not cmds.objExists("handBDMainShape")
+    _assert_synced(window, "arm", "hand")
+
+    cmds.undo()
+    _events()
+    assert combo.currentText() == "Cube" and combo.isEnabled()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _assert_synced(window, "arm", "hand")
+
+    # 全てが保護された場合も、操作できない理由を表示する
+    cmds.addAttr("handBDMainShape", longName="extra", attributeType="bool")
+    _events()
+    assert not combo.isEnabled() and "keepMe" in combo.toolTip()
+    cmds.renameAttr("armBDMainShape.keepMe", "newName")
+    _events()
+    assert "newName" in combo.toolTip()
+    cmds.deleteAttr("handBDMainShape.extra")
+    _events()
+    assert combo.isEnabled() and "newName" in combo.toolTip()
 
 
 def test_shape_combo_rechecks_replaced_body_before_delete(

@@ -321,6 +321,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         )
         self.controller_tree.selection_requested.connect(self._select)
         self.controller_tree.targets_changed.connect(self._sync_targets)
+        self.controller_tree.appearance.protection_changed.connect(
+            self._schedule_shape
+        )
         self.controller_tree.reorder_requested.connect(self._reorder)
         self.controller_tree.itemChanged.connect(self._name_changed)
         self.controller_tree.customContextMenuRequested.connect(
@@ -556,9 +559,15 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         )
         if definition is not None:
             self.controller_tree.appearance.child_changed(parent)
-            self._shape_pending = True
-            if not self._timer.isActive():
-                self._timer.start(0)
+            self._schedule_shape()
+
+    def _schedule_shape(self) -> None:
+        """シェイプや追加属性の構成変更をまとめ、削除可否を再確認する。"""
+        if self.is_disposed:
+            return
+        self._shape_pending = True
+        if not self._timer.isActive():
+            self._timer.start(0)
 
     def _maya_selected(self, *_args: object) -> None:
         """同じ操作中の選択通知をまとめ、確定した選択との照合を予約する。"""

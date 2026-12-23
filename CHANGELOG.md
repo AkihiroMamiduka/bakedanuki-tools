@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の `None` で削除予定のシェイプにユーザー追加属性がある場合、
+  その親だけを警告して残します。形状欄のツールチップと `Editor.preview_shape()` の
+  `skipped` で理由を確認できます。工程5-2対応の `bakedanuki-util` が必要です。
+  旧版の `bdUtilCommands.py` をロード済みなら Maya を再起動してください。シーン移行は不要です。
+
 - `bdCtrlShpEditor` で変形版フォーカスを認識し、通常版と同様に本体だけの削除を防ぎます。
   外部からの追加・削除にも追従し、本体とフォーカスの判定には `bd_util.maya.ctrl_shp` の
   共通定義を使います。工程5-1対応の `bakedanuki-util` と工程5-0以降の `bdUtilNodes.mll` を

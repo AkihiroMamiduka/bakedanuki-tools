@@ -3023,6 +3023,18 @@ Maya 2025／2026／2027で形状の照会・選択更新・ComboBoxに関する�
 ウィンドウのライフサイクルを確認しました。4種類の設定・接続の取得は
 utilの `tests/maya/ctrl_shp` で検証しています。
 
+工程5-2では、Black・Pyrightと単体342件、Maya 2025／2026／2027でEditorの各301件が
+通りました。`QT_QPA_PLATFORM=offscreen` で `-k test_bd_ctrl_shp_editor` を指定しています。
+
+- `test_editor_warns_when_all_cubes_are_protected` で、全件除外のとき事前確認は無警告、
+  実行時だけMayaに警告し、設定取得とUndo履歴の追加がないことを確認します。
+- `test_editor_keeps_saved_settings_for_protected_cube` で、事前確認時と設定の取得後の
+  どちらで追加属性が見つかっても、その親の前回の退避内容が変わらないことを確認します。
+- `test_shape_combo_shows_protected_cube_and_partial_delete` で、追加属性の作成・改名・削除、
+  ツールチップ、`None` の操作可否、一部削除後の `Mixed`、Undoと親の選択順を確認します。
+- 接続の切断を伴う削除はutilの `test_safe_deletion.py` などで検証します。
+  Editorの `None` は、接続やフォーカス設定を再作成時に復元できるまで削除を制限します。
+
 以下は実装後にMaya 2025／2026／2027で確認する項目です。UIと、UIを開かずに呼ぶ
 EditorのPython APIで、同じ操作後のノード構成・実値・接続・Undo履歴を照合します。
 

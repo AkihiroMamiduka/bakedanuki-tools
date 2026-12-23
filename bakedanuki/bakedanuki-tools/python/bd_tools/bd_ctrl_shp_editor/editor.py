@@ -495,7 +495,8 @@ class Editor:
         """登録名やグループを指定し、シェイプの変更内容と変更できない理由を返す。
 
         shape_states()と同じ対象を同じ順で調べる。事前確認ではシーン、
-        Mayaの選択、Undo履歴を変更しない。
+        Mayaの選択、Undo履歴を変更しない。追加属性で保護される親は
+        `skipped`、操作全体を中止する理由がある親は`errors`に含まれる。
         """
         return ctrl_shp.preview_shape(
             *self._target_nodes(items), shape_type=shape_type
@@ -506,8 +507,9 @@ class Editor:
 
         shape_type=Noneで削除したCubeの名前、色、形状、描画設定を親ごとに
         保持する。同じEditorでshape_type="Cube"を指定すると再作成時に
-        復元する。既存のCubeは変更しない。変更できない対象があれば
-        ValueErrorを送出し、成功時はMayaのUndoでまとめて取り消せる。
+        復元する。既存のCubeは変更しない。削除対象に追加属性がある親は
+        Mayaに警告して除外する。ロックなどで実行できない場合は全件を
+        中止してValueErrorを送出し、成功時はMayaのUndoでまとめて取り消せる。
         """
         nodes = tuple(self._target_nodes(items))
         # シーン切替などで消滅した親を除き、Undoで戻せる親の設定は残す
@@ -537,21 +539,33 @@ class Editor:
         # 接続のある本体などが含まれる場合は、入力を評価する前に全件を中止する
         query = ctrl_shp.ShapeQuery(*nodes)
         preview = query.preview_shape(shape_type=None)
+        preview.warn_skipped()
         preview.raise_for_errors()
         if not preview.would_change:
             return
 
-        pending: dict[om.MObjectHandle, ctrl_shp.CubeSettings] = {}
-        # 事前確認で特定した本体から、親直下を再走査せずに設定を読む
-        for summary, state in zip(query.summaries, query.states, strict=True):
+        # 保護された親は設定の読み取りと削除の両方から除外する
+        pending: list[
+            tuple[om.MObject, om.MObjectHandle, ctrl_shp.CubeSettings]
+        ] = []
+        for summary, state, change in zip(
+            query.summaries, query.states, preview.changes, strict=True
+        ):
+            if change.skipped or change.action != "delete":
+                continue
             main = state.main_shape
             if isinstance(main, node_types.BdCtrlShpCube):
-                handle = om.MObjectHandle(summary.controller)
-                pending[handle] = ctrl_shp.capture_cube_settings(main)
+                body = om.MObjectHandle(main.m_obj)
+                settings = ctrl_shp.capture_cube_settings(main)
+                pending.append((summary.controller, body, settings))
 
-        # 実行直前にも全件を再確認し、失敗時は以前の設定を維持する
-        ctrl_shp.set_shape(*nodes, shape_type=None)
-        self._cube_settings.update(pending)
+        # 実行直前の再確認で除外された本体は、前回成功時の設定を維持する
+        ctrl_shp.set_shape(
+            *(parent for parent, _, _ in pending), shape_type=None
+        )
+        for parent, body, settings in pending:
+            if not body.isValid():
+                self._cube_settings[om.MObjectHandle(parent)] = settings
 
     def get_values(
         self, *items: str | Group, names: Iterable[str] = ()
