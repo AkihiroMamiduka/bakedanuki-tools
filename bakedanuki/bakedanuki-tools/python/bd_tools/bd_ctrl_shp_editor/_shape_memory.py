@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from weakref import ref
 
 from maya.api import OpenMaya as om
 
@@ -34,6 +35,29 @@ class _DeletedCube:
 
 
 @dataclass(frozen=True, slots=True)
+class _DeletedFocus:
+    """フォーカスの削除時の実体と設定。通常版では退避中の変形も残す。"""
+
+    original: om.MObjectHandle
+    settings: ctrl_shp.FocusSettings
+    dormant: ctrl_shp.DeformationSettings | None
+
+    def remap(
+        self,
+        replacements: dict[om.MObjectHandle, om.MObjectHandle] | None = None,
+    ) -> _DeletedFocus:
+        """削除中に変わった接続元を変形版と通常版の両方で追跡する。"""
+        if self.settings.deformation is not None:
+            deformation = _remap(self.settings.deformation, replacements)
+            return replace(
+                self, settings=replace(self.settings, deformation=deformation)
+            )
+        if self.dormant is not None:
+            return replace(self, dormant=_remap(self.dormant, replacements))
+        return self
+
+
+@dataclass(frozen=True, slots=True)
 class _Pending:
     """実行直前に保護された親を、処理後も元のシェイプの実体で判定する。"""
 
@@ -55,6 +79,7 @@ class ShapeMemory:
             "focus": ctrl_shp.DeformInputs(role="focus"),
         }
         self._deleted: dict[om.MObjectHandle, _DeletedCube] = {}
+        self._deleted_focus: dict[om.MObjectHandle, _DeletedFocus] = {}
         self._dormant: dict[
             tuple[om.MObjectHandle, om.MObjectHandle],
             ctrl_shp.DeformationSettings,
@@ -70,6 +95,11 @@ class ShapeMemory:
         """Undoで戻せる実体を残し、履歴からも消えた退避情報を解放する。"""
         self._deleted = {
             key: saved for key, saved in self._deleted.items() if key.isAlive()
+        }
+        self._deleted_focus = {
+            key: saved
+            for key, saved in self._deleted_focus.items()
+            if key.isAlive()
         }
         self._dormant = {
             key: saved
@@ -123,6 +153,98 @@ class ShapeMemory:
             cube,
         )
 
+    def _changes(
+        self,
+        nodes: tuple[om.MObject, ...],
+        preview: ctrl_shp.ShapePreview,
+    ) -> tuple[tuple[om.MObject, ctrl_shp.ShapeChange], ...]:
+        """全件を事前確認し、保護する親を設定の取得と実行の両方から除外する。"""
+        self._prune()
+        preview.warn_skipped()
+        preview.raise_for_errors()
+        return tuple(
+            (node, change)
+            for node, change in zip(nodes, preview.changes, strict=True)
+            if not change.skipped and change.action != "unchanged"
+        )
+
+    def apply_focus(
+        self,
+        nodes: tuple[om.MObject, ...],
+        preview: ctrl_shp.ShapePreview,
+        enabled: bool,
+    ) -> None:
+        """初回は既定のフォーカスを作成し、再作成時だけ各親の設定を戻す。"""
+        changes = self._changes(nodes, preview)
+        if not changes:
+            return
+        targets = tuple(node for node, _ in changes)
+        if not enabled:
+            self._delete_focus(targets)
+            return
+
+        # 退避中の改名や親子付けを考慮し、今回の親のフルパスで設定を渡す
+        settings: dict[str, ctrl_shp.FocusSettings] = {}
+        originals: dict[str, om.MObjectHandle] = {}
+        pending: list[_Pending] = []
+        for node, change in changes:
+            deleted = self._deleted_focus.get(om.MObjectHandle(node))
+            if deleted is None:
+                continue
+            saved = deleted.remap()
+            path = change.controller_path
+            settings[path] = saved.settings
+            if saved.original.isAlive():
+                originals[path] = saved.original
+            pending.append(
+                _Pending(
+                    node,
+                    path,
+                    originals.get(path),
+                    saved.settings.deformation or saved.dormant,
+                )
+            )
+        ctrl_shp.set_focus(
+            *targets, enabled=True, settings=settings, originals=originals
+        )
+        self._remember(pending, "focus")
+
+    def _delete_focus(self, targets: tuple[om.MObject, ...]) -> None:
+        """全件の切断前に設定を取得し、退避内容を削除と同じ履歴で更新する。"""
+        before: dict[om.MObjectHandle, _DeletedFocus | None] = {}
+        after: dict[om.MObjectHandle, _DeletedFocus] = {}
+        for node in targets:
+            shape = ctrl_shp.focus_bounding_box(node)
+            if shape is None:
+                continue
+            parent = om.MObjectHandle(node)
+            original = om.MObjectHandle(shape.m_obj)
+            before[parent] = self._deleted_focus.get(parent)
+            after[parent] = _DeletedFocus(
+                original,
+                ctrl_shp.capture_focus_settings(shape),
+                self._dormant.get((parent, original)),
+            )
+
+        # Undo履歴からEditorを保持せず、実行直前に保護された親も変更しない
+        owner = ref(self)
+
+        def update(forward: bool) -> None:
+            """再作成と再削除を取り消した場合も、その時点の設定を使う。"""
+            memory = owner()
+            if memory is None:
+                return
+            for parent, deleted in after.items():
+                if forward:
+                    if not deleted.original.isValid():
+                        memory._deleted_focus[parent] = deleted
+                elif (old := before[parent]) is not None:
+                    memory._deleted_focus[parent] = old
+                else:
+                    memory._deleted_focus.pop(parent, None)
+
+        ctrl_shp.set_focus(*targets, enabled=False, on_deleted=update)
+
     def apply(
         self,
         nodes: tuple[om.MObject, ...],
@@ -132,19 +254,13 @@ class ShapeMemory:
         role: ctrl_shp.ShapeRole | None = None,
         shape_type: str | None = None,
     ) -> None:
-        """全件を事前確認し、作成も許す形状指定と既存の役割だけの変更を分ける。"""
-        self._prune()
-        preview.warn_skipped()
-        preview.raise_for_errors()
-        if not preview.would_change:
-            return
-
-        # 対象外の親は設定取得からも除き、再検証で同じ警告を重ねない
+        """作成も許す形状指定と、既存の役割だけの変更を分ける。"""
         pending = [
             self._prepare(node, change, role == "focus")
-            for node, change in zip(nodes, preview.changes, strict=True)
-            if not change.skipped and change.action != "unchanged"
+            for node, change in self._changes(nodes, preview)
         ]
+        if not pending:
+            return
         targets = tuple(item.parent for item in pending)
         if role is None and shape_type is None:
             ctrl_shp.set_shape(*targets, shape_type=None)
@@ -160,7 +276,7 @@ class ShapeMemory:
             return
 
         self._build(pending, targets, shape_type, role, deformable)
-        self._remember(pending, role or "main", bool(deformable))
+        self._remember(pending, role or "main")
 
     @staticmethod
     def _build(
@@ -209,7 +325,6 @@ class ShapeMemory:
         self,
         pending: list[_Pending],
         role: ctrl_shp.ShapeRole,
-        deformable: bool,
     ) -> None:
         """通常版の実体ごとに設定を分け、Undoで戻った古い版にも対応する。"""
         restored: dict[str, ctrl_shp.DeformationSettings] = {}
@@ -233,6 +348,10 @@ class ShapeMemory:
 
             if item.deformation is None:
                 continue
+            # 再作成では通常版と変形版が混在するため、結果を親ごとに調べる
+            deformable = (
+                state.focus_deformable if role == "focus" else state.deformable
+            )
             if deformable:
                 restored[item.path] = item.deformation
             else:
@@ -258,3 +377,7 @@ class ShapeMemory:
                 self._deleted[parent] = _DeletedCube(
                     deleted.cube, _remap(deleted.dormant, replacements)
                 )
+        for parent, focus in self._deleted_focus.items():
+            # 同時に再作成した親の削除記録は、作成をUndoして再実行するために残す
+            if focus.original not in replacements:
+                self._deleted_focus[parent] = focus.remap(replacements)

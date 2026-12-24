@@ -77,7 +77,7 @@ def test_editor_query_profile() -> None:
             "ControllerQuery.preview_shape": 1,
             "ShapeQuery.__init__": 1,
             "inspection._inspect": count,
-            "operation._delete_error": count,
+            "operation._delete_change": count,
             "_ExistingNodeAccessor.__call__": (
                 0 if name.endswith("_same") else 1
             ),

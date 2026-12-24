@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` のPython APIに[フォーカスの作成・削除・先頭配置と設定復元](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-11-フォーカスの作成削除先頭配置と設定復元)を
+  追加しました。`Editor.set_focus()` で削除後に再作成すると、各親の範囲と変形入力を復元します。
+  既存のフォーカスは `Editor.move_focus_first()` で移動できます。新しいコマンド
+  `bdEditCtrlShpFocus` を含む工程5-11対応の `bakedanuki-util` に更新してください。
+  旧版の `bdUtilCommands.py` をロード済みならMayaを再起動してください。シーンや設定の移行は不要です。
+
 - `bdCtrlShpEditor` の[変形タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#変形タブ)で
   変形タイプ、接続方式、入力ごとの接続元を編集できます。複数選択時も接続中・未接続・
   混在を区別し、手動切断後は各本体の元の接続を復元できます。

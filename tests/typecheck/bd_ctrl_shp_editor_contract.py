@@ -60,10 +60,13 @@ assert_type(
 )
 assert_type(query.shape_states("arm"), tuple[ctrl_shp.ShapeState, ...])
 assert_type(query.shape_summaries("arm"), tuple[ctrl_shp.ShapeSummary, ...])
+assert_type(query.shape_summaries("arm")[0].focus_is_first, bool | None)
 assert_type(query.preview_shape("arm", shape_type=None), ctrl_shp.ShapePreview)
 assert_type(
     query.preview_deformable("arm", deformable=True), ctrl_shp.ShapePreview
 )
+assert_type(query.preview_focus("arm", enabled=True), ctrl_shp.ShapePreview)
+assert_type(query.preview_move_focus_first("arm"), ctrl_shp.ShapePreview)
 assert_type(editor.entries()[0].key, object)
 assert_type(editor.controller_names(group, "arm"), tuple[str, ...])
 states = editor.shape_states("hand", group)
@@ -73,6 +76,7 @@ assert_type(states[0].shape_type, str | None)
 assert_type(states[0].deformable, bool | None)
 assert_type(states[0].has_focus_bounding_box, bool)
 assert_type(states[0].focus_deformable, bool | None)
+assert_type(states[0].focus_is_first, bool | None)
 assert_type(
     editor.capture_settings(group, "arm"),
     dict[str, ctrl_shp.ControllerSettings],
@@ -91,6 +95,14 @@ assert_type(
     ctrl_shp.ShapePreview,
 )
 assert_type(editor.set_deformable(group, deformable=False, role="main"), None)
+assert_type(
+    editor.preview_focus("arm", group, enabled=False), ctrl_shp.ShapePreview
+)
+assert_type(editor.set_focus(group, "arm", enabled=True), None)
+assert_type(
+    editor.preview_move_focus_first("arm", group), ctrl_shp.ShapePreview
+)
+assert_type(editor.move_focus_first(group, "arm"), None)
 inputs = editor.deform_inputs(role="focus")
 assert_type(inputs, EditorDeformInputs)
 assert_type(inputs.states(group, "arm"), tuple[ctrl_shp.DeformInputState, ...])
@@ -132,7 +144,7 @@ assert_type(shape_preview.errors, tuple[ctrl_shp.ShapeChange, ...])
 assert_type(shape_preview.changes[0].controller_name, str)
 assert_type(
     shape_preview.changes[0].action,
-    Literal["create", "replace", "delete", "unchanged"],
+    Literal["create", "replace", "delete", "unchanged", "reorder"],
 )
 assert_type(shape_preview.changes[0].reason, str | None)
 assert_type(editor.set_shape("hand", group, shape_type="Cube"), None)

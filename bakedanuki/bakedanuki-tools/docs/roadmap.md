@@ -606,7 +606,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **5-8（util）**　候補を絞り込んで確定できる [`SearchableComboBox`](bd_ctrl_shp_editor.md#接続元の指定)
   - [x] **5-9（util）**　接続可能な属性の取得とインデックスを指定できる [`AttributePicker`](bd_ctrl_shp_editor.md#接続元の指定)
   - [x] **5-10（tools・util）**　[接続状態の表示と本体・フォーカスで共用する変形編集 UI](bd_ctrl_shp_editor.md#変形タブ)
-  - [ ] **5-11（tools・util）**　フォーカスの作成・削除・先頭配置と設定復元
+  - [x] **5-11（tools・util）**　[フォーカスの作成・削除・先頭配置と設定復元](bd_ctrl_shp_editor.md#工程5-11-フォーカスの作成削除先頭配置と設定復元)
   - [ ] **5-12（tools）**　「フォーカス」タブと独立した変形設定
   - [ ] **5-13（tools・util）**　本体の変形設定のコピー、変形前の範囲取得と原点中心への変換
   - [ ] **5-14（tools・util）**　`None`・OFF を経由した一時保持と Undo／Redo の統合確認

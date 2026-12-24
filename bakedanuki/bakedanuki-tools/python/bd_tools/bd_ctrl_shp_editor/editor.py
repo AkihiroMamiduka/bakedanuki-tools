@@ -109,6 +109,16 @@ class ControllerQuery:
             deformable=deformable, role=role
         )
 
+    def preview_focus(
+        self, *names: str, enabled: bool
+    ) -> ctrl_shp.ShapePreview:
+        """表示用の照会結果から、フォーカスの作成・削除の可否を返す。"""
+        return self._shapes(names).preview_focus(enabled=enabled)
+
+    def preview_move_focus_first(self, *names: str) -> ctrl_shp.ShapePreview:
+        """表示中のフォーカスを最初のシェイプに移せるか調べる。"""
+        return self._shapes(names).preview_move_focus_first()
+
 
 class Editor:
     """1つのシーン内で、UIと独立してリグごとの階層とノードを管理する。"""
@@ -570,6 +580,39 @@ class Editor:
             *nodes, deformable=deformable, role=role
         )
         self._shapes.apply(nodes, preview, deformable, role=role)
+
+    def preview_focus(
+        self, *items: str | Group, enabled: bool
+    ) -> ctrl_shp.ShapePreview:
+        """登録名やグループごとにフォーカスの作成・削除を事前確認する。"""
+        return ctrl_shp.preview_focus(
+            *self._target_nodes(items), enabled=enabled
+        )
+
+    def set_focus(self, *items: str | Group, enabled: bool) -> None:
+        """本体を維持してフォーカスだけを作成・削除する。
+
+        初回は本体のある親に通常版を最初のシェイプとして作成する。
+        再度有効にすると、同じEditorで削除したときの名前、範囲、調整枠の
+        表示と変形設定を親ごとに復元する。追加属性のある削除対象は警告して
+        除外し、変更をまとめて1回でUndoできる。
+
+        既存のフォーカスの順序は変更しない。先頭に移すには
+        `move_focus_first()` を使用する。
+        """
+        nodes = tuple(self._target_nodes(items))
+        preview = ctrl_shp.preview_focus(*nodes, enabled=enabled)
+        self._shapes.apply_focus(nodes, preview, enabled)
+
+    def preview_move_focus_first(
+        self, *items: str | Group
+    ) -> ctrl_shp.ShapePreview:
+        """フォーカスを最初のシェイプに移す必要性と可否を返す。"""
+        return ctrl_shp.preview_move_focus_first(*self._target_nodes(items))
+
+    def move_focus_first(self, *items: str | Group) -> None:
+        """他の子の相対順を保ち、既存のフォーカスを最初のシェイプに移す。"""
+        ctrl_shp.move_focus_first(*self._target_nodes(items))
 
     def preview_shape(
         self,

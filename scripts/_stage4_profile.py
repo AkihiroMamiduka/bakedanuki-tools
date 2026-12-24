@@ -357,7 +357,11 @@ def _watch_query(watch: Callable[..., None]) -> None:
     watch(_ExistingNodeAccessor, "__call__")
     watch(_shape_combo.ShapeComboBox, "sync")
     watch(_shape_combo, "shape_label")
-    watch(operation, "_change", "_delete_error")
+    # 工程5で作成・置換と削除の判定を分離した前後の版を計測する
+    if hasattr(operation, "_delete_change"):
+        watch(operation, "_build_change", "_delete_change")
+    else:
+        watch(operation, "_change", "_delete_error")
     watch(_shape_attributes.ShapeAttributes, "sync", "_sync_rows")
 
 
