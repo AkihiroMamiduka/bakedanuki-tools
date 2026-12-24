@@ -3040,6 +3040,12 @@ utilの `tests/maya/ctrl_shp` で検証しています。
 変形版Cubeと本体なしの混在で、空の親への作成とUndoの前後に既存の実体と変形接続が残ること、
 Sphereとの混在では従来どおり置換を禁止することを確認しました。
 
+工程5-4では、変形入力用コマンドの登録後も既存のEditorが動作することを、
+Maya 2025／2026／2027で `QT_QPA_PLATFORM=offscreen` と
+`-k test_bd_ctrl_shp_editor` を指定して確認しました。各301件が通りました。
+新しい `DeformInputs` の接続、初期化、方式切り替え、Undo／Redo は
+utilの `tests/maya/ctrl_shp` で各359件のシェイプ関連テストに含めて確認しました。
+
 以下は実装後にMaya 2025／2026／2027で確認する項目です。UIと、UIを開かずに呼ぶ
 EditorのPython APIで、同じ操作後のノード構成・実値・接続・Undo履歴を照合します。
 
