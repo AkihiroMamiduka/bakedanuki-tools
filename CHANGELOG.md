@@ -9,6 +9,13 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` のフォーカスタブで、[本体の変形前の範囲を取得](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#変形前の範囲を取得する)し、
+  原点中心にも変換できます。変形グループの右クリックから[本体の変形設定をコピー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#本体の変形設定をコピー)できます。
+  Pythonでは `Editor.fit_focus()` と `Editor.copy_deformation_to_focus()` を使います。
+  Maya 2025／2026／2027の各版で、範囲取得には `bdCtrlShpBaseBounds` を含む
+  `bdUtilNodes.mll` が必要です。Mayaを終了して工程5-13対応の `bakedanuki-util` と
+  使用する版のプラグインを更新し、Mayaを再起動してください。既存のシーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の[フォーカスタブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#フォーカスタブ)で、
   Fキーの範囲、調整用の枠、変形と接続を本体とは別に編集できます。開閉状態とStepも個別に保存します。
   `Editor` の属性操作に `role="focus"` を指定すると、フォーカスの属性を照会・編集できます。

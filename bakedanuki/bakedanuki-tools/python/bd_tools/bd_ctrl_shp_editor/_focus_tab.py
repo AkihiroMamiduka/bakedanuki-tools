@@ -4,21 +4,40 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import cast
 
 from maya.api import OpenMaya as om
 
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import MayaCallbackRegistry, maya_standard_control_height
-from bd_util.ui import CollapsibleGroup, FloatStepProfile, qt
+from bd_util.ui import FloatStepProfile, add_menu_section, qt
 
 from ._deform_check import DeformableCheck, TargetCheck
 from ._deform_panel import DeformPanel
-from ._shape_attributes import ShapeAttributes
+from ._shape_attributes import ShapeAttributes, ShapeGroup
 from ._shape_combo import cube_deformable, preview_reasons
 from .editor import ControllerQuery, Editor
 
 __all__ = ["FocusTab"]
+
+_FIT_OPTIONS: tuple[tuple[ctrl_shp.FocusFitMode, str, str], ...] = (
+    (
+        "shape",
+        "現在の形状から取得",
+        "変形前の位置と大きさをそのまま使います。",
+    ),
+    (
+        "center",
+        "ローカル原点を中心に取得",
+        "幅を保ったまま中心を原点に移します。",
+    ),
+    (
+        "contain",
+        "原点を中心に形状全体を含める",
+        "原点から遠い端に両側の幅を合わせます。",
+    ),
+)
 
 
 class FocusTab(qt.QWidget):
@@ -42,6 +61,7 @@ class FocusTab(qt.QWidget):
         self._callbacks = MayaCallbackRegistry(self)
         self._watching: list[int] = []
         self._boxes: tuple[om.MObjectHandle, ...] = ()
+        self._has_deformable_main = False
         self.check = TargetCheck("バウンディングボックスを指定する", self)
         layout = qt.QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -66,11 +86,17 @@ class FocusTab(qt.QWidget):
         )
         order_layout.addWidget(self.order_button)
         rows.insertWidget(0, self._order)
-        self.show_check = TargetCheck("調整用の枠を表示する", page)
-        rows.insertWidget(1, self.show_check)
+        controls = qt.QWidget(page)
+        frame_layout = qt.QHBoxLayout(controls)
+        frame_layout.setContentsMargins(0, 0, 0, 0)
+        self.show_check = TargetCheck("調整用の枠を表示する", controls)
+        self.fit_button = self._fit_button(controls)
+        frame_layout.addWidget(self.show_check, 1)
+        frame_layout.addWidget(self.fit_button)
+        rows.insertWidget(1, controls)
 
         # 変形グループもAxis・Offsetと同じ一括開閉の対象にする
-        self.deform_group = CollapsibleGroup("変形", page)
+        self.deform_group = ShapeGroup("変形", page, self._extend_deform_menu)
         rows.insertWidget(rows.count() - 1, self.deform_group)
         content = self.deform_group.content_widget
         deform = qt.QVBoxLayout(content)
@@ -84,6 +110,81 @@ class FocusTab(qt.QWidget):
         self.order_button.clicked.connect(self._move)
         self.deformable_check.clicked.connect(self._deform)
         self.show_check.clicked.connect(self._show_frame)
+
+    def _fit_button(self, parent: qt.QWidget) -> qt.QToolButton:
+        """通常の取得は1クリックで実行し、原点中心の2方式も選べるようにする。"""
+        button = qt.QToolButton(parent)
+        button.setText(_FIT_OPTIONS[0][1])
+        button.setToolTip(
+            "各本体の変形前の範囲を取得します。\n"
+            "右の▼からローカル原点を中心にする方法も選べます。"
+        )
+        button.setFixedHeight(maya_standard_control_height(button))
+        button.setPopupMode(qt.QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        button.clicked.connect(partial(self._fit, "shape"))
+        menu = qt.QMenu(button)
+        menu.setToolTipsVisible(True)
+        for mode, label, hint in _FIT_OPTIONS:
+            action = qt.QAction(label, menu)
+            action.setToolTip(hint)
+            action.triggered.connect(partial(self._fit, mode))
+            cast(Callable[[qt.QAction], None], getattr(menu, "addAction"))(
+                action
+            )
+        button.setMenu(menu)
+        return button
+
+    def _fit(
+        self, mode: ctrl_shp.FocusFitMode, _checked: bool = False
+    ) -> None:
+        """全親の範囲を一緒に確定し、保護した親ごとに警告を一度だけ表示する。"""
+
+        def apply(editor: Editor) -> None:
+            """現在の代表が同じ場合も変更した距離を読み直す。"""
+            result = editor.fit_focus(*self.names, mode=mode)
+            self.attributes.refresh_values(
+                tuple(dict.fromkeys(item.name for item in result.changed))
+            )
+            for parent, reason in dict.fromkeys(
+                (item.controller_name, item.reason) for item in result.skipped
+            ):
+                om.MGlobal.displayWarning(
+                    f"[bdCtrlShpEditor] {parent}  {reason}"
+                )
+
+        self._edit(apply)
+
+    def _extend_deform_menu(self, menu: qt.QMenu) -> None:
+        """折りたたみ中もフォーカスが全て変形版ならコピー操作を表示する。"""
+        boxes = self._boxes
+        if (
+            not boxes
+            or not self._editor
+            or any(
+                not handle.isValid()
+                or om.MFnDependencyNode(handle.object()).typeName
+                != ctrl_shp.FOCUS_DEFINITION.deformable_node_type
+                for handle in boxes
+            )
+        ):
+            return
+        names = self.names
+        add_menu_section(menu, "変形")
+        action = qt.QAction("本体の変形設定をコピー", menu)
+        action.setEnabled(self._has_deformable_main)
+        action.setToolTip(
+            "変形版の本体から同じ親のフォーカスへ設定と接続をコピーします。"
+        )
+
+        def copy_settings() -> None:
+            """メニューを開いた後の選択変更やフォーカスの置換を検出する。"""
+            if names == self.names and boxes == self._boxes:
+                self._edit(
+                    lambda editor: editor.copy_deformation_to_focus(*names)
+                )
+
+        action.triggered.connect(copy_settings)
+        cast(Callable[[qt.QAction], None], getattr(menu, "addAction"))(action)
 
     def sync(
         self,
@@ -126,6 +227,7 @@ class FocusTab(qt.QWidget):
                 "\n".join(preview_reasons("移動", order))
             )
         self._sync_frame(states)
+        self._has_deformable_main = any(cube_deformable(s) for s in states)
         self.attributes.sync(self.names, states, active=True)
         if self.deform_group.is_expanded():
             targets = self.deformable_check.sync(query, self.names, states)
@@ -267,6 +369,8 @@ class FocusTab(qt.QWidget):
 
     def _hide_details(self) -> None:
         """OFFや混在時には属性と接続の両方を非表示にし、監視も外す。"""
+        self._has_deformable_main = False
+        self.fit_button.menu().close()
         self.attributes.clear_selection()
         self.deform_panel.clear()
 

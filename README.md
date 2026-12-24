@@ -250,6 +250,12 @@ TemplateとDrawの2グループで、クリック選択できる部分や線幅�
 複数のCubeに色を適用しても、1回のUndoでそれぞれの元の設定へ戻せます。
 有効・無効を変えずに色を調整するときは、数値欄かSliderを使います。
 
+[「フォーカス」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#フォーカスタブ)では、
+「バウンディングボックスを指定する」をONにし、「現在の形状から取得」を押すと、
+MayaのFキーで収める範囲を各Cubeの変形前の大きさと位置に合わせられます。
+本体とフォーカスがともに変形版なら、「変形」グループの見出しを右クリックして
+「本体の変形設定をコピー」を選べます。範囲取得には[工程5-13対応のプラグイン](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#bdctrlshpeditor)が必要です。
+
 属性名をCtrlクリックするか、左ボタンで縦にドラッグして[複数選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)できます。
 例えばOffsetを2行選んで数値を入力すると、各Cubeの両方の面が同じ値になります。値欄の上下ボタンを
 押すと、各面の現在値から操作した行のStep分だけ増減します。選択した行を右クリックすると、

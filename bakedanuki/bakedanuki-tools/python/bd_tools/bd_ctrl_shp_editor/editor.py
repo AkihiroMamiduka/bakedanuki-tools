@@ -620,6 +620,22 @@ class Editor:
         """他の子の相対順を保ち、既存のフォーカスを最初のシェイプに移す。"""
         ctrl_shp.move_focus_first(*self._target_nodes(items))
 
+    def fit_focus(
+        self, *items: str | Group, mode: ctrl_shp.FocusFitMode = "shape"
+    ) -> ctrl_shp.AttributeEditResult:
+        """各本体の変形前の境界から同じ親のフォーカスの範囲を設定する。
+
+        `shape` はそのまま、`center` は各軸の幅を維持して原点中心に、
+        `contain` は原点中心で形状全体を含むように設定する。
+        """
+        return ctrl_shp.fit_focus(*self._target_nodes(items), mode=mode)
+
+    def copy_deformation_to_focus(self, *items: str | Group) -> None:
+        """本体とフォーカスが両方とも変形版の親ごとに設定と接続を複製する。"""
+        self._shapes.inputs("focus").copy_from_main(
+            *self._target_nodes(items), source=self._shapes.inputs("main")
+        )
+
     def preview_shape(
         self,
         *items: str | Group,

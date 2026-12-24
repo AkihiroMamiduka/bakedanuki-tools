@@ -103,6 +103,11 @@ assert_type(
     editor.preview_move_focus_first("arm", group), ctrl_shp.ShapePreview
 )
 assert_type(editor.move_focus_first(group, "arm"), None)
+assert_type(
+    editor.fit_focus("arm", group, mode="contain"),
+    ctrl_shp.AttributeEditResult,
+)
+assert_type(editor.copy_deformation_to_focus(group, "arm"), None)
 inputs = editor.deform_inputs(role="focus")
 assert_type(inputs, EditorDeformInputs)
 assert_type(inputs.states(group, "arm"), tuple[ctrl_shp.DeformInputState, ...])

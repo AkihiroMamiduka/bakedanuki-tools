@@ -58,7 +58,7 @@ from bd_util.ui import (
 from ._color_controls import RGB_NAMES, ColorControls
 from ._shape_combo import cube_deformable
 
-__all__ = ["ArithmeticEdit", "ShapeAttributes"]
+__all__ = ["ArithmeticEdit", "ShapeAttributes", "ShapeGroup"]
 
 _GROUP_TITLES = {
     "GuideLine": "Guide Line",
@@ -149,7 +149,7 @@ def _binding(
     raise ValueError(f"未対応の属性型です。{attr.name} ({attr.attr_type})")
 
 
-class _ShapeGroup(CollapsibleGroup):
+class ShapeGroup(CollapsibleGroup):
     """共通の一括開閉に、グループごとの操作を加える。"""
 
     def __init__(
@@ -232,7 +232,7 @@ class ShapeAttributes(qt.QScrollArea):
                 category == "focus" and group.name == "Display"
             ):
                 continue
-            box = _ShapeGroup(
+            box = ShapeGroup(
                 _GROUP_TITLES.get(group.name, group.name),
                 page,
                 partial(self._extend_group_menu, group.name),
