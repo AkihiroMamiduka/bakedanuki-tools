@@ -641,7 +641,7 @@ def test_editor_keeps_saved_settings_for_protected_cube(
     body = "armBDMainShape"
     _set_scalar(body + ".geoScaleX", 2.0)
     editor.set_shape("arm", shape_type=None)
-    cmds.undo()
+    editor.set_shape("arm", shape_type="Cube")
     _set_scalar(body + ".geoScaleX", 3.0)
     _set_scalar("handBDMainShape.geoScaleX", 4.0)
     capture = ctrl_shp.capture_cube_settings
@@ -670,13 +670,15 @@ def test_editor_keeps_saved_settings_for_protected_cube(
     assert cmds.getAttr("handBDMainShape.geoScaleX") == 4.0
 
 
-def test_editor_rejects_connections_before_reading_cube_settings(
+def test_editor_rejects_locked_focus_before_reading_cube_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """削除できない本体が混在する場合、設定の取得前に全体を中止する。"""
     editor = Editor()
     editor.add_controllers("arm", "hand")
     editor.set_shape("arm", "hand", shape_type="Cube")
+    editor.set_focus("hand", enabled=True)
+    cmds.lockNode("handBDFocusBBShape", lock=True)
     cmds.connectAttr("arm.visibility", "handBDMainShape.visibility")
     cmds.flushUndo()
 
@@ -685,9 +687,11 @@ def test_editor_rejects_connections_before_reading_cube_settings(
         pytest.fail(f"設定の取得が呼ばれました。{shape}")
 
     monkeypatch.setattr(ctrl_shp, "capture_cube_settings", reject_capture)
-    with pytest.raises(ValueError, match="handBDMainShape.visibility"):
+    with pytest.raises(ValueError, match="hand"):
         editor.set_shape("arm", "hand", shape_type=None)
     assert len(cmds.ls(type="bdCtrlShp_Cube")) == 2
+    assert cmds.objExists("handBDFocusBBShape")
+    assert cmds.isConnected("arm.visibility", "handBDMainShape.visibility")
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -2041,18 +2045,27 @@ def test_shape_combo_tracks_external_protection(
     combo = window.shape_combo
     assert combo.currentText() == "Cube" and combo.isEnabled()
 
-    # 補助シェイプは両版とも選択を変えずに通常版Cubeの削除を抑止する
+    # 両版ともフォーカスがあるだけなら削除可能で、追加属性があれば本体も保護する
     for focus_type in (
         "bdCtrlShp_FocusBoundingBox",
         "bdCtrlShp_DeformableFocusBoundingBox",
     ):
         focus = cmds.createNode(focus_type, parent="arm", skipSelect=True)
         _events()
+        assert combo.currentText() == "Cube" and combo.isEnabled()
+        cmds.addAttr(focus, longName="keepFocus", attributeType="bool")
+        _events()
         assert combo.currentText() == "Cube" and not combo.isEnabled()
-        assert "FocusBoundingBox" in combo.toolTip()
+        assert "keepFocus" in combo.toolTip()
+        cmds.renameAttr(f"{focus}.keepFocus", "protect")
+        _events()
+        assert "protect" in combo.toolTip()
+        cmds.deleteAttr(f"{focus}.protect")
+        _events()
+        assert combo.isEnabled() and "protect" not in combo.toolTip()
         cmds.delete(focus)
         _events()
-        assert combo.isEnabled() and "FocusBoundingBox" not in combo.toolTip()
+        assert combo.isEnabled()
 
     # 2つ目の本体を追加し、元の本体だけを削除して未対応型へ移る
     other = cmds.createNode("bdCtrlShp_Sphere", parent="arm", skipSelect=True)
@@ -2160,7 +2173,7 @@ def test_shape_combo_preserves_existing_shape(
     cmds.select("arm", replace=True)
     window.refresh()
     combo = window.shape_combo
-    assert not combo.isEnabled()
+    assert combo.isEnabled() == can_create
     if can_create:
         assert combo.currentText() == "Cube"
     else:
@@ -2308,34 +2321,34 @@ def test_shape_combo_rechecks_nonrepresentative_cube(
     window.refresh()
     check()
 
-    # 表示後に非代表の本体へ接続した場合も、削除を全件中止する
+    # 表示後に追加された接続も名前を追って切断し、Undoで元の配線ごと戻す
+    cmds.rename(body, "renamedCube")
+    body = "renamedCube"
     before = cmds.ls(body, "handBDMainShape", uuid=True)
     cmds.connectAttr("arm.visibility", body + ".visibility")
     cmds.flushUndo()
     _activate_shape(window, 0)
+    assert combo.currentText() == "None" and not cmds.objExists(body)
+    cmds.undo()
+    check()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     assert cmds.ls(body, "handBDMainShape", uuid=True) == before
-    check(body + ".visibility")
-
-    # 改名と履歴の往復で、削除を禁止する接続名も更新する
-    cmds.rename(body, "renamedCube")
-    check("renamedCube.visibility")
-    cmds.undo()
-    check(body + ".visibility")
+    assert cmds.isConnected("arm.visibility", body + ".visibility")
     cmds.redo()
-    check("renamedCube.visibility")
-    cmds.disconnectAttr("arm.visibility", "renamedCube.visibility")
-    window.refresh()
+    _events()
+    _activate_shape(window, 1)
     check()
+    assert not cmds.connectionInfo(body + ".visibility", isDestination=True)
 
 
 def test_shape_combo_restricts_only_unavailable_change(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """補助シェイプのあるCubeは残し、別の親への作成だけを許可する。"""
+    """追加属性付きフォーカスとその本体を残し、別の親への作成だけを許可する。"""
     window.editor.add_controllers("arm", "hand")
     window.editor.set_shape("arm", shape_type="Cube")
     focus = cmds.createNode("bdCtrlShp_FocusBoundingBox", parent="arm")
+    cmds.addAttr(focus, longName="keepFocus", attributeType="bool")
     original = cmds.ls("armBDMainShape", focus, uuid=True)
     cmds.select("arm", "hand", replace=True)
     window.refresh()
@@ -2344,18 +2357,82 @@ def test_shape_combo_restricts_only_unavailable_change(
     enabled = qt.Qt.ItemFlag.ItemIsEnabled
     assert not combo.model().index(0, 0).flags() & enabled
     assert combo.model().index(1, 0).flags() & enabled
-    assert "FocusBoundingBox" in combo.toolTip()
+    assert "keepFocus" in combo.toolTip()
 
     _activate_shape(window, 1)
-    assert combo.currentText() == "Cube" and not combo.isEnabled()
+    assert combo.currentText() == "Cube" and combo.isEnabled()
+    assert "keepFocus" in combo.toolTip()
     assert cmds.ls("armBDMainShape", focus, uuid=True) == original
     assert cmds.objExists("handBDMainShape")
 
-    # 保護対象から離れた後には、削除の候補が再び有効になる
+    # 補助シェイプだけに追加属性があっても、同じ親の本体を一緒に保護する
+    cmds.flushUndo()
+    _activate_shape(window, 0)
+    assert combo.placeholderText() == "Mixed"
+    assert cmds.ls("armBDMainShape", focus, uuid=True) == original
+    assert not cmds.objExists("handBDMainShape")
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.objExists("handBDMainShape")
+
+    # 保護対象から離れた後には、除外理由の表示も消える
     cmds.select("hand", replace=True)
     window.refresh()
     assert combo.isEnabled() and combo.model().index(0, 0).flags() & enabled
-    assert "FocusBoundingBox" not in combo.toolTip()
+    assert "keepFocus" not in combo.toolTip()
+
+
+def test_shape_combo_restores_each_version_and_focus(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """通常版と変形版の混在を保ち、両シェイプの削除と復元を各1回で取り消す。"""
+    _select_cubes(window)
+    editor = window.editor
+    names = ("arm", "hand")
+    editor.set_deformable("arm", deformable=True)
+    editor.set_focus(*names, enabled=True)
+    editor.set_deformable("hand", role="focus", deformable=True)
+    editor.deform_inputs().connect(
+        "arm", destination="deformScale", source="Rig:arm.scale"
+    )
+    editor.deform_inputs(role="focus").connect(
+        "hand", destination="deformScale", source="Rig:arm.scale"
+    )
+    _events()
+    before = editor.capture_settings(*names)
+    cmds.flushUndo()
+
+    def check(present: bool) -> None:
+        """選択と表示が、Undo／Redo後も実際の形状と一致することを調べる。"""
+        _events()
+        _assert_synced(window, *names)
+        label = "Cube" if present else "None"
+        assert window.shape_combo.currentText() == label
+        assert window.tabs.isTabVisible(4) == present
+        tree = window.controller_tree
+        labels = [tree.topLevelItem(i).text(1) for i in range(2)]
+        if present:
+            assert labels == ["DeformableCube", "Cube"]
+            assert editor.capture_settings(*names) == before
+            assert all(s.focus_is_first for s in editor.shape_states(*names))
+        else:
+            assert labels == ["None", "None"]
+            assert all(not cmds.listRelatives(n, shapes=True) for n in names)
+
+    _activate_shape(window, 0)
+    check(False)
+    _activate_shape(window, 1)
+    check(True)
+    cmds.undo()
+    check(False)
+    cmds.undo()
+    check(True)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    check(False)
+    cmds.redo()
+    check(True)
 
 
 def _select_cubes(window: CtrlShpEditorWindow) -> None:

@@ -1,5 +1,5 @@
 # coding: utf-8
-"""登録したコントローラーの形状とDraw Overrideだけをツリーに同期する。"""
+"""ツリーの形状とDraw Overrideを同期し、削除の保護に関わる属性変更を通知する。"""
 
 from __future__ import annotations
 
@@ -190,7 +190,7 @@ class TreeAppearance(qt.QObject):
         self._callbacks.dispose()
 
     def child_changed(self, parent: om.MDagPath) -> None:
-        """付け替えの前後を含め、本体が増減した登録を全て記録する。"""
+        """付け替えの前後を含め、本体やフォーカスが増減した登録を記録する。"""
         key = self._parents.get(om.MObjectHandle(parent.node()))
         if key is not None:
             self._shapes.add(key)
@@ -198,15 +198,14 @@ class TreeAppearance(qt.QObject):
                 self._timer.start(0)
 
     def _update_shape(self, key: object, state: ctrl_shp.ShapeSummary) -> None:
-        """本体を一つに特定できる登録だけで親と本体の色を監視する。"""
+        """親と本体の色を監視し、フォーカスでは追加属性の構成だけを調べる。"""
         target = self._targets[key]
-        target.callbacks = ()
+        callbacks: list[int] = []
         target.shape = None
         label = shape_label(state)
         if len(state.main_shapes) == 1:
             shape = om.MObjectHandle(state.main_shapes[0].m_obj)
             target.shape = shape
-            callbacks: list[int] = []
             for handle in (target.parent, shape):
                 node = handle.object()
                 callbacks.append(
@@ -223,16 +222,30 @@ class TreeAppearance(qt.QObject):
                         )
                     )
                 )
-            target.callbacks = tuple(callbacks)
             target.view = _appearance(
                 label, target.parent.object(), shape.object()
             )
         else:
             target.view = Appearance(label)
+
+        # 形状タブからの一括削除に備え、色の更新に使うキーは渡さない
+        if len(state.focus_bounding_boxes) == 1:
+            callbacks.append(
+                self._callbacks.register(
+                    om.MNodeMessage.addAttributeChangedCallback(
+                        state.focus_bounding_boxes[0], self._attribute_changed
+                    )
+                )
+            )
+        target.callbacks = tuple(callbacks)
         self._apply(key, target.view)
 
     def _attribute_changed(
-        self, message: int, plug: om.MPlug, _other: om.MPlug, key: object
+        self,
+        message: int,
+        plug: om.MPlug,
+        _other: om.MPlug,
+        key: object = None,
     ) -> None:
         """追加属性の構成変更と色の再取得を分け、読取り通知を無視する。"""
         node = om.MNodeMessage
@@ -244,7 +257,7 @@ class TreeAppearance(qt.QObject):
             # 削除中のプラグを参照せず、構成が確定した後の再判定を依頼する
             self.protection_changed.emit()
             return
-        if message & (
+        if key is not None and message & (
             node.kAttributeSet | node.kConnectionMade | node.kConnectionBroken
         ):
             self._queue_color(key, plug)

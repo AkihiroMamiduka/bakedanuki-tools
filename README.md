@@ -225,8 +225,10 @@ Mayaの階層を変えずにリグごとに整理できます。
 Ctrlクリックで個別の行や子グループを外せます。右クリックではMayaの選択を維持します。
 
 右側の[「形状」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程3-4-形状タブとホイール編集)で
-形状タイプを選ぶと、選択中のコントローラーに即時反映します。`Cube`で通常版Cubeを作成し、
-`None`で本体を削除します。親や登録は維持され、各操作はまとめてUndoできます。
+形状タイプを選ぶと、選択中のコントローラーに即時反映します。`Cube`の初回は通常版を作成します。
+`None`で通常版・変形版の本体とフォーカスを一緒に削除します。親や登録は維持します。
+同じウィンドウで再び`Cube`を選ぶと、[各親の設定と変形入力](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-14-noneとoffを経由した復元)が戻ります。
+`visibility`などの管理外の配線も戻すには、削除をUndoしてください。
 Mayaでシェイプを追加・削除したり、親を変更したりすると、選び直さずに形状表示が更新されます。
 
 左の[ツリー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-6-ツリーの形状と色見本)で、

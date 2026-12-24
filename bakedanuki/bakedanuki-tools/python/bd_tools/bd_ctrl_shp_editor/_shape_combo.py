@@ -24,7 +24,10 @@ __all__ = [
 
 _CUBE = shape_definition("Cube")
 _SHAPES = (None, "Cube")
-_HELP = "形状を選ぶとすぐに反映します。Noneを選ぶと本体を削除します。"
+_HELP = (
+    "形状を選ぶとすぐに反映します。"
+    "Noneを選ぶと本体とフォーカスを削除します。"
+)
 
 
 def cube_deformable(state: ShapeSummary) -> bool | None:

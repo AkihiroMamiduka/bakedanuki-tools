@@ -9,6 +9,14 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の形状欄と `Editor.set_shape(..., shape_type=None)` で、
+  [通常版・変形版Cubeとフォーカスを一括削除](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-14-noneとoffを経由した復元)できるようになりました。
+  同じ `Editor` で再作成すると各親の設定と変形入力が戻ります。管理外の配線は警告して切断し、
+  削除のUndoでのみ戻ります。本体かフォーカスに追加属性がある場合は、両方を残します。
+  以前は拒否された接続済みの本体やフォーカス付きの構成も、確認なしで削除されます。
+  既存スクリプトでは `shape_states()` で削除対象を確認し、必要な親だけを渡してください。
+  工程5-14対応の `bakedanuki-util` が必要です。既存のシーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` のフォーカスタブで、[本体の変形前の範囲を取得](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#変形前の範囲を取得する)し、
   原点中心にも変換できます。変形グループの右クリックから[本体の変形設定をコピー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#本体の変形設定をコピー)できます。
   Pythonでは `Editor.fit_focus()` と `Editor.copy_deformation_to_focus()` を使います。

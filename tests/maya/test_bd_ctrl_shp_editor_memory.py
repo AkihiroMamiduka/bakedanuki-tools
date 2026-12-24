@@ -1,5 +1,5 @@
 # coding: utf-8
-"""通常版を経由する変形入力の一時保持と履歴をUIなしで確認する。"""
+"""通常版・None・フォーカスOFFを経由する一時保持と履歴をUIなしで確認する。"""
 
 from __future__ import annotations
 
@@ -251,3 +251,154 @@ def test_deformation_is_local_to_editor_parent_and_scene(
         assert result is not None
         assert result.deformation == ctrl_shp.DeformationSettings(0)
         assert inputs.candidate("arm", destination="deformRotateOrder") is None
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_none_preserves_focus_choice_and_both_deformations(
+    editor: Editor, enabled: bool
+) -> None:
+    """フォーカスの有効状態を維持し、OFFなら明示的なONまで復元を遅らせる。"""
+    editor.set_focus("arm", enabled=True)
+    editor.set_deformable("arm", deformable=True, role="focus")
+    cmds.rename("armBDMainShape", "body")
+    cmds.rename("armBDFocusBBShape", "frame")
+    cmds.createNode("locator", name="other", parent="arm")
+    _set("body.overrideEnabled", True)
+    _set("body.overrideColor", 13)
+    _set("body.offset1P", 2.5)
+    _set("frame.offset1P", 4.5)
+    _set("frame.showShape", True)
+    main = editor.deform_inputs()
+    focus = editor.deform_inputs(role="focus")
+    main.set_type("arm", deform_type=1)
+    main.connect("arm", destination="deformScale", source="first.scale")
+    focus.set_type("arm", deform_type=3)
+    focus.connect("arm", destination="deformRotate", source="second.rotate")
+    focus.connect("arm", destination="deformMatrix", source="second.matrix")
+    before = editor.capture_settings("arm")
+    if not enabled:
+        editor.set_focus("arm", enabled=False)
+    expected = editor.capture_settings("arm")
+    cmds.flushUndo()
+
+    # 再度のNoneで退避内容を失わず、親の改名後も同名の別の親へ渡さない
+    editor.set_shape("arm", shape_type=None)
+    editor.set_shape("arm", shape_type=None)
+    assert cmds.listRelatives("arm", shapes=True) == ["other"]
+    cmds.undo()
+    assert editor.capture_settings("arm") == expected
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    cmds.rename("arm", "elbow")
+    cmds.createNode("joint", name="arm", skipSelect=True)
+    editor.add_controllers("arm")
+    editor.set_shape("arm", "elbow", shape_type="Cube")
+    arm, elbow = editor.shape_states("arm", "elbow")
+    assert arm.deformable is False and not arm.has_focus_bounding_box
+    assert elbow.deformable is True and elbow.has_focus_bounding_box == enabled
+    if not enabled:
+        editor.set_focus("elbow", enabled=True)
+    restored = editor.capture_settings("elbow")["elbow"]
+    assert restored.main == before["arm"].main
+    assert restored.focus == before["arm"].focus
+    assert editor.shape_states("elbow")[0].focus_is_first
+    assert cmds.objExists("other")
+
+
+def test_none_override_main_version_and_preserve_disconnected_candidates(
+    editor: Editor,
+) -> None:
+    """通常版を明示した本体と、既に通常版だったフォーカスの退避入力を分ける。"""
+    editor.set_focus("arm", enabled=True)
+    editor.set_deformable("arm", role="focus", deformable=True)
+    main = editor.deform_inputs()
+    focus = editor.deform_inputs(role="focus")
+    for inputs, source in ((main, "first.scale"), (focus, "second.scale")):
+        inputs.connect("arm", destination="deformScale", source=source)
+        inputs.set_mode("arm", group="deformScale", mode="components")
+        inputs.disconnect("arm", destination="deformScaleY")
+        inputs.set_mode("arm", group="deformScale", mode="compound")
+    editor.set_deformable("arm", role="focus", deformable=False)
+    editor.set_shape("arm", shape_type=None)
+    cmds.rename("second", "moved")
+    cmds.createNode("transform", name="second")
+    editor.set_shape("arm", shape_type="Cube", deformable=False)
+    (state,) = editor.shape_states("arm")
+    assert state.deformable is False and state.focus_deformable is False
+
+    # それぞれの変形を再度有効にし、手動で切断していた成分を再接続する
+    editor.set_deformable("arm", deformable=True)
+    editor.set_deformable("arm", role="focus", deformable=True)
+    for inputs, shape, source in (
+        (main, "armBDMainShape", "first.scale"),
+        (focus, "armBDFocusBBShape", "moved.scale"),
+    ):
+        target = f"{shape}.deformScale"
+        assert cmds.isConnected(source, target)
+        inputs.set_mode("arm", group="deformScale", mode="components")
+        assert cmds.isConnected(source + "X", target + "X")
+        assert not cmds.connectionInfo(target + "Y", isDestination=True)
+        inputs.reconnect("arm", destination="deformScaleY")
+        assert cmds.isConnected(source + "Y", target + "Y")
+
+
+def test_none_undo_restores_previous_deleted_pair(editor: Editor) -> None:
+    """2回目の削除を取り消し、最初のNoneから分岐して元の両設定で再作成する。"""
+    editor.set_focus("arm", enabled=True)
+    editor.set_deformable("arm", role="focus", deformable=True)
+    inputs = editor.deform_inputs()
+    inputs.connect("arm", destination="deformScale", source="first.scale")
+    editor.set_values("arm", role="focus", values={"offset1P": 2})
+    first = editor.capture_settings("arm")
+    editor.set_shape("arm", shape_type=None)
+    cmds.flushUndo()
+    editor.set_shape("arm", shape_type="Cube")
+    inputs.connect("arm", destination="deformScale", source="second.scale")
+    editor.set_values("arm", role="focus", values={"offset1P": 5})
+    editor.set_focus("arm", enabled=False)
+    editor.set_shape("arm", shape_type=None)
+    for _ in range(5):
+        cmds.undo()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert not cmds.listRelatives("arm", shapes=True)
+    editor.set_shape("arm", shape_type="Cube")
+    assert editor.capture_settings("arm") == first
+
+
+@pytest.mark.parametrize("flush", [False, True])
+def test_none_rebinds_recreated_sources_across_roles(
+    editor: Editor, flush: bool
+) -> None:
+    """複数の親の本体とフォーカスを連結し、作成順に依存せず両端を復元する。"""
+    editor.add_controllers("first")
+    editor.set_shape("first", shape_type="Cube", deformable=True)
+    editor.set_focus("arm", "first", enabled=True)
+    editor.set_deformable("arm", "first", role="focus", deformable=True)
+    source = "firstBDMainShape.geoScaleX"
+    middle = "armBDFocusBBShape.deformScaleX"
+    target = "armBDMainShape.deformScaleX"
+    cmds.connectAttr(source, middle)
+    cmds.connectAttr(middle, target)
+    editor.set_shape("first", "arm", shape_type=None)
+    if flush:
+        cmds.flushUndo()
+    for order in (("arm", "first"), ("first", "arm")):
+        editor.set_shape(*order, shape_type="Cube")
+        assert cmds.isConnected(source, middle)
+        assert cmds.isConnected(middle, target)
+        cmds.undo()
+        assert not cmds.objExists("armBDMainShape")
+
+
+def test_undo_first_none_removes_uncommitted_settings(editor: Editor) -> None:
+    """最初のNoneを取り消した後の外部削除から、取り消した設定を復元しない。"""
+    editor.set_focus("arm", enabled=True)
+    cmds.createNode("locator", name="other", parent="arm")
+    _set("armBDMainShape.size", 2.0)
+    editor.set_shape("arm", shape_type=None)
+    cmds.undo()
+    cmds.delete("armBDMainShape", "armBDFocusBBShape")
+    editor.set_shape("arm", shape_type="Cube")
+    (state,) = editor.shape_states("arm")
+    assert not state.has_focus_bounding_box and state.deformable is False
+    assert cmds.getAttr("armBDMainShape.size") == 1.0
