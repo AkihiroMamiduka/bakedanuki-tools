@@ -603,7 +603,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **5-5（tools・util）**　[Editor の一時保持と UI を開かずに使える Python API の拡張](bd_ctrl_shp_editor.md#工程5-5-editorから変形を操作する)
   - [x] **5-6（tools・util）**　[タブ構成の変更と本体の変形可能状態の切り替え](bd_ctrl_shp_editor.md#工程5-6-本体の変形可能状態の切り替え)
   - [x] **5-7（util）**　ノードの指定・選択からの取得・ドロップに対応する [`NodePicker`](bd_ctrl_shp_editor.md#接続元の指定)
-  - [ ] **5-8（util）**　候補を絞り込んで確定できる `SearchableComboBox`
+  - [x] **5-8（util）**　候補を絞り込んで確定できる [`SearchableComboBox`](bd_ctrl_shp_editor.md#接続元の指定)
   - [ ] **5-9（util）**　接続可能な属性の取得とインデックスを指定できる `AttributePicker`
   - [ ] **5-10（tools・util）**　接続状態の表示と本体・フォーカスで共用する変形編集 UI
   - [ ] **5-11（tools・util）**　フォーカスの作成・削除・先頭配置と設定復元
