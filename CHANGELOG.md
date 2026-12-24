@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[変形タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#変形タブ)で
+  変形タイプ、接続方式、入力ごとの接続元を編集できます。複数選択時も接続中・未接続・
+  混在を区別し、手動切断後は各本体の元の接続を復元できます。
+  `Editor.deform_inputs()` に `states()` と `set_sources()` を追加しました。
+  工程5-10対応の `bakedanuki-util` と合わせて更新してください。シーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の[変形タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-6-本体の変形可能状態の切り替え)で
   既存のCubeの通常版と変形版を一括で切り替えられます。両版が混在していても、
   UIと `Editor` の属性操作で形状・描画・カラーの共通77項目を編集できます。

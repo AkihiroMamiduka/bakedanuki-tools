@@ -93,6 +93,13 @@ assert_type(
 assert_type(editor.set_deformable(group, deformable=False, role="main"), None)
 inputs = editor.deform_inputs(role="focus")
 assert_type(inputs, EditorDeformInputs)
+assert_type(inputs.states(group, "arm"), tuple[ctrl_shp.DeformInputState, ...])
+assert_type(
+    inputs.set_sources(
+        group, sources={"deformScaleX": "driver.scaleX", "deformScaleY": None}
+    ),
+    None,
+)
 assert_type(
     inputs.mode("arm", group="deformScale"),
     Literal["compound", "components", "mixed"] | None,

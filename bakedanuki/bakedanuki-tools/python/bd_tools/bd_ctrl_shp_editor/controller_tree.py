@@ -788,6 +788,7 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         edited: bool = False,
         merged: bool = False,
         selection_only: bool = False,
+        follow_selection: bool = True,
     ) -> None:
         """階層と選択を同期し、この更新で照合した登録を形状欄にも渡す。"""
         self._editor = editor
@@ -801,7 +802,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
 
             # 同じ選択の再通知ではグループや部分選択を維持する
             active = query.selected_keys()
-            if active and active != self._maya_selection:
+            # 接続元として取得した選択は記録だけにとどめ、次の通常選択から追従する
+            if follow_selection and active and active != self._maya_selection:
                 matched = tuple(key for key in active if self._in_search(key))
                 if matched:
                     self._select_controllers(matched)

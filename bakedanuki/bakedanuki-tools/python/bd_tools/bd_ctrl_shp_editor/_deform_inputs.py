@@ -38,6 +38,18 @@ class EditorDeformInputs:
             raise TypeError("コントローラーの登録名を指定してください。")
         return next(self._resolve((controller,)), None)
 
+    def states(
+        self, *items: str | Group
+    ) -> tuple[ctrl_shp.DeformInputState, ...]:
+        """変形版の配線・方式・再接続候補を登録の選択順にまとめて取得する。"""
+        return self._inputs.states(*self._resolve(items))
+
+    def set_sources(
+        self, *items: str | Group, sources: Mapping[str, str | om.MPlug | None]
+    ) -> None:
+        """指定した入力だけをまとめて変更する。`None` は候補も含めた解除。"""
+        self._inputs.set_sources(*self._resolve(items), sources=sources)
+
     def mode(
         self, controller: str, *, group: str
     ) -> Literal["compound", "components", "mixed"] | None:
