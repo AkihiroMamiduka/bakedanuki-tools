@@ -42,6 +42,7 @@ from bd_util.ui import (
 from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
 from ._deform_check import DeformableCheck
 from ._deform_panel import DeformPanel
+from ._focus_tab import FocusTab
 from ._hierarchy import MoveConflict, MovePreview
 from ._preferences import (
     PREFERENCES_SETTINGS_PATH,
@@ -117,7 +118,7 @@ class _StepLadder:
     def public_deltas(
         self, names: tuple[str, ...], deltas: tuple[int | float, ...]
     ) -> dict[str, int | float]:
-        """各行の表示上の累積増減量を、Cubeの公開単位に戻す。"""
+        """各行の表示上の累積増減量を、シェイプの公開単位に戻す。"""
         pairs = zip(names, deltas, strict=True)
         if isinstance(self.source, MayaFloatPlugsBinding):
             unit = self.source.view_model.presentation
@@ -148,7 +149,7 @@ class _ValueDragEdit:
     step_ladder: _StepLadder | None
 
     def preview(self, value: _DragAmount) -> None:
-        """共通部品の通知を、押下時に固定した本体と属性へ仮反映する。"""
+        """共通部品の通知を、押下時に固定したシェイプと属性へ仮反映する。"""
         if isinstance(self.edit, ctrl_shp.ValueScaleEdit):
             assert isinstance(value, float)
             self.edit.preview(value)
@@ -212,8 +213,18 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._return_tab = 0
         self.shape_combo = ShapeComboBox(shape_tab)
         self.deformable_check = DeformableCheck(deform_tab)
-        self.deform_panel = DeformPanel(deform_tab, self._can_edit_inputs)
-        # Stepの全初期化と保存先はタブ間で共有し、属性行の選択は分ける
+        self.deform_panel = DeformPanel(
+            deform_tab, partial(self._can_edit_inputs, self._deform_index)
+        )
+        self.focus_tab = FocusTab(
+            self.tabs,
+            lambda: self._can_edit_inputs(self._focus_index),
+            partial(self._can_negate, role="focus"),
+            self._sync_shape,
+            self._schedule_shape,
+        )
+        self._focus_index = self.tabs.addTab(self.focus_tab, "フォーカス")
+        # 本体の3タブでStepを共有し、同名のフォーカス属性は分ける
         steps = FloatStepProfile(self)
         self.shape_attributes = ShapeAttributes(
             shape_tab, "shape", steps, self._can_negate
@@ -224,11 +235,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.color_attributes = ShapeAttributes(
             color_tab, "color", steps, self._can_negate
         )
-        self._panels = (
+        self._body_panels = (
             self.shape_attributes,
             self.draw_attributes,
             self.color_attributes,
         )
+        self._panels = (*self._body_panels, self.focus_tab.attributes)
         self._slider_warning = ""
         self._value_drag: _ValueDragEdit | None = None
         controls = (
@@ -290,7 +302,14 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         deform_layout = qt.QVBoxLayout(deform_tab)
         deform_layout.setContentsMargins(6, 6, 6, 6)
         deform_layout.addWidget(self.deformable_check)
-        deform_layout.addWidget(self.deform_panel, 1)
+        scroll = qt.QScrollArea(deform_tab)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(qt.QFrame.Shape.NoFrame)
+        scroll.setSizePolicy(
+            qt.QSizePolicy.Policy.Ignored, qt.QSizePolicy.Policy.Ignored
+        )
+        scroll.setWidget(self.deform_panel)
+        deform_layout.addWidget(scroll, 1)
 
         # 左側の最小幅はフィルターとツリーに任せ、残りの幅を全て使う
         content = qt.QHBoxLayout()
@@ -356,6 +375,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             for panel in self._panels:
                 panel.register_settings(self.ui_state)
             self.ui_state.register_float_step_profile("attribute_steps", steps)
+            self.ui_state.register_float_step_profile(
+                "focus_steps", self.focus_tab.attributes.step_profile
+            )
+            self.ui_state.register_checkable_action(
+                "focus_deform_expanded",
+                self.focus_tab.deform_group.toggle_action,
+            )
             self.ui_state_tracker = MayaUiStateTracker.for_dockable(
                 self.ui_state, self
             )
@@ -369,6 +395,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """形状タイプと未表示のタブを含む全パネルに実効値を渡す。"""
         self.shape_combo.set_wheel_editing_without_focus(enabled)
         self.deform_panel.set_wheel_editing_without_focus(enabled)
+        self.focus_tab.deform_panel.set_wheel_editing_without_focus(enabled)
         for panel in self._panels:
             panel.set_wheel_editing_without_focus(enabled)
 
@@ -422,6 +449,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.tabs,
             self.shape_combo,
             self.deformable_check,
+            self.focus_tab.check,
+            self.focus_tab.show_check,
+            self.focus_tab.order_button,
+            self.focus_tab.deformable_check,
         ):
             widget.installEventFilter(self)
         return layout
@@ -575,6 +606,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if definition is not None:
             self.controller_tree.appearance.child_changed(parent)
             self._schedule_shape()
+        elif self.tabs.currentIndex() == self._focus_index:
+            # 管理外のシェイプの増減でも先頭位置が変わることがある
+            self._schedule_shape()
 
     def _schedule_shape(self) -> None:
         """シェイプや追加属性の構成変更をまとめ、削除可否を再確認する。"""
@@ -588,7 +622,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """同じ操作中の選択通知をまとめ、確定した選択との照合を予約する。"""
         if self.is_disposed:
             return
-        self._picked_selection = self.deform_panel.is_picking
+        self._picked_selection = (
+            self.deform_panel.is_picking
+            or self.focus_tab.deform_panel.is_picking
+        )
         if self._picked_selection:
             # 取得側のタイマーが確定するまで編集対象の同期を保留する
             self._selection_pending = False
@@ -607,8 +644,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._selection_pending = False
         self._picked_selection = False
         self.deform_panel.clear()
+        self.focus_tab.clear()
         self._last_selection = None
-        for panel in self._panels:
+        for panel in self._body_panels:
             panel.clear_selection()
         self.editor = Editor()
         self.controller_tree.reset_scene()
@@ -763,11 +801,12 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._sync_tabs(False)
             self.deformable_check.setEnabled(False)
             self.deform_panel.clear()
-            for panel in self._panels:
+            self.focus_tab.clear(str(error))
+            for panel in self._body_panels:
                 panel.clear_selection()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             return
-        for index, panel in enumerate(self._panels):
+        for index, panel in enumerate(self._body_panels):
             try:
                 panel.sync(
                     names, states, active=index == self.tabs.currentIndex()
@@ -776,19 +815,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 panel.clear_selection()
                 om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
-        # 置換のための配線確認は変形タブを使用するときだけ行う
+        # 置換のための配線確認は、現在のタブで扱う役割だけに限定する
         if self.tabs.currentIndex() == self._deform_index:
             try:
-                self.deformable_check.sync(query, names, states)
-                if (
-                    self.deformable_check.checkState()
-                    == qt.Qt.CheckState.Checked
-                ):
-                    targets = tuple(
-                        name
-                        for name, state in zip(names, states, strict=True)
-                        if cube_deformable(state)
-                    )
+                targets = self.deformable_check.sync(query, names, states)
+                if targets:
                     self.deform_panel.sync(
                         self.editor.deform_inputs(), targets
                     )
@@ -803,14 +834,23 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.deformable_check.setEnabled(False)
             self.deform_panel.clear()
 
-    def _can_edit_inputs(self) -> bool:
-        """選択や本体の差し替え待ちに、旧表示から別の対象へ書き込ませない。"""
+        if self.tabs.currentIndex() == self._focus_index:
+            try:
+                self.focus_tab.sync(self.editor, query, names, states)
+            except (ValueError, RuntimeError, TypeError) as error:
+                self.focus_tab.clear(str(error))
+                om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+        elif self.focus_tab.names:
+            self.focus_tab.clear()
+
+    def _can_edit_inputs(self, index: int) -> bool:
+        """選択やシェイプの差し替え待ちに、別の対象へ書き込ませない。"""
         return not (
             self.is_disposed
             or self._selection_pending
             or self._tree_pending
             or self._shape_pending
-            or self.tabs.currentIndex() != self._deform_index
+            or self.tabs.currentIndex() != index
         )
 
     def _clear_slider_warning(self) -> None:
@@ -818,11 +858,17 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._slider_warning = ""
 
     def _can_negate(
-        self, names: tuple[str, ...], attributes: tuple[str, ...]
+        self,
+        names: tuple[str, ...],
+        attributes: tuple[str, ...],
+        *,
+        role: ctrl_shp.ShapeRole = "main",
     ) -> bool:
-        """メニューを開くときだけ、代表以外の本体も含めて反転可否を調べる。"""
+        """メニューを開くときだけ、代表以外を含めて反転可否を調べる。"""
         try:
-            return self.editor.can_negate_values(*names, names=attributes)
+            return self.editor.can_negate_values(
+                *names, names=attributes, role=role
+            )
         except (ValueError, RuntimeError, TypeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
             return False
@@ -830,7 +876,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
     def _edit_controllers(
         self, panel: ShapeAttributes, attributes: tuple[str, ...]
     ) -> tuple[str, ...]:
-        """入力確定直前の選択変更や本体の差し替えを反映し、古い入力を除く。"""
+        """入力確定直前の選択変更やシェイプの差し替えを反映し、古い入力を除く。"""
         names = panel.controller_names
         if (
             self.is_disposed
@@ -839,15 +885,20 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             or panel.parentWidget() is not self.tabs.currentWidget()
         ):
             return ()
-        # 未展開グループの初期化でも、行の有無に依存せず本体の差し替えを検出する
-        main = panel.representative
+        # 未展開グループでも、行の有無に依存せずシェイプの差し替えを検出する
+        shape = panel.representative
         if self._timer.isActive():
             self._flush_updates()
+        targets = (
+            self.focus_tab.names
+            if panel.role == "focus"
+            else self.selected_controllers()
+        )
         if (
-            main is None
-            or not main.isValid()
-            or main is not panel.representative
-            or names != self.selected_controllers()
+            shape is None
+            or not shape.isValid()
+            or shape is not panel.representative
+            or names != targets
         ):
             return ()
         return names
@@ -889,7 +940,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             linked = panel.color_settings(source)
             if mode == "multiply":
                 edit = self.editor.begin_scale_edit(
-                    *names, names=attributes, linked_values=linked
+                    *names,
+                    names=attributes,
+                    linked_values=linked,
+                    role=panel.role,
                 )
                 # 倍率の範囲は全対象で共有し、感度の切り替えは操作元だけで決める
                 drag.set_factor_range(
@@ -913,7 +967,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     else:
                         increments = panel.drag_increments(attributes)
                 edit = self.editor.begin_value_drag_edit(
-                    *names, names=attributes, linked_values=linked
+                    *names,
+                    names=attributes,
+                    linked_values=linked,
+                    role=panel.role,
                 )
             self._warn_skipped(edit.skipped)
             if not edit.has_targets:
@@ -987,7 +1044,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             | dict[str, ctrl_shp.AttributeValue]
         ),
     ) -> None:
-        """全行・全本体をEditorでまとめて検証し、一度のUndoで変更する。"""
+        """同じ役割の全シェイプをEditorでまとめて検証し、一度のUndoで変更する。"""
         names = self._edit_controllers(panel, attributes)
         if not names:
             return
@@ -1004,7 +1061,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             )
             if isinstance(edit, dict):
                 result = self.editor.set_values(
-                    *names, values=edit, linked_values=linked
+                    *names, values=edit, linked_values=linked, role=panel.role
                 )
             elif isinstance(edit, ArithmeticEdit):
                 operand = edit.operand
@@ -1026,18 +1083,27 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     *names,
                     values=dict.fromkeys(attributes, operand),
                     linked_values=linked,
+                    role=panel.role,
                 )
             elif edit == "negate":
-                result = self.editor.negate_values(*names, names=attributes)
+                result = self.editor.negate_values(
+                    *names, names=attributes, role=panel.role
+                )
             elif edit == "reset":
-                result = self.editor.reset_values(*names, names=attributes)
+                result = self.editor.reset_values(
+                    *names, names=attributes, role=panel.role
+                )
             elif edit == "align":
                 # 桁数で丸めた入力欄を経由せず、各行を代表の実値に揃える
-                current = self.editor.get_values(names[-1], names=attributes)
+                current = self.editor.get_values(
+                    names[-1], names=attributes, role=panel.role
+                )
                 values = current.get(names[-1])
                 if not values:
                     return
-                result = self.editor.set_values(*names, values=values)
+                result = self.editor.set_values(
+                    *names, values=values, role=panel.role
+                )
             else:
                 if isinstance(edit.value, str):
                     raise TypeError("文字列は形状属性に指定できません")
@@ -1052,6 +1118,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                         *names,
                         values={name: edit.value for name in attributes},
                         linked_values=linked,
+                        role=panel.role,
                     )
             self._warn_skipped(result.skipped, slider=session.is_editing)
             panel.refresh_values(
@@ -1315,7 +1382,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._timer.stop()
         self.controller_tree.appearance.dispose()
         self.deform_panel.dispose()
-        for panel in self._panels:
+        self.focus_tab.dispose()
+        for panel in self._body_panels:
             panel.clear_selection()
         self._callbacks.dispose()
         owner, tool_id, _, _ = CTRL_SHP_EDITOR_REOPEN

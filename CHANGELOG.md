@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[フォーカスタブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#フォーカスタブ)で、
+  Fキーの範囲、調整用の枠、変形と接続を本体とは別に編集できます。開閉状態とStepも個別に保存します。
+  `Editor` の属性操作に `role="focus"` を指定すると、フォーカスの属性を照会・編集できます。
+  省略時の対象は従来どおり本体です。工程5-12対応の `bakedanuki-util` と合わせて更新してください。
+  既存のシーン、スクリプト、個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` のPython APIに[フォーカスの作成・削除・先頭配置と設定復元](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-11-フォーカスの作成削除先頭配置と設定復元)を
   追加しました。`Editor.set_focus()` で削除後に再作成すると、各親の範囲と変形入力を復元します。
   既存のフォーカスは `Editor.move_focus_first()` で移動できます。新しいコマンド

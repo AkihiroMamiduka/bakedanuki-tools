@@ -54,7 +54,7 @@ class _Choice(qt.QComboBox):
             e.ignore()
 
 
-class DeformPanel(qt.QScrollArea):
+class DeformPanel(qt.QWidget):
     """表示中の役割に対応する Editor の変形入力だけを照会・操作する。"""
 
     def __init__(
@@ -72,28 +72,22 @@ class DeformPanel(qt.QScrollArea):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._refresh)
         self.rows: dict[str, DeformRow] = {}
-        self.setWidgetResizable(True)
-        self.setFrameShape(qt.QFrame.Shape.NoFrame)
-        self.setSizePolicy(
-            qt.QSizePolicy.Policy.Ignored, qt.QSizePolicy.Policy.Ignored
-        )
-        page = qt.QWidget()
-        self.setWidget(page)
-        layout = qt.QVBoxLayout(page)
+        # スクロールは配置先のタブに任せ、フォーカスの属性行と一緒に動かす
+        layout = qt.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         choices = qt.QGridLayout()
         choices.setColumnStretch(1, 1)
         layout.addLayout(choices)
         self.type_combo = _Choice(
-            "変形タイプ", ("Matrix", "Scale", "Quat", "Rotate"), page
+            "変形タイプ", ("Matrix", "Scale", "Quat", "Rotate"), self
         )
-        self.mode_combo = _Choice("接続方式", ("一括", "成分別"), page)
-        self._mode_label = qt.QLabel("接続方式", page)
-        choices.addWidget(qt.QLabel("変形タイプ", page), 0, 0)
+        self.mode_combo = _Choice("接続方式", ("一括", "成分別"), self)
+        self._mode_label = qt.QLabel("接続方式", self)
+        choices.addWidget(qt.QLabel("変形タイプ", self), 0, 0)
         choices.addWidget(self.type_combo, 0, 1)
         choices.addWidget(self._mode_label, 1, 0)
         choices.addWidget(self.mode_combo, 1, 1)
-        self._box = GroupBox("接続元", page)
+        self._box = GroupBox("接続元", self)
         self._layout = qt.QVBoxLayout(self._box)
         self._layout.setContentsMargins(6, 12, 6, 6)
         self._layout.setSpacing(9)

@@ -59,7 +59,7 @@ def _select(*names: str) -> None:
     _events()
 
 
-@pytest.mark.parametrize("index", (1, 2, 3))
+@pytest.mark.parametrize("index", (1, 2, 3, 4))
 def test_tabs_follow_representative_and_restore_previous_tab(
     window: CtrlShpEditorWindow, index: int
 ) -> None:
@@ -67,7 +67,7 @@ def test_tabs_follow_representative_and_restore_previous_tab(
     tabs = window.tabs
     assert [i for i in range(tabs.count()) if tabs.isTabVisible(i)] == [0]
     _select("arm")
-    assert all(tabs.isTabVisible(i) for i in range(4))
+    assert all(tabs.isTabVisible(i) for i in range(tabs.count()))
     tabs.setCurrentIndex(index)
     _select("arm", "empty")
     assert tabs.currentIndex() == 0

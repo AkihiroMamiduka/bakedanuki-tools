@@ -1508,11 +1508,13 @@ def test_shape_tab_layout_and_preferences(
     window: CtrlShpEditorWindow, close_from_qt: bool
 ) -> None:
     """旧分割位置があっても標準幅を使い、ほかの個人設定は復元する。"""
-    assert window.tabs.count() == 4
+    assert window.tabs.count() == 5
     assert window.tabs.tabText(0) == "形状"
     assert window.tabs.tabText(1) == "描画"
     assert window.tabs.tabText(2) == "カラー"
     assert window.tabs.tabText(3) == "変形"
+    assert window.tabs.tabText(4) == "フォーカス"
+    assert window.tabs.widget(4) is window.focus_tab
     assert window.tabs.widget(3).isAncestorOf(window.deformable_check)
     assert window.tabs.widget(0).isAncestorOf(window.shape_combo)
     assert window.shape_combo.height() == window.namespace_combo.height()

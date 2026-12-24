@@ -1,5 +1,5 @@
 # coding: utf-8
-"""形状・描画・カラータブで代表の本体を監視し、明示的な入力を渡す。"""
+"""代表の本体またはフォーカスを監視し、属性行への明示的な入力を渡す。"""
 
 from __future__ import annotations
 
@@ -179,13 +179,14 @@ class ShapeAttributes(qt.QScrollArea):
     def __init__(
         self,
         parent: qt.QWidget,
-        category: Literal["shape", "draw", "color"],
+        category: Literal["shape", "draw", "color", "focus"],
         step_profile: FloatStepProfile,
         can_negate: Callable[[tuple[str, ...], tuple[str, ...]], bool],
     ) -> None:
         """表示対象がなくてもグループの開閉状態と行ごとのStepを保持する。"""
         super().__init__(parent)
         self._category = category
+        self._visibility_driver = _VISIBILITY_DRIVERS.get(category)
         self._can_negate = can_negate
         self.setFrameShape(qt.QFrame.Shape.NoFrame)
         self.setWidgetResizable(True)
@@ -193,7 +194,7 @@ class ShapeAttributes(qt.QScrollArea):
             qt.QSizePolicy.Policy.Ignored, qt.QSizePolicy.Policy.Ignored
         )
         self._names: tuple[str, ...] = ()
-        self._main: om.MObjectHandle | None = None
+        self._shape: om.MObjectHandle | None = None
         self._wheel_editing = False
         self.groups: dict[str, CollapsibleGroup] = {}
         self.rows: dict[str, MayaAttributeRow] = {}
@@ -219,11 +220,17 @@ class ShapeAttributes(qt.QScrollArea):
         self.setWidget(page)
         page.setAutoFillBackground(False)
         self.viewport().setAutoFillBackground(False)
-        layout = qt.QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-        for group in ctrl_shp.attribute_groups("Cube"):
-            if group.category != category:
+        self.page_layout = qt.QVBoxLayout(page)
+        self.page_layout.setContentsMargins(0, 0, 0, 0)
+        self.page_layout.setSpacing(6)
+        shape_type = (
+            ctrl_shp.FOCUS_DEFINITION.name if category == "focus" else "Cube"
+        )
+        for group in ctrl_shp.attribute_groups(shape_type):
+            # 調整枠の表示はフォーカスタブ専用のチェックボックスで操作する
+            if group.category != category or (
+                category == "focus" and group.name == "Display"
+            ):
                 continue
             box = _ShapeGroup(
                 _GROUP_TITLES.get(group.name, group.name),
@@ -231,7 +238,7 @@ class ShapeAttributes(qt.QScrollArea):
                 partial(self._extend_group_menu, group.name),
             )
             box.toggle_action.toggled.connect(self._sync_visible_rows)
-            layout.addWidget(box)
+            self.page_layout.addWidget(box)
             self.groups[group.name] = box
             rows = qt.QVBoxLayout(box.content_widget)
             rows.setContentsMargins(0, 4, 0, 0)
@@ -245,16 +252,21 @@ class ShapeAttributes(qt.QScrollArea):
             style = self._attributes["drawStyle"]
             self._binding_order.remove(style)
             self._binding_order.insert(0, style)
-        layout.addStretch(1)
+        self.page_layout.addStretch(1)
         self.hide()
 
     def register_settings(self, manager: UiStateManager) -> None:
-        """本体の有無にかかわらず、タブごとに見出しの展開状態を登録する。"""
+        """本体とフォーカスの同名グループをタブごとに分けて登録する。"""
         for name, group in self.groups.items():
             manager.register_checkable_action(
                 f"{self._category}_{name.lower()}_expanded",
                 group.toggle_action,
             )
+
+    @property
+    def role(self) -> ctrl_shp.ShapeRole:
+        """同名の属性を読み書きする際に、対象のシェイプの役割を返す。"""
+        return "focus" if self._category == "focus" else "main"
 
     @property
     def controller_names(self) -> tuple[str, ...]:
@@ -263,8 +275,8 @@ class ShapeAttributes(qt.QScrollArea):
 
     @property
     def representative(self) -> om.MObjectHandle | None:
-        """行の生成状況にかかわらず、同期した代表の本体を識別する。"""
-        return self._main
+        """行の生成状況にかかわらず、同期した代表のシェイプを識別する。"""
+        return self._shape
 
     def set_wheel_editing_without_focus(self, enabled: bool) -> None:
         """既存の行と、次回選択時に初めて作る行に同じ設定を使う。"""
@@ -273,12 +285,12 @@ class ShapeAttributes(qt.QScrollArea):
             row.set_wheel_editing_without_focus(enabled)
 
     def clear_selection(self) -> None:
-        """入力先を先に無効にし、再利用する行から古い本体の監視を外す。"""
+        """入力先を先に無効にし、再利用する行から古いシェイプの監視を外す。"""
         self._names = ()
         self.value_drag.set_rows({})
         self._drag_rows_pending = False
         self.slider_edit.finish()
-        self._main = None
+        self._shape = None
         self._retyped = None
         self._close_menu()
         self._active_names.clear()
@@ -295,33 +307,41 @@ class ShapeAttributes(qt.QScrollArea):
         *,
         active: bool,
     ) -> None:
-        """表示するタブだけ新規に接続し、同じ選択でのタブ往復は行を再利用する。"""
+        """表示するタブだけ新規に接続し、非表示のフォーカスは監視を解除する。"""
         if not active and not self._names:
             return
         if not states or len(states) != len(names):
             self.clear_selection()
             return
-        if cube_deformable(states[-1]) is None:
-            self.clear_selection()
-            return
+        if self.role == "focus":
+            if not active or any(
+                len(state.focus_bounding_boxes) != 1 for state in states
+            ):
+                self.clear_selection()
+                return
+            shape = states[-1].focus_bounding_boxes[0]
+        else:
+            if cube_deformable(states[-1]) is None:
+                self.clear_selection()
+                return
+            shape = states[-1].main_shapes[0].m_obj
 
-        # 同じ本体のまま対象が変わったときも、未確定入力は引き継がない
-        cube = states[-1].main_shapes[0]
-        same_cube = (
-            self._main is not None
-            and self._main.isValid()
-            and self._main.object() == cube.m_obj
+        # 同じ代表のまま対象が変わったときも、未確定入力は引き継がない
+        same_shape = (
+            self._shape is not None
+            and self._shape.isValid()
+            and self._shape.object() == shape
         )
         if not active:
             self._close_menu()
             self.value_drag.cancel()
             self.slider_edit.finish()
-            if not same_cube or names != self._names:
+            if not same_shape or names != self._names:
                 self.clear_selection()
             return
-        if not same_cube or names != self._names:
+        if not same_shape or names != self._names:
             self.value_drag.cancel()
-        if same_cube:
+        if same_shape:
             if names != self._names:
                 self._names = ()
                 self._retyped = None
@@ -335,20 +355,19 @@ class ShapeAttributes(qt.QScrollArea):
                 self._sync_inputs()
             return
 
-        # 本体の入れ替えは同じ名前でも実体で区別し、共通の通知を共有する
+        # シェイプの入れ替えは同じ名前でも実体で区別し、共通の通知を共有する
         self._names = ()
-        self._main = om.MObjectHandle(cube.m_obj)
+        self._shape = om.MObjectHandle(shape)
         self._retyped = None
         self._close_menu()
         self.selection.clear()
-        path = om.MDagPath.getAPathTo(cube.m_obj)
+        path = om.MDagPath.getAPathTo(shape)
         self._sync_rows(names, new_path=cast(str, path.fullPathName()))
         self.show()
 
-    def _hidden_names(self) -> tuple[str, ...]:
+    def _hidden_names(self, driver: str) -> tuple[str, ...]:
         """接続済みの方式から、この後の行で表示を省くものを決める。"""
-        driver = self.rows[_VISIBILITY_DRIVERS[self._category]]
-        value = driver.binding.view_model.value.value
+        value = self.rows[driver].binding.view_model.value.value
         if self._category == "color":
             return ("overrideColor",) if value else _RGBA
         if self._category == "draw":
@@ -367,18 +386,17 @@ class ShapeAttributes(qt.QScrollArea):
         self, names: tuple[str, ...], *, new_path: str | None = None
     ) -> None:
         """代表変更時は見える行を付け替え、開閉や方式変更時は不足分だけを接続する。"""
-        main = self._main
-        if main is None or not main.isValid():
+        shape = self._shape
+        if shape is None or not shape.isValid():
             return
         # 接続が完了するまで、入力欄から届いた通知はシーンに書き戻さない
         self._names = ()
-        driver = _VISIBILITY_DRIVERS[self._category]
         expanded = {
             key for key, group in self.groups.items() if group.is_expanded()
         }
         count = len(self.rows)
         path = new_path
-        # 同時に接続する行では、同じ本体の監視もまとめる
+        # 同時に接続する行では、同じシェイプの監視もまとめる
         with (
             shared_scalar_plug_nodes(),
             shared_plugs_events(share_node_callbacks=True),
@@ -409,12 +427,12 @@ class ShapeAttributes(qt.QScrollArea):
                 ):
                     # 非表示中の改名や階層変更を反映したパスを一度だけ取得する
                     if path is None:
-                        node = om.MFnDagNode(main.object())
+                        node = om.MFnDagNode(shape.object())
                         path = cast(str, node.fullPathName())
                     self._bind_row(path, attr)
                 # 展開時は新しく接続した代表の方式で、後続の行の要否を決める
-                if name == driver:
-                    hidden.update(self._hidden_names())
+                if name == self._visibility_driver:
+                    hidden.update(self._hidden_names(name))
                 elif (
                     name == _GROUP_SWITCHES.get(group)
                     and not self.rows[name].binding.view_model.value.value
@@ -479,7 +497,7 @@ class ShapeAttributes(qt.QScrollArea):
             # Qtの入力途中の値ではなく、外部変更も含む代表の確定値で判定する
             if (
                 attr.name in _GROUP_SWITCHES.values()
-                or attr.name == _VISIBILITY_DRIVERS[self._category]
+                or attr.name == self._visibility_driver
             ):
                 binding.view_model.value.changed.connect(
                     self._sync_visible_rows
@@ -778,7 +796,7 @@ class ShapeAttributes(qt.QScrollArea):
     def _request_arithmetic(
         self, source: str, operator: ArithmeticOperator, operand: int | float
     ) -> None:
-        """確定した演算を、各本体の実値で計算するために一度だけ渡す。"""
+        """確定した演算を、各シェイプの実値で計算するために一度だけ渡す。"""
         self._retyped = None
         if not self._names or source not in self._active_names:
             return

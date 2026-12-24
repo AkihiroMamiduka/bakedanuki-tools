@@ -11,7 +11,6 @@ from typing import cast
 
 from maya.api import OpenMaya as om
 
-from bd_util import node_types
 from bd_util.maya import ctrl_shp
 from bd_util.maya.node.inspection import inspect_node_selection
 
@@ -29,11 +28,18 @@ from ._shape_memory import ShapeMemory
 
 __all__ = ["ControllerEntry", "ControllerQuery", "Editor", "Group"]
 
-_CUBE_ATTRIBUTES = tuple(
-    attribute.name
-    for group in ctrl_shp.attribute_groups("Cube")
-    for attribute in group.attributes
-)
+_EDIT_DEFINITIONS: dict[ctrl_shp.ShapeRole, ctrl_shp.ShapeDefinition] = {
+    "main": ctrl_shp.shape_definition("Cube"),
+    "focus": ctrl_shp.FOCUS_DEFINITION,
+}
+_COMMON_ATTRIBUTES = {
+    role: tuple(
+        attribute.name
+        for group in ctrl_shp.attribute_groups(definition.name)
+        for attribute in group.attributes
+    )
+    for role, definition in _EDIT_DEFINITIONS.items()
+}
 
 
 def _namespace_of(name: str) -> str:
@@ -655,47 +661,62 @@ class Editor:
         self._shapes.apply(nodes, preview, deformable, shape_type=shape_type)
 
     def get_values(
-        self, *items: str | Group, names: Iterable[str] = ()
+        self,
+        *items: str | Group,
+        names: Iterable[str] = (),
+        role: ctrl_shp.ShapeRole = "main",
     ) -> dict[str, dict[str, ctrl_shp.AttributeValue]]:
-        """現在のリグの登録短名ごとに、両版のCubeで共通の現在値を返す。
+        """登録短名ごとに本体（`main`）またはフォーカス（`focus`）の現在値を返す。
 
         `names`には末端属性のロングネームを1つ、または列で指定する。
-        省略時や空の列では共通の全項目を取得する。距離はcm、角度は度で返す。
+        省略時や空の列では指定した役割の両版に共通する全項目を取得する。
+        距離はcm、角度は度で返す。ロック中の値も取得できる。
         変形タイプや接続の取得には `capture_settings()` を使用する。
-        `controller_names()`と同じ順で重複と欠損を除き、本体なし・複数本体・
-        未対応の形状は登録短名を残して空の辞書にする。ロック中の値も取得できる。
+        `controller_names()`と同じ順で重複と欠損を除き、対象なし・対象の重複・
+        未対応の形状は登録短名を残して空の辞書にする。
         """
+        definition = _EDIT_DEFINITIONS.get(role)
+        if definition is None:
+            raise ValueError(f"未定義の役割です: {role!r}")
         # ジェネレーターで指定された場合も全コントローラーで同じ属性を読む
         keys = (names,) if isinstance(names, str) else tuple(names)
+        types = (definition.node_type, definition.deformable_node_type)
         values: dict[str, dict[str, ctrl_shp.AttributeValue]] = {}
         for state in self.shape_states(*items):
             name = state.controller_name.rpartition(":")[2]
-            main = state.main_shape if len(state.main_shapes) == 1 else None
-            if isinstance(main, node_types.BdCtrlShpDeformableCube):
-                # 変形専用の属性は共通の編集APIへ渡す値に混ぜない
-                if "deformType" in keys:
-                    raise ValueError(
-                        "変形タイプはcapture_settings()で取得してください"
-                    )
-                values[name] = ctrl_shp.get_values(
-                    main, *(keys or _CUBE_ATTRIBUTES)
-                )
-            elif isinstance(main, node_types.BdCtrlShpCube):
-                values[name] = ctrl_shp.get_values(main, *keys)
-            else:
+            shapes = (
+                state.focus_bounding_boxes
+                if role == "focus"
+                else state.main_shapes
+            )
+            if len(shapes) != 1 or shapes[0].NODE_TYPE not in types:
                 values[name] = {}
+                continue
+            # 変形専用の属性は共通の編集APIへ渡す値に混ぜない
+            if "deformType" in keys:
+                raise ValueError(
+                    "変形タイプはcapture_settings()で取得してください"
+                )
+            deformable = shapes[0].NODE_TYPE == definition.deformable_node_type
+            attributes = (
+                _COMMON_ATTRIBUTES[role] if deformable and not keys else keys
+            )
+            values[name] = ctrl_shp.get_values(shapes[0], *attributes)
         return values
 
     def attribute_editability(
-        self, *items: str | Group, names: Iterable[str]
+        self,
+        *items: str | Group,
+        names: Iterable[str],
+        role: ctrl_shp.ShapeRole = "main",
     ) -> tuple[ctrl_shp.AttributeTarget, ...]:
-        """登録名やグループから、親と属性ごとの編集可否と除外理由を返す。
+        """指定した役割について、親と属性ごとの編集可否と除外理由を返す。
 
         `names`には末端属性名を1つ、または列で指定する。欠損した登録は
-        除き、本体がない親は除外理由付きで返す。選択やUndo履歴は変えない。
+        除き、対象がない親は除外理由付きで返す。選択やUndo履歴は変えない。
         """
         return ctrl_shp.attribute_editability(
-            *self._target_nodes(items), names=names
+            *self._target_nodes(items), names=names, role=role
         )
 
     def set_values(
@@ -703,19 +724,21 @@ class Editor:
         *items: str | Group,
         values: Mapping[str, ctrl_shp.AttributeValue],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
+        role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.AttributeEditResult:
-        """登録名やグループを指定して両版のCubeの共通属性を指定値に揃える。
+        """登録名やグループから本体（`main`）またはフォーカス（`focus`）の値を揃える。
 
         `values`に末端属性名と値を指定する。重複と欠損を除き、ロックや入力接続などの
         除外理由は結果の`skipped`から取得できる。編集可能な項目のうち
         1件でも範囲外なら全体を中止する。変更分は1回のUndoで戻せる。
-        `linked_values`は編集可能な本体に同時に設定する別の属性と絶対値。
-        この値に揃えられない本体は除外する。省略時は指定した属性だけを変更する。
+        `linked_values`は同じシェイプに同時に設定する別の属性と絶対値。
+        この値に揃えられない対象は除外する。省略時は指定した属性だけを変更する。
         """
         return ctrl_shp.set_values(
             *self._target_nodes(items),
             values=values,
             linked_values=linked_values,
+            role=role,
         )
 
     def add_values(
@@ -723,12 +746,14 @@ class Editor:
         *items: str | Group,
         values: Mapping[str, int | float],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
+        role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.AttributeEditResult:
-        """各本体に指定量を加算し、`linked_values`は絶対値で設定する。"""
+        """指定した役割の各値に加算し、`linked_values`は絶対値で設定する。"""
         return ctrl_shp.add_values(
             *self._target_nodes(items),
             values=values,
             linked_values=linked_values,
+            role=role,
         )
 
     def multiply_values(
@@ -736,8 +761,9 @@ class Editor:
         *items: str | Group,
         values: Mapping[str, int | float],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
+        role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.AttributeEditResult:
-        """各本体の現在値に、末端属性ごとに指定した倍率を掛ける。
+        """指定した役割の現在値に、末端属性ごとに指定した倍率を掛ける。
 
         0倍と負の倍率も指定できる。編集可能な項目で結果が1件でも範囲外なら
         全体を中止する。整数属性の中間値は0から遠い方の整数に丸める。
@@ -747,6 +773,7 @@ class Editor:
             *self._target_nodes(items),
             values=values,
             linked_values=linked_values,
+            role=role,
         )
 
     def begin_value_drag_edit(
@@ -754,8 +781,9 @@ class Editor:
         *items: str | Group,
         names: Iterable[str],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
+        role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.ValueDragEdit:
-        """登録先の開始値を控え、段数や真偽値を仮反映する操作を作る。
+        """指定した役割の開始値を控え、段数や真偽値を仮反映する操作を作る。
 
         数値は `preview_steps()` に各属性の1段分の増分を渡し、列挙は段数だけを
         渡す。真偽値は `preview_bool(None)` で対象ごとの開始値に戻せる。
@@ -766,6 +794,7 @@ class Editor:
             *self._target_nodes(items),
             names=names,
             linked_values=linked_values,
+            role=role,
         )
 
     def begin_scale_edit(
@@ -773,8 +802,9 @@ class Editor:
         *items: str | Group,
         names: Iterable[str],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
+        role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.ValueScaleEdit:
-        """登録先の開始値を控え、正の倍率で数値属性を仮反映する操作を作る。
+        """指定した役割の開始値を控え、正の倍率で数値属性を仮反映する操作を作る。
 
         `preview()` で倍率を変え、`commit()` で最終値だけを1回のUndoに
         まとめる。確定しない場合は必ず `cancel()` で開始値に戻す。
@@ -784,6 +814,7 @@ class Editor:
             *self._target_nodes(items),
             names=names,
             linked_values=linked_values,
+            role=role,
         )
 
     def divide_values(
@@ -791,8 +822,9 @@ class Editor:
         *items: str | Group,
         values: Mapping[str, int | float],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
+        role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.AttributeEditResult:
-        """各本体の現在値を末端属性ごとの除数で割り、整数の商を四捨五入する。
+        """指定した役割の現在値を末端属性ごとの除数で割り、整数の商を四捨五入する。
 
         編集可能な属性の除数が0なら全体を中止し、`ZeroDivisionError`を送出する。
         `linked_values`は除算せず、絶対値で設定する。
@@ -801,36 +833,46 @@ class Editor:
             *self._target_nodes(items),
             values=values,
             linked_values=linked_values,
+            role=role,
         )
 
     def can_negate_values(
-        self, *items: str | Group, names: Iterable[str]
+        self,
+        *items: str | Group,
+        names: Iterable[str],
+        role: ctrl_shp.ShapeRole = "main",
     ) -> bool:
-        """指定した登録先に、正負反転で変更できる数値があるかを返す。"""
+        """指定した役割に、正負反転で変更できる数値があるかを返す。"""
         return ctrl_shp.can_negate_values(
-            *self._target_nodes(items), names=names
+            *self._target_nodes(items), names=names, role=role
         )
 
     def negate_values(
-        self, *items: str | Group, names: Iterable[str]
+        self,
+        *items: str | Group,
+        names: Iterable[str],
+        role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.AttributeEditResult:
-        """指定した末端属性の正負を反転し、反転できない項目は`skipped`に返す。"""
-        return ctrl_shp.negate_values(*self._target_nodes(items), names=names)
+        """指定した役割の属性の正負を反転し、反転できない項目は`skipped`に返す。"""
+        return ctrl_shp.negate_values(
+            *self._target_nodes(items), names=names, role=role
+        )
 
     def reset_values(
         self,
         *items: str | Group,
         names: Iterable[str] = (),
         groups: Iterable[str] = (),
+        role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.AttributeEditResult:
-        """指定した登録先の属性を両版のCubeで共通の既定値に戻す。
+        """本体（`main`）またはフォーカス（`focus`）の属性を既定値に戻す。
 
         `items`の`Group`は対象のコントローラーをまとめたもの。
         `names`は末端属性名、`groups`は`Axis`などの属性グループ名で、
         それぞれ文字列か列を受け取る。両方を省略した場合は何も変更しない。
         """
         return ctrl_shp.reset_values(
-            *self._target_nodes(items), names=names, groups=groups
+            *self._target_nodes(items), names=names, groups=groups, role=role
         )
 
     def _selected(

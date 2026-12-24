@@ -223,6 +223,43 @@ assert_type(
     editor.reset_values(group, names="size", groups=("Axis", "Draw")),
     ctrl_shp.AttributeEditResult,
 )
+assert_type(
+    editor.get_values("arm", group, role="focus"),
+    dict[str, dict[str, ctrl_shp.AttributeValue]],
+)
+assert_type(
+    editor.attribute_editability(group, role="focus", names="showShape"),
+    tuple[ctrl_shp.AttributeTarget, ...],
+)
+for operation in (
+    editor.set_values,
+    editor.add_values,
+    editor.multiply_values,
+    editor.divide_values,
+):
+    assert_type(
+        operation(group, values={"offset1P": 0.5}, role="focus"),
+        ctrl_shp.AttributeEditResult,
+    )
+assert_type(
+    editor.can_negate_values(group, names="offset1P", role="focus"), bool
+)
+assert_type(
+    editor.negate_values(group, names="offset1P", role="focus"),
+    ctrl_shp.AttributeEditResult,
+)
+assert_type(
+    editor.reset_values(group, groups="Offset", role="focus"),
+    ctrl_shp.AttributeEditResult,
+)
+assert_type(
+    editor.begin_value_drag_edit(group, names="axis1", role="focus"),
+    ctrl_shp.ValueDragEdit,
+)
+assert_type(
+    editor.begin_scale_edit(group, names="offset1P", role="focus"),
+    ctrl_shp.ValueScaleEdit,
+)
 assert_type(editor.search_controllers("hand"), tuple[str, ...])
 targets: tuple[SearchTarget, ...] = ("all", "controller", "group")
 for target in targets:
@@ -269,6 +306,9 @@ assert_type(window.shape_attributes.rows["offset1P"], MayaAttributeRow)
 assert_type(window.shape_attributes.selection, AttributeRowSelection)
 assert_type(window.shape_attributes.step_profile, FloatStepProfile)
 assert_type(window.shape_attributes.create_row_menu("offset1P"), qt.QMenu)
+assert_type(window.focus_tab.attributes.role, ctrl_shp.ShapeRole)
+assert_type(window.focus_tab.attributes.rows["offset1P"], MayaAttributeRow)
+assert_type(window.focus_tab.attributes.step_profile, FloatStepProfile)
 tree: TreeWidget = window.controller_tree
 assert_type(window.controller_tree.can_select_all(), bool)
 assert_type(window.controller_tree.selectAll(), None)
