@@ -5,19 +5,41 @@ from __future__ import annotations
 
 from typing import cast
 
-from bd_util.maya.ctrl_shp import ShapeSummary, definition_for_node_type
+from bd_util.maya.ctrl_shp import (
+    ShapePreview,
+    ShapeSummary,
+    definition_for_node_type,
+    shape_definition,
+)
 from bd_util.ui import qt
 
 from .editor import ControllerQuery
 
-__all__ = ["ShapeComboBox", "shape_label"]
+__all__ = [
+    "ShapeComboBox",
+    "cube_deformable",
+    "preview_reasons",
+    "shape_label",
+]
 
+_CUBE = shape_definition("Cube")
 _SHAPES = (None, "Cube")
 _HELP = "形状を選ぶとすぐに反映します。Noneを選ぶと本体を削除します。"
 
 
-def shape_label(state: ShapeSummary) -> str:
-    """未対応の本体も通常版と区別し、現在の種類を表示する。"""
+def cube_deformable(state: ShapeSummary) -> bool | None:
+    """編集できる型の本体が1つなら変形可能状態を、それ以外はNoneを返す。"""
+    if len(state.main_shapes) == 1:
+        node_type = state.main_shapes[0].node_type
+        if node_type == _CUBE.node_type:
+            return False
+        if node_type == _CUBE.deformable_node_type:
+            return True
+    return None
+
+
+def shape_label(state: ShapeSummary, *, show_version: bool = True) -> str:
+    """ツリーでは変形版を区別し、形状の選択欄では両版を同じ名前で示す。"""
     if len(state.main_shapes) > 1:
         return "本体が複数"
     if not state.main_shapes:
@@ -26,9 +48,23 @@ def shape_label(state: ShapeSummary) -> str:
     definition = definition_for_node_type(node_type)
     if definition is None:
         raise ValueError(f"未定義の形状です: {node_type}")
-    if node_type == definition.deformable_node_type:
+    if show_version and node_type == definition.deformable_node_type:
         return f"Deformable{definition.name}"
     return definition.name
+
+
+def preview_reasons(label: str, preview: ShapePreview) -> list[str]:
+    """操作候補ごとに中止理由と保護による除外理由を各1件まで示す。"""
+    reasons: list[str] = []
+    if errors := preview.errors:
+        error = errors[0]
+        reasons.append(f"{label}  {error.controller_name}  {error.reason}")
+    if skipped := preview.skipped:
+        first = skipped[0]
+        reasons.append(
+            f"{label}  {first.controller_name} を除外  {first.reason}"
+        )
+    return reasons
 
 
 class ShapeComboBox(qt.QComboBox):
@@ -79,7 +115,7 @@ class ShapeComboBox(qt.QComboBox):
         states: tuple[ShapeSummary, ...],
     ) -> None:
         """属性欄と同じ照会結果から、混在表示と候補の操作可否を更新する。"""
-        labels = {shape_label(state) for state in states}
+        labels = {shape_label(state, show_version=False) for state in states}
         if not labels:
             self.clear_selection()
             return
@@ -100,18 +136,7 @@ class ShapeComboBox(qt.QComboBox):
             preview = query.preview_shape(*names, shape_type=shape)
             item.setEnabled(preview.can_apply)
             enabled |= preview.would_change
-            errors = preview.errors
-            if errors:
-                error = errors[0]
-                reasons.append(
-                    f"{shape}  {error.controller_name}  {error.reason}"
-                )
-            skipped = preview.skipped
-            if skipped:
-                first = skipped[0]
-                reasons.append(
-                    f"{shape}  {first.controller_name} を除外  {first.reason}"
-                )
+            reasons.extend(preview_reasons(str(shape), preview))
         self.setEnabled(enabled)
         self.setToolTip("\n".join(reasons) or _HELP)
 

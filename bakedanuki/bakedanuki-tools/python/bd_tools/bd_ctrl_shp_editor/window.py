@@ -40,6 +40,7 @@ from bd_util.ui import (
 )
 
 from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
+from ._deform_check import DeformableCheck
 from ._hierarchy import MoveConflict, MovePreview
 from ._preferences import (
     PREFERENCES_SETTINGS_PATH,
@@ -48,7 +49,7 @@ from ._preferences import (
 )
 from ._search import SearchTarget
 from ._shape_attributes import ArithmeticEdit, ShapeAttributes
-from ._shape_combo import ShapeComboBox
+from ._shape_combo import ShapeComboBox, cube_deformable
 from .controller_tree import ControllerTree
 from .editor import ControllerQuery, Editor, Group
 from .move_dialog import choose_move_conflict, save_move_conflict
@@ -201,10 +202,14 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         shape_tab = qt.QWidget()
         draw_tab = qt.QWidget()
         color_tab = qt.QWidget()
+        deform_tab = qt.QWidget()
         self.tabs.addTab(shape_tab, "形状")
         self.tabs.addTab(draw_tab, "描画")
         self.tabs.addTab(color_tab, "カラー")
+        self._deform_index = self.tabs.addTab(deform_tab, "変形")
+        self._return_tab = 0
         self.shape_combo = ShapeComboBox(shape_tab)
+        self.deformable_check = DeformableCheck(deform_tab)
         # Stepの全初期化と保存先はタブ間で共有し、属性行の選択は分ける
         steps = FloatStepProfile(self)
         self.shape_attributes = ShapeAttributes(
@@ -279,6 +284,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             tab_layout = qt.QVBoxLayout(tab)
             tab_layout.setContentsMargins(6, 6, 6, 6)
             tab_layout.addWidget(panel)
+        deform_layout = qt.QVBoxLayout(deform_tab)
+        deform_layout.setContentsMargins(6, 6, 6, 6)
+        deform_layout.addWidget(self.deformable_check)
+        deform_layout.addStretch(1)
 
         # 左側の最小幅はフィルターとツリーに任せ、残りの幅を全て使う
         content = qt.QHBoxLayout()
@@ -308,6 +317,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             drag.cancelled.connect(partial(self._end_value_drag, panel, False))
         self.tabs.currentChanged.connect(self._sync_shape)
         self.shape_combo.activated.connect(self._apply_shape)
+        self.deformable_check.clicked.connect(self._apply_deformable)
         self.namespace_combo.opening.connect(self.refresh)
         self.namespace_combo.currentIndexChanged.connect(
             self._switch_namespace
@@ -407,6 +417,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.controller_tree,
             self.tabs,
             self.shape_combo,
+            self.deformable_check,
         ):
             widget.installEventFilter(self)
         return layout
@@ -695,6 +706,21 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """タブ変更や本体の更新時は登録を取り直して表示を同期する。"""
         self._sync_targets(None)
 
+    def _sync_tabs(self, has_body: bool) -> None:
+        """代表に編集できる本体がない間だけ形状タブに移り、復帰先を保つ。"""
+        tabs = self.tabs
+        if tabs.isTabVisible(self._deform_index) == has_body:
+            return
+        # 自動切替で再照会せず、呼び出し元の同期で復帰先の行だけを接続する
+        with qt.QtCore.QSignalBlocker(tabs):
+            if not has_body:
+                self._return_tab = tabs.currentIndex()
+                tabs.setCurrentIndex(0)
+            for index in range(1, tabs.count()):
+                tabs.setTabVisible(index, has_body)
+            if has_body:
+                tabs.setCurrentIndex(self._return_tab)
+
     def _sync_targets(self, query: ControllerQuery | None) -> None:
         """ツリーと同じ登録を使い、照会失敗時に古い表示を残さない。"""
         if self.is_disposed:
@@ -713,8 +739,15 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     self._schedule()
             states = query.shape_summaries(*names)
             self.shape_combo.sync(query, names, states)
+            self._sync_tabs(
+                bool(states)
+                and len(names) == len(states)
+                and cube_deformable(states[-1]) is not None
+            )
         except (ValueError, RuntimeError, TypeError) as error:
             self.shape_combo.clear_selection(str(error))
+            self._sync_tabs(False)
+            self.deformable_check.setEnabled(False)
             for panel in self._panels:
                 panel.clear_selection()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
@@ -727,6 +760,17 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             except (ValueError, RuntimeError, TypeError) as error:
                 panel.clear_selection()
                 om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+
+        # 置換のための配線確認は変形タブを使用するときだけ行う
+        if self.tabs.currentIndex() == self._deform_index:
+            try:
+                self.deformable_check.sync(query, names, states)
+            except (ValueError, RuntimeError, TypeError) as error:
+                self.deformable_check.setEnabled(False)
+                self.deformable_check.setToolTip(str(error))
+                om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+        else:
+            self.deformable_check.setEnabled(False)
 
     def _clear_slider_warning(self) -> None:
         """同じ除外理由も次のドラッグでは改めて通知する。"""
@@ -751,7 +795,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.is_disposed
             or not names
             or not attributes
-            or panel is not self._panels[self.tabs.currentIndex()]
+            or panel.parentWidget() is not self.tabs.currentWidget()
         ):
             return ()
         # 未展開グループの初期化でも、行の有無に依存せず本体の差し替えを検出する
@@ -987,6 +1031,23 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.editor.set_shape(
                 *self.selected_controllers(),
                 shape_type=self.shape_combo.shape_at(index),
+            )
+        except (ValueError, RuntimeError, TypeError) as error:
+            om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
+        finally:
+            self._sync_shape()
+
+    def _apply_deformable(self, checked: bool) -> None:
+        """本体だけを即時置換し、保護で一部を残した場合も実際の状態に戻す。"""
+        if self.is_disposed:
+            return
+        if self._timer.isActive():
+            self._flush_updates()
+        if not self.deformable_check.isEnabled():
+            return
+        try:
+            self.editor.set_deformable(
+                *self.selected_controllers(), deformable=checked
             )
         except (ValueError, RuntimeError, TypeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")

@@ -1,0 +1,268 @@
+# coding: utf-8
+"""本体に合わせたタブ表示と、変形可能状態の切り替えを検証する。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import cast
+from unittest.mock import patch
+
+import pytest
+from maya import cmds
+
+from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
+from bd_util.maya import ctrl_shp
+from bd_util.ui import (
+    BoolCheckBox,
+    FloatValueStepSpinBox,
+    IntSliderSpinBox,
+    qt,
+)
+
+_scene = cast(Callable[..., str], cmds.file)
+_set_scalar = cast(Callable[[str, float], None], cmds.setAttr)
+_state = qt.Qt.CheckState
+
+
+def _events() -> None:
+    """シーン変更の通知とウィンドウの遅延削除を処理する。"""
+    for _ in range(3):
+        qt.QApplication.processEvents()
+        qt.QApplication.sendPostedEvents(None, qt.QEvent.Type.DeferredDelete)
+
+
+@pytest.fixture
+def window() -> Iterator[CtrlShpEditorWindow]:
+    """本体がある2つの親と、本体のない親を登録して表示する。"""
+    _scene(new=True, force=True)
+    for name in ("arm", "hand", "empty", "driver"):
+        cmds.createNode("transform", name=name, skipSelect=True)
+    widget = CtrlShpEditorWindow()
+    try:
+        qt.QWidget.setVisible(widget, True)
+        widget.dock_attached.emit()
+        widget.editor.add_controllers("arm", "hand", "empty")
+        widget.editor.set_shape("arm", "hand", shape_type="Cube")
+        widget.refresh()
+        _events()
+        yield widget
+    finally:
+        widget.dock_closed.emit()
+        widget.deleteLater()
+        _events()
+        _scene(new=True, force=True)
+
+
+def _select(*names: str) -> None:
+    """Mayaの選択変更を通知し、ツリーとタブの同期を待つ。"""
+    cmds.select(*names, replace=True)
+    _events()
+
+
+@pytest.mark.parametrize("index", (1, 2, 3))
+def test_tabs_follow_representative_and_restore_previous_tab(
+    window: CtrlShpEditorWindow, index: int
+) -> None:
+    """末尾に本体がない間だけ形状タブに戻し、外部からの作成にも追従する。"""
+    tabs = window.tabs
+    assert [i for i in range(tabs.count()) if tabs.isTabVisible(i)] == [0]
+    _select("arm")
+    assert all(tabs.isTabVisible(i) for i in range(4))
+    tabs.setCurrentIndex(index)
+    _select("arm", "empty")
+    assert tabs.currentIndex() == 0
+    assert [i for i in range(tabs.count()) if tabs.isTabVisible(i)] == [0]
+    assert window.shape_combo.placeholderText() == "Mixed"
+
+    # Maya側で本体を追加・削除しても、最後に自分で選んだタブを維持する
+    body = cmds.createNode("bdCtrlShp_Cube", parent="empty", skipSelect=True)
+    _events()
+    assert tabs.currentIndex() == index
+    cmds.delete(body)
+    _events()
+    assert tabs.currentIndex() == 0
+    _select("empty", "arm")
+    assert tabs.currentIndex() == index
+
+
+def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """混在の初回操作で既存の本体だけをONにし、ツリーと選択順を保つ。"""
+    window.editor.set_deformable("hand", deformable=True)
+    original = cmds.ls("handBDMainShape", uuid=True)
+    _select("arm", "hand")
+    assert window.shape_combo.currentText() == "Cube"
+    window.tabs.setCurrentIndex(3)
+    check = window.deformable_check
+    assert check.isVisible() and check.text() == "変形可能にする"
+    assert check.checkState() == _state.PartiallyChecked
+    tree = window.controller_tree
+    assert tree.topLevelItem(0).text(1) == "Cube"
+    assert tree.topLevelItem(1).text(1) == "DeformableCube"
+
+    names = ("empty", "arm", "hand")
+    _select(*names)
+    cmds.flushUndo()
+    check.click()
+    _events()
+    assert check.checkState() == _state.Checked
+    assert tree.topLevelItem(0).text(1) == "DeformableCube"
+    assert cmds.ls("handBDMainShape", uuid=True) == original
+    assert not cmds.listRelatives("empty", shapes=True)
+    assert window.selected_controllers() == names
+    assert tuple(cmds.ls(selection=True)) == names
+
+    # Undoで混在、Redoで全本体ONに戻り、タブや選択順は変わらない
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert check.checkState() == _state.PartiallyChecked
+    assert tree.topLevelItem(0).text(1) == "Cube"
+    cmds.redo()
+    _events()
+    assert check.checkState() == _state.Checked
+    assert window.tabs.currentIndex() == 3
+    assert window.selected_controllers() == names
+
+
+def test_toggle_rechecks_protection_and_locks(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """直前のロックでは全件を中止し、追加属性がある場合はその親だけを保護する。"""
+    _select("arm", "hand")
+    window.tabs.setCurrentIndex(3)
+    check = window.deformable_check
+    assert check.isEnabled() and check.checkState() == _state.Unchecked
+    cmds.lockNode("hand", lock=True)
+    cmds.flushUndo()
+    check.click()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert check.checkState() == _state.Unchecked
+    assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_Cube"
+    cmds.lockNode("hand", lock=False)
+
+    # 追加属性の変化に合わせ、再選択なしで操作可否と理由を更新する
+    for name in ("arm", "hand"):
+        cmds.addAttr(
+            name + "BDMainShape", longName="keepMe", attributeType="bool"
+        )
+    _events()
+    assert not check.isEnabled() and "keepMe" in check.toolTip()
+    cmds.deleteAttr("handBDMainShape.keepMe")
+    _events()
+    assert check.isEnabled() and "keepMe" in check.toolTip()
+    check.click()
+    _events()
+    assert cmds.objExists("armBDMainShape.keepMe")
+    assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_DeformableCube"
+    assert check.checkState() == _state.PartiallyChecked
+
+    # 保護した側を変えず、変形版にした本体だけ通常版へ戻せる
+    assert check.isEnabled() and "通常版" in check.toolTip()
+    check.click()
+    _events()
+    assert check.checkState() == _state.Unchecked
+    assert cmds.objExists("armBDMainShape.keepMe")
+    assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_Cube"
+
+
+def test_toggle_restores_connections_and_preserves_focus(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """変形タブから通常版を経由しても、本体の配線と独立したフォーカスを保つ。"""
+    window.editor.set_deformable("arm", deformable=True)
+    cmds.createNode(
+        "bdCtrlShp_FocusBoundingBox",
+        name="frame",
+        parent="arm",
+        skipSelect=True,
+    )
+    frame = cmds.ls("frame", uuid=True)
+    cmds.connectAttr("driver.scale", "armBDMainShape.deformScale")
+    _select("arm")
+    window.tabs.setCurrentIndex(3)
+    check = window.deformable_check
+    assert check.checkState() == _state.Checked
+    check.click()
+    _events()
+    assert check.checkState() == _state.Unchecked
+    assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_Cube"
+    check.click()
+    _events()
+    assert check.checkState() == _state.Checked
+    assert cmds.isConnected("driver.scale", "armBDMainShape.deformScale")
+    assert cmds.ls("frame", uuid=True) == frame
+
+
+def test_static_tabs_edit_ordinary_and_deformable_cubes_together(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """代表が変形版でも3タブの共通属性を両方へ反映し、変形接続は維持する。"""
+    window.editor.set_deformable("hand", deformable=True)
+    cmds.connectAttr("driver.scale", "handBDMainShape.deformScale")
+    _select("arm", "hand")
+    offset = window.shape_attributes.rows["offset1P"].editor
+    assert isinstance(offset, FloatValueStepSpinBox)
+    offset.spin_box.setValue(2.5)
+    window.tabs.setCurrentIndex(1)
+    front = window.draw_attributes.rows["drawOnTop"].editor
+    assert isinstance(front, BoolCheckBox)
+    front.click()
+    window.tabs.setCurrentIndex(2)
+    color = window.color_attributes.rows["overrideColor"].editor
+    assert isinstance(color, IntSliderSpinBox)
+    color.spin_box.setValue(12)
+    _events()
+
+    expected = {
+        "offset1P": 2.5,
+        "drawOnTop": True,
+        "overrideEnabled": True,
+        "overrideColor": 12,
+    }
+    assert window.editor.get_values("arm", "hand", names=expected) == {
+        "arm": expected,
+        "hand": expected,
+    }
+    assert cmds.isConnected("driver.scale", "handBDMainShape.deformScale")
+
+
+def test_preview_only_on_deform_tab(window: CtrlShpEditorWindow) -> None:
+    """変形タブを開くまで置換の確認をせず、表示だけでは手入力値を初期化しない。"""
+    window.editor.set_deformable("arm", deformable=True)
+    _set_scalar("armBDMainShape.deformScaleX", 3.5)
+    with patch.object(
+        ctrl_shp.ShapeQuery, "preview_deformable", autospec=True
+    ) as preview:
+        _select("arm")
+        window.tabs.setCurrentIndex(1)
+        window.tabs.setCurrentIndex(2)
+        preview.assert_not_called()
+        preview.return_value = window.editor.preview_deformable(
+            "arm", deformable=False
+        )
+        cmds.flushUndo()
+        window.tabs.setCurrentIndex(3)
+        _events()
+        preview.assert_called_once()
+    assert cmds.getAttr("armBDMainShape.deformScaleX") == 3.5
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_get_values_returns_shared_settings(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """両版で同じ77属性を取得し、変形タイプは専用の設定にだけ含める。"""
+    editor = window.editor
+    editor.set_deformable("hand", deformable=True)
+    editor.deform_inputs().set_type("hand", deform_type=1)
+    values = editor.get_values("arm", "hand")
+    assert len(values["hand"]) == 77
+    assert values["hand"] == values["arm"]
+    assert "deformType" not in values["hand"]
+    with pytest.raises(ValueError, match="capture_settings"):
+        editor.get_values("hand", names="deformType")
+    assert not editor.set_values("hand", values=values["arm"]).changed
+    assert cmds.getAttr("handBDMainShape.deformType") == 1

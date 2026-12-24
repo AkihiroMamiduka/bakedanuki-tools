@@ -29,6 +29,12 @@ from ._shape_memory import ShapeMemory
 
 __all__ = ["ControllerEntry", "ControllerQuery", "Editor", "Group"]
 
+_CUBE_ATTRIBUTES = tuple(
+    attribute.name
+    for group in ctrl_shp.attribute_groups("Cube")
+    for attribute in group.attributes
+)
+
 
 def _namespace_of(name: str) -> str:
     """ノードの絶対名から直接所属するネームスペースを取得する。"""
@@ -90,6 +96,17 @@ class ControllerQuery:
         """表示した形状から、候補の可否と変更できない理由を照会する。"""
         return self._shapes(names).preview_shape(
             shape_type=shape_type, deformable=deformable
+        )
+
+    def preview_deformable(
+        self,
+        *names: str,
+        deformable: bool,
+        role: ctrl_shp.ShapeRole = "main",
+    ) -> ctrl_shp.ShapePreview:
+        """表示した本体と同じ照会結果から、指定した役割の切替可否を返す。"""
+        return self._shapes(names).preview_deformable(
+            deformable=deformable, role=role
         )
 
 
@@ -597,10 +614,11 @@ class Editor:
     def get_values(
         self, *items: str | Group, names: Iterable[str] = ()
     ) -> dict[str, dict[str, ctrl_shp.AttributeValue]]:
-        """現在のリグの登録短名ごとに通常版Cubeの現在値を返す。
+        """現在のリグの登録短名ごとに、両版のCubeで共通の現在値を返す。
 
         `names`には末端属性のロングネームを1つ、または列で指定する。
-        省略時や空の列では全項目を取得する。距離はcm、角度は度で返す。
+        省略時や空の列では共通の全項目を取得する。距離はcm、角度は度で返す。
+        変形タイプや接続の取得には `capture_settings()` を使用する。
         `controller_names()`と同じ順で重複と欠損を除き、本体なし・複数本体・
         未対応の形状は登録短名を残して空の辞書にする。ロック中の値も取得できる。
         """
@@ -610,11 +628,19 @@ class Editor:
         for state in self.shape_states(*items):
             name = state.controller_name.rpartition(":")[2]
             main = state.main_shape if len(state.main_shapes) == 1 else None
-            values[name] = (
-                ctrl_shp.get_values(main, *keys)
-                if isinstance(main, node_types.BdCtrlShpCube)
-                else {}
-            )
+            if isinstance(main, node_types.BdCtrlShpDeformableCube):
+                # 変形専用の属性は共通の編集APIへ渡す値に混ぜない
+                if "deformType" in keys:
+                    raise ValueError(
+                        "変形タイプはcapture_settings()で取得してください"
+                    )
+                values[name] = ctrl_shp.get_values(
+                    main, *(keys or _CUBE_ATTRIBUTES)
+                )
+            elif isinstance(main, node_types.BdCtrlShpCube):
+                values[name] = ctrl_shp.get_values(main, *keys)
+            else:
+                values[name] = {}
         return values
 
     def attribute_editability(
@@ -635,7 +661,7 @@ class Editor:
         values: Mapping[str, ctrl_shp.AttributeValue],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
     ) -> ctrl_shp.AttributeEditResult:
-        """登録名やグループを指定して通常版Cubeの属性を指定値に揃える。
+        """登録名やグループを指定して両版のCubeの共通属性を指定値に揃える。
 
         `values`に末端属性名と値を指定する。重複と欠損を除き、ロックや入力接続などの
         除外理由は結果の`skipped`から取得できる。編集可能な項目のうち
@@ -754,7 +780,7 @@ class Editor:
         names: Iterable[str] = (),
         groups: Iterable[str] = (),
     ) -> ctrl_shp.AttributeEditResult:
-        """指定した登録先の属性を通常版Cubeの既定値に戻す。
+        """指定した登録先の属性を両版のCubeで共通の既定値に戻す。
 
         `items`の`Group`は対象のコントローラーをまとめたもの。
         `names`は末端属性名、`groups`は`Axis`などの属性グループ名で、

@@ -61,6 +61,9 @@ assert_type(
 assert_type(query.shape_states("arm"), tuple[ctrl_shp.ShapeState, ...])
 assert_type(query.shape_summaries("arm"), tuple[ctrl_shp.ShapeSummary, ...])
 assert_type(query.preview_shape("arm", shape_type=None), ctrl_shp.ShapePreview)
+assert_type(
+    query.preview_deformable("arm", deformable=True), ctrl_shp.ShapePreview
+)
 assert_type(editor.entries()[0].key, object)
 assert_type(editor.controller_names(group, "arm"), tuple[str, ...])
 states = editor.shape_states("hand", group)
@@ -240,6 +243,7 @@ assert_type(window.filter_group, GroupBox)
 assert_type(window.search_target_combo, qt.QComboBox)
 assert_type(window.search_edit, qt.QLineEdit)
 assert_type(window.show_controllers_check, qt.QCheckBox)
+assert_type(window.deformable_check.checkState(), qt.Qt.CheckState)
 assert_type(window.selected_controllers(), tuple[str, ...])
 assert_type(window.shape_attributes.groups["Axis"], CollapsibleGroup)
 assert_type(window.shape_attributes.rows["offset1P"], MayaAttributeRow)

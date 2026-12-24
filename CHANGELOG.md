@@ -9,6 +9,13 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[変形タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-6-本体の変形可能状態の切り替え)で
+  既存のCubeの通常版と変形版を一括で切り替えられます。両版が混在していても、
+  UIと `Editor` の属性操作で形状・描画・カラーの共通77項目を編集できます。
+  変形版を含む既存スクリプトでも編集対象が広がります。通常版に限定する場合は
+  `shape_states()` で対象を絞ってください。工程5-6対応の `bakedanuki-util` が必要です。
+  シーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` で変形版Cubeと本体のない親を同時に選択して `Cube` を指定すると、
   既存の変形版と接続を維持し、空の親だけに通常版を作成します。工程5-3対応の
   `bakedanuki-util` が必要です。シーンと個人設定の移行は不要です。

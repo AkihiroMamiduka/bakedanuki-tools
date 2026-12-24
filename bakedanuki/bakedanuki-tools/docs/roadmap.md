@@ -601,7 +601,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **5-3（util）**　通常版と変形版の作成・置換・削除、互換性のある入出力の復元
   - [x] **5-4（util）**　変形入力の接続・切断・初期化・復元と一括／成分別の切り替え
   - [x] **5-5（tools・util）**　[Editor の一時保持と UI を開かずに使える Python API の拡張](bd_ctrl_shp_editor.md#工程5-5-editorから変形を操作する)
-  - [ ] **5-6（tools）**　タブ構成の変更と本体の変形可能状態の切り替え
+  - [x] **5-6（tools・util）**　[タブ構成の変更と本体の変形可能状態の切り替え](bd_ctrl_shp_editor.md#工程5-6-本体の変形可能状態の切り替え)
   - [ ] **5-7（util）**　ノードの指定・選択からの取得・ドロップに対応する `NodePicker`
   - [ ] **5-8（util）**　候補を絞り込んで確定できる `SearchableComboBox`
   - [ ] **5-9（util）**　接続可能な属性の取得とインデックスを指定できる `AttributePicker`

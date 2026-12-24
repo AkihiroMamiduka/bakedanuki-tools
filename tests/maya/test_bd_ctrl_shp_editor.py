@@ -889,7 +889,7 @@ def test_editor_attributes_distinguish_missing_and_unsupported() -> None:
     cmds.loadPlugin("bdUtilNodes", quiet=True)
     cmds.createNode("transform", name="empty")
     cmds.createNode("transform", name="multiple")
-    cmds.createNode("bdCtrlShp_DeformableCube", parent="hand")
+    cmds.createNode("bdCtrlShp_Sphere", parent="hand")
     cmds.createNode("bdCtrlShp_Cube", parent="multiple")
     cmds.createNode("bdCtrlShp_Sphere", parent="multiple")
     editor = Editor()
@@ -1508,10 +1508,12 @@ def test_shape_tab_layout_and_preferences(
     window: CtrlShpEditorWindow, close_from_qt: bool
 ) -> None:
     """旧分割位置があっても標準幅を使い、ほかの個人設定は復元する。"""
-    assert window.tabs.count() == 3
+    assert window.tabs.count() == 4
     assert window.tabs.tabText(0) == "形状"
     assert window.tabs.tabText(1) == "描画"
     assert window.tabs.tabText(2) == "カラー"
+    assert window.tabs.tabText(3) == "変形"
+    assert window.tabs.widget(3).isAncestorOf(window.deformable_check)
     assert window.tabs.widget(0).isAncestorOf(window.shape_combo)
     assert window.shape_combo.height() == window.namespace_combo.height()
     assert window.settings_menu.title() == "設定"
@@ -1834,6 +1836,41 @@ def test_shape_combo_edits_only_filtered_partial_group(
     _assert_synced(window, "L_shoulder", "L_hand")
 
 
+def test_deform_check_preserves_filtered_partial_group(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """検索から外れた右側とCtrlで外した左肘には置換を適用しない。"""
+    arm = _register_search_arms(window)
+    window.editor.set_shape(arm, shape_type="Cube")
+    tree = window.controller_tree
+    window.search_edit.setText("L_")
+    root = tree.topLevelItem(0)
+    _click_row(tree, root)
+    _click_row(tree, root.child(2), modifiers=_CTRL)
+    root.setExpanded(False)
+    window.tabs.setCurrentIndex(3)
+    _events()
+    cmds.flushUndo()
+    window.deformable_check.click()
+    _events()
+    assert set(cmds.ls(type="bdCtrlShp_DeformableCube")) == {
+        "L_shoulderBDMainShape",
+        "L_handBDMainShape",
+    }
+    assert len(cmds.ls(type="bdCtrlShp_Cube")) == 4
+
+    # 置換とその取り消しでグループを展開せず、絞り込みと選択順を保つ
+    for undo in (False, True):
+        if undo:
+            cmds.undo()
+            _events()
+            assert not cmds.ls(type="bdCtrlShp_DeformableCube")
+            assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        assert window.search_edit.text() == "L_"
+        assert not tree.topLevelItem(0).isExpanded()
+        _assert_synced(window, "L_shoulder", "L_hand")
+
+
 def test_editor_attribute_edits_follow_explicit_selection_or_whole_group(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -2121,8 +2158,12 @@ def test_shape_combo_preserves_existing_shape(
     cmds.select("arm", replace=True)
     window.refresh()
     combo = window.shape_combo
-    assert not combo.isEnabled() and combo.currentIndex() == -1
-    assert combo.placeholderText() == shape
+    assert not combo.isEnabled()
+    if can_create:
+        assert combo.currentText() == "Cube"
+    else:
+        assert combo.currentIndex() == -1
+        assert combo.placeholderText() == shape
 
     # 本体のない親だけを表示すればどちらの組み合わせでも作成できる
     cmds.select("arm", "hand", replace=True)
@@ -2362,13 +2403,14 @@ def test_shape_attributes_follow_only_the_last_controller(
     assert cmds.getAttr("armBDMainShape.offset1P") == 2.5
     assert cmds.objExists(focus) and ctrl_shp.main_shape("hand") is None
 
-    # 重複する本体や単独の変形版では旧Cubeの入力欄を残さない
+    # 重複中は操作せず、変形版だけになれば新しい本体の値を表示する
     cmds.createNode("bdCtrlShp_DeformableCube", parent="arm", skipSelect=True)
     _events()
     assert panel.isHidden()
     cmds.delete("armBDMainShape")
     _events()
-    assert panel.isHidden()
+    assert panel.isVisible()
+    assert _offset_editor(window).spin_box.value() == 0.5
 
 
 def test_shape_attributes_layout_and_axis_edits(
@@ -5425,15 +5467,18 @@ def test_draw_rows_respect_target_and_tab_changes(
         assert cmds.getAttr(node + "BDMainShape.drawOnTop")
         assert not cmds.getAttr(node + "BDMainShape.axisSwap")
 
-    # 末尾に本体がない場合も変形版がある場合も、先頭のCubeへ入力を転送しない
+    # 末尾に本体がない間は形状に移り、変形版ができたら描画に復帰する
     bindings = [row.binding for row in panel.rows.values()]
     cmds.delete("handBDMainShape")
     _events()
     assert not panel.isVisible() and not panel.controller_names
     assert all(binding.is_disposed for binding in bindings)
+    assert window.tabs.currentIndex() == 0
     cmds.createNode("bdCtrlShp_DeformableCube", parent="hand", skipSelect=True)
     _events()
-    assert not panel.isVisible() and not panel.controller_names
+    assert window.tabs.currentIndex() == 1
+    assert panel.isVisible() and panel.controller_names == ("arm", "hand")
+    assert not panel.selection.selected_names()
     cmds.select("arm", replace=True)
     _events()
     assert panel.isVisible() and panel.controller_names == ("arm",)

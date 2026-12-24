@@ -1,5 +1,5 @@
 # coding: utf-8
-"""通常版Cubeの色見本と、パレット・ピッカーからの一括入力。"""
+"""Cubeの色見本と、パレット・ピッカーからの一括入力。"""
 
 from __future__ import annotations
 

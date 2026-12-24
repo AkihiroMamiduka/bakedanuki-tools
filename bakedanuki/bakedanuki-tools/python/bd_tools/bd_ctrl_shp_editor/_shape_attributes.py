@@ -56,6 +56,7 @@ from bd_util.ui import (
 )
 
 from ._color_controls import RGB_NAMES, ColorControls
+from ._shape_combo import cube_deformable
 
 __all__ = ["ArithmeticEdit", "ShapeAttributes"]
 
@@ -300,16 +301,12 @@ class ShapeAttributes(qt.QScrollArea):
         if not states or len(states) != len(names):
             self.clear_selection()
             return
-        shapes = states[-1].main_shapes
-        if (
-            len(shapes) != 1
-            or shapes[0].node_type != node_types.BdCtrlShpCube.NODE_TYPE
-        ):
+        if cube_deformable(states[-1]) is None:
             self.clear_selection()
             return
 
         # 同じ本体のまま対象が変わったときも、未確定入力は引き継がない
-        cube = shapes[0]
+        cube = states[-1].main_shapes[0]
         same_cube = (
             self._main is not None
             and self._main.isValid()
