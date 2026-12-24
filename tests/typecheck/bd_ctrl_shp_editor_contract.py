@@ -9,6 +9,7 @@ from bd_tools.bd_ctrl_shp_editor import (
     ControllerQuery,
     CtrlShpEditorWindow,
     Editor,
+    EditorDeformInputs,
     Group,
     GroupMove,
     MoveConflict,
@@ -68,6 +69,50 @@ assert_type(states[0].controller_name, str)
 assert_type(states[0].shape_type, str | None)
 assert_type(states[0].deformable, bool | None)
 assert_type(states[0].has_focus_bounding_box, bool)
+assert_type(states[0].focus_deformable, bool | None)
+assert_type(
+    editor.capture_settings(group, "arm"),
+    dict[str, ctrl_shp.ControllerSettings],
+)
+assert_type(
+    query.preview_shape("arm", shape_type="Cube", deformable=True),
+    ctrl_shp.ShapePreview,
+)
+assert_type(
+    editor.preview_shape(group, shape_type="Cube", deformable=False),
+    ctrl_shp.ShapePreview,
+)
+assert_type(editor.set_shape(group, shape_type="Cube", deformable=True), None)
+assert_type(
+    editor.preview_deformable("arm", group, role="focus", deformable=True),
+    ctrl_shp.ShapePreview,
+)
+assert_type(editor.set_deformable(group, deformable=False, role="main"), None)
+inputs = editor.deform_inputs(role="focus")
+assert_type(inputs, EditorDeformInputs)
+assert_type(
+    inputs.mode("arm", group="deformScale"),
+    Literal["compound", "components", "mixed"] | None,
+)
+assert_type(
+    inputs.candidate("arm", destination="deformScaleY"),
+    ctrl_shp.DeformConnection | None,
+)
+assert_type(inputs.set_type(group, "arm", deform_type=1), None)
+assert_type(
+    inputs.set_mode(group, group="deformScale", mode="components"), None
+)
+assert_type(
+    inputs.connect("arm", destination="deformScaleY", source="driver.scaleY"),
+    None,
+)
+assert_type(inputs.disconnect(group, destination="deformScaleY"), None)
+assert_type(inputs.reconnect("arm", destination="deformScaleY"), None)
+assert_type(inputs.reset(group), None)
+assert_type(
+    inputs.restore(group, settings={"arm": ctrl_shp.DeformationSettings(1)}),
+    None,
+)
 shape_preview = editor.preview_shape("hand", group, shape_type="Cube")
 assert_type(shape_preview, ctrl_shp.ShapePreview)
 assert_type(shape_preview.can_apply, bool)

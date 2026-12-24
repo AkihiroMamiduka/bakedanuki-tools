@@ -363,6 +363,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor` の[Python API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-5-editorから変形を操作する)に
+  `capture_settings()`、`preview_deformable()`、`set_deformable()`、`deform_inputs()` を追加しました。
+  `preview_shape()` と `set_shape()` でも `deformable` を明示できます。省略時の挙動は従来どおりです。
+  工程5-5対応の `bakedanuki-util` を使用してください。シーンや設定の移行は不要です。
 - `bdCtrlShpEditor` のカラータブから、ビューポートの[選択項目のハイライト](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-5-1-ビューポートの選択項目のハイライト切替)
   を切り替えられるようにしました。アクティブビューだけの切替と、非表示を含む全ビューへのON／OFFに対応します。
   `bd_util.maya.ui.add_selection_highlighting_menu()` を含む `bakedanuki-util` に更新してください。

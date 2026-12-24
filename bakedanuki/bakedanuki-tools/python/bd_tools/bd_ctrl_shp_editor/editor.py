@@ -15,6 +15,7 @@ from bd_util import node_types
 from bd_util.maya import ctrl_shp
 from bd_util.maya.node.inspection import inspect_node_selection
 
+from ._deform_inputs import EditorDeformInputs
 from ._hierarchy import (
     ControllerEntry,
     Group,
@@ -24,6 +25,7 @@ from ._hierarchy import (
     Registration,
 )
 from ._search import SearchTarget, matching_items
+from ._shape_memory import ShapeMemory
 
 __all__ = ["ControllerEntry", "ControllerQuery", "Editor", "Group"]
 
@@ -80,10 +82,15 @@ class ControllerQuery:
         return self._shapes(names).summaries
 
     def preview_shape(
-        self, *names: str, shape_type: str | None
+        self,
+        *names: str,
+        shape_type: str | None,
+        deformable: bool | None = None,
     ) -> ctrl_shp.ShapePreview:
         """表示した形状から、候補の可否と変更できない理由を照会する。"""
-        return self._shapes(names).preview_shape(shape_type=shape_type)
+        return self._shapes(names).preview_shape(
+            shape_type=shape_type, deformable=deformable
+        )
 
 
 class Editor:
@@ -94,7 +101,7 @@ class Editor:
         self._namespace = ":"
         self._trees: defaultdict[str, Hierarchy] = defaultdict(Hierarchy)
         self._handles: dict[Registration, om.MObjectHandle] = {}
-        self._cube_settings: dict[om.MObjectHandle, ctrl_shp.CubeSettings] = {}
+        self._shapes = ShapeMemory()
 
     @property
     def _tree(self) -> Hierarchy:
@@ -489,8 +496,69 @@ class Editor:
         """
         return ctrl_shp.shape_states(*self._target_nodes(items))
 
+    def capture_settings(
+        self, *items: str | Group
+    ) -> dict[str, ctrl_shp.ControllerSettings]:
+        """現在の本体とフォーカスの設定を登録短名ごとに取得する。
+
+        重複と欠損を除き、未作成の役割は `None` にする。未使用の変形タイプの
+        直接接続も含む。退避した設定や手動切断した候補は含めない。
+        対応していない本体や同じ役割の重複はエラーにする。
+        """
+        nodes = tuple(self._target_nodes(items))
+        return {
+            _absolute_name(node).rpartition(":")[2]: settings
+            for node, settings in zip(
+                nodes, ctrl_shp.capture_settings(*nodes), strict=True
+            )
+        }
+
+    def deform_inputs(
+        self, *, role: ctrl_shp.ShapeRole = "main"
+    ) -> EditorDeformInputs:
+        """本体（`main`）またはフォーカス（`focus`）の変形入力を操作する。
+
+        取得し直しても同じEditorの同じ役割では方式や切断後の候補を共有する。
+        対象の登録名やグループは各メソッドの呼び出し時に指定する。
+        """
+        return EditorDeformInputs(
+            self._target_nodes, self._shapes.inputs(role)
+        )
+
+    def preview_deformable(
+        self,
+        *items: str | Group,
+        deformable: bool,
+        role: ctrl_shp.ShapeRole = "main",
+    ) -> ctrl_shp.ShapePreview:
+        """既存の本体またはフォーカスの切り替え可否をシーン変更なしで返す。"""
+        return ctrl_shp.preview_deformable(
+            *self._target_nodes(items), deformable=deformable, role=role
+        )
+
+    def set_deformable(
+        self,
+        *items: str | Group,
+        deformable: bool,
+        role: ctrl_shp.ShapeRole = "main",
+    ) -> None:
+        """既存の本体（`main`）またはフォーカス（`focus`）だけを切り替える。
+
+        `False` で通常版に置換する前に変形設定を退避し、`True` で変形版に
+        戻すときに復元する。指定の役割がない親と同じ版の親はそのまま残す。
+        追加属性のある置換対象は警告して除き、成功分を1回でUndoできる。
+        """
+        nodes = tuple(self._target_nodes(items))
+        preview = ctrl_shp.preview_deformable(
+            *nodes, deformable=deformable, role=role
+        )
+        self._shapes.apply(nodes, preview, deformable, role=role)
+
     def preview_shape(
-        self, *items: str | Group, shape_type: str | None
+        self,
+        *items: str | Group,
+        shape_type: str | None,
+        deformable: bool | None = None,
     ) -> ctrl_shp.ShapePreview:
         """登録名やグループを指定し、シェイプの変更内容と変更できない理由を返す。
 
@@ -499,74 +567,32 @@ class Editor:
         `skipped`、操作全体を中止する理由がある親は`errors`に含まれる。
         """
         return ctrl_shp.preview_shape(
-            *self._target_nodes(items), shape_type=shape_type
+            *self._target_nodes(items),
+            shape_type=shape_type,
+            deformable=deformable,
         )
 
-    def set_shape(self, *items: str | Group, shape_type: str | None) -> None:
-        """登録名やグループを指定し、通常版のCubeを一括作成・削除する。
+    def set_shape(
+        self,
+        *items: str | Group,
+        shape_type: str | None,
+        deformable: bool | None = None,
+    ) -> None:
+        """登録名やグループを指定し、Cubeの作成・置換・削除をまとめて行う。
 
-        shape_type=Noneで削除したCubeの名前、色、形状、描画設定を親ごとに
-        保持する。同じEditorでshape_type="Cube"を指定すると再作成時に
-        復元する。作成時は通常版・変形版どちらの既存Cubeも変更しない。
-        削除対象に追加属性がある親は
-        Mayaに警告して除外する。ロックなどで実行できない場合は全件を
-        中止してValueErrorを送出し、成功時はMayaのUndoでまとめて取り消せる。
+        `deformable` を省略すると既存の版を維持し、初回は通常版を作る。
+        `True` は変形版、`False` は通常版に揃える。`set_deformable()` と同じ
+        変形設定を使い、既存の名前や色、形状、描画設定を優先する。
+
+        `shape_type=None` は従来どおり接続やフォーカスのない通常版だけを
+        削除し、同じEditorで再作成するための設定を保持する。
+        追加属性を保護する親は警告して除き、ロックなどでは全件を中止する。
         """
         nodes = tuple(self._target_nodes(items))
-        # シーン切替などで消滅した親を除き、Undoで戻せる親の設定は残す
-        self._cube_settings = {
-            handle: settings
-            for handle, settings in self._cube_settings.items()
-            if handle.isAlive()
-        }
-        if shape_type is None:
-            self._delete_cubes(nodes)
-            return
-
-        # 改名やリグの切替後も親の実体から現在のパスへ設定を対応付ける
-        restore: dict[str, ctrl_shp.CubeSettings] = {}
-        if shape_type == "Cube" and self._cube_settings:
-            for node in nodes:
-                settings = self._cube_settings.get(om.MObjectHandle(node))
-                if settings is not None:
-                    path = om.MDagPath.getAPathTo(node)
-                    restore[cast(str, path.fullPathName())] = settings
-        ctrl_shp.set_shape(
-            *nodes, shape_type=shape_type, cube_settings=restore
+        preview = ctrl_shp.preview_shape(
+            *nodes, shape_type=shape_type, deformable=deformable
         )
-
-    def _delete_cubes(self, nodes: tuple[om.MObject, ...]) -> None:
-        """今回の削除に成功した本体だけ、直前の値で一時情報を更新する。"""
-        # 接続のある本体などが含まれる場合は、入力を評価する前に全件を中止する
-        query = ctrl_shp.ShapeQuery(*nodes)
-        preview = query.preview_shape(shape_type=None)
-        preview.warn_skipped()
-        preview.raise_for_errors()
-        if not preview.would_change:
-            return
-
-        # 保護された親は設定の読み取りと削除の両方から除外する
-        pending: list[
-            tuple[om.MObject, om.MObjectHandle, ctrl_shp.CubeSettings]
-        ] = []
-        for summary, state, change in zip(
-            query.summaries, query.states, preview.changes, strict=True
-        ):
-            if change.skipped or change.action != "delete":
-                continue
-            main = state.main_shape
-            if isinstance(main, node_types.BdCtrlShpCube):
-                body = om.MObjectHandle(main.m_obj)
-                settings = ctrl_shp.capture_cube_settings(main)
-                pending.append((summary.controller, body, settings))
-
-        # 実行直前の再確認で除外された本体は、前回成功時の設定を維持する
-        ctrl_shp.set_shape(
-            *(parent for parent, _, _ in pending), shape_type=None
-        )
-        for parent, body, settings in pending:
-            if not body.isValid():
-                self._cube_settings[om.MObjectHandle(parent)] = settings
+        self._shapes.apply(nodes, preview, deformable, shape_type=shape_type)
 
     def get_values(
         self, *items: str | Group, names: Iterable[str] = ()

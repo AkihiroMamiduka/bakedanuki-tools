@@ -3046,6 +3046,22 @@ Maya 2025／2026／2027で `QT_QPA_PLATFORM=offscreen` と
 新しい `DeformInputs` の接続、初期化、方式切り替え、Undo／Redo は
 utilの `tests/maya/ctrl_shp` で各359件のシェイプ関連テストに含めて確認しました。
 
+工程5-5の[Editorの変形操作](bd_ctrl_shp_editor.md#工程5-5-editorから変形を操作する)は、
+Maya standaloneで次のテストを実行します。
+
+- `test_bd_ctrl_shp_editor_deform_inputs.py` は登録名とグループの解決、役割別の方式、
+  手動切断後の候補、別リグでの登録短名からの復元とUndoを確認します。
+- `test_bd_ctrl_shp_editor_replacement_guards.py` は作成・置換の一括処理、追加属性の保護、
+  同型・未作成の維持、ロックや登録外の指定で全体を中止する条件を確認します。
+- `test_bd_ctrl_shp_editor_memory.py` は通常版と変形版の往復、通常版の削除と再作成、
+  改名と欠損、接続元も含む同時置換、Undo後の再編集、シーン切り替えを確認します。
+  同時置換後に成分別へ戻したときは、以前に接続していた成分だけが新しい接続元に戻り、
+  手動切断した成分は明示的な再接続まで未接続のままになることも調べます。
+
+工程5-5ではBlack、Pyright、単体テスト342件が通りました。
+Maya 2025／2026／2027で `QT_QPA_PLATFORM=offscreen` と
+`-k test_bd_ctrl_shp_editor` を指定し、新規16件を含む各317件が通りました。
+
 以下は実装後にMaya 2025／2026／2027で確認する項目です。UIと、UIを開かずに呼ぶ
 EditorのPython APIで、同じ操作後のノード構成・実値・接続・Undo履歴を照合します。
 

@@ -17,6 +17,8 @@
 行を選び、形状タイプを切り替えると通常版Cubeを一括作成・削除できます。
 同じウィンドウで再作成すると削除前の名前、色、形状、描画設定を復元します。
 [Pythonからの照会と事前確認、作成・削除](#工程3-2と3-3-作成と削除)にも対応しています。
+[通常版と変形版の切り替え、変形入力の接続と一時保持](#工程5-5-editorから変形を操作する)は、
+ウィンドウを開かずに登録名やグループから操作できます。
 [配下の一括選択と部分解除](#グループ選択とmayaの同期)や
 [中ボタンドラッグによる移動と並び替え](#工程2-4-移動と並び替え)ができます。
 [移動結果の事前確認と同名グループの処理](#移動結果の事前確認と同名グループの処理)と
@@ -24,8 +26,8 @@
 Maya上でのシェイプの追加・削除や親の変更に[形状表示が追従](#工程3-5-選択の維持と表示の同期)します。
 ツリーの登録情報をシーンに保存する機能は第7段階で扱います。
 
-**更新時の注意**　[属性名のドラッグ編集](#4-7-7-bdctrlshpeditorへの導入)で`ValueDrag`と`ValueDragEdit`を使うため、
-工程4-7-7以降の`bakedanuki-util`を使用してください。カラータブでは
+**更新時の注意**　工程5-5の変形設定の復元には `DeformInputs.remember_restored()` が必要です。
+同じ工程まで更新した `bakedanuki-util` を使用してください。カラータブでは
 `bd_util.maya.ui.ColorIndexPalette`と`MayaAttributeRow`の`bool_labels`、`slider_range`を使います。
 3つのタブで`CollapsibleGroup`、`MayaAttributeRow`、`bd_util.ui.AttributeRowSelection`を共用します。
 旧版の`bdUtilCommands.py`をロード済みの場合は、作業中のシーンを保存してからMayaを
@@ -240,9 +242,13 @@ editor.select_controllers(arm)
 | `tree_rows()` | 現在のリグの全行を`(直上の親, 項目)`の組としてツリー順にタプルで取得。親は`Group`または最上位を表す`None`、項目は`Group`または`ControllerEntry` |
 | `controller_names(*items)` | 指定順に有効な短名を取得。グループ配下はツリー順にたどり、重複と欠損を除外 |
 | `shape_states(*items)` | `controller_names()`と同じ対象・順序で[現在のシェイプを照会](#工程3-1-1と3-1-2-既存のシェイプの認識) |
-| `preview_shape(*items, shape_type=...)` | `"Cube"`で作成、`None`で削除の[変更予定と実行できない理由を確認](#工程3-2と3-3-作成と削除) |
-| `set_shape(*items, shape_type="Cube")` | 本体のない親に通常版Cubeを一括作成。削除時に保持した設定があれば復元 |
+| `capture_settings(*items)` | 登録短名ごとに本体とフォーカスの実際の設定・変形接続を取得 |
+| `preview_shape(*items, shape_type=..., deformable=None)` | [作成・置換・削除の予定と実行できない理由を確認](#工程3-2と3-3-作成と削除) |
+| `set_shape(*items, shape_type="Cube", deformable=None)` | 本体のない親にCubeを作成。変形状態を明示したときは既存のCubeも指定の版に揃える |
 | `set_shape(*items, shape_type=None)` | 親と登録を維持して通常版Cubeを一括削除 |
+| `preview_deformable(*items, deformable=..., role="main")` | 本体またはフォーカスの切り替え予定と除外・中止理由を取得 |
+| `set_deformable(*items, deformable=..., role="main")` | 既存の役割だけを通常版・変形版に切り替え、退避した設定を復元 |
+| `deform_inputs(role="main")` | [変形入力の接続・切断・初期化・方式選択](#工程5-5-editorから変形を操作する)に使う `EditorDeformInputs` を取得 |
 | `get_values(*items, names=...)` | [通常版Cubeの現在値](#工程4-1-3-editorからの照会と編集)を登録短名ごとに取得。属性の省略時は全77項目 |
 | `attribute_editability(*items, names=...)` | 各登録先の指定属性について編集可否と除外理由を取得 |
 | `set_values(*items, values=...)` | 指定値に揃える |
@@ -913,7 +919,7 @@ for state in editor.shape_states("L_hand_ctrl", arm):
 | --- | --- | --- |
 | なし、または`nurbsCurve`・`bdCtrlShp_Gallery`のみ | 本体なし | 既存の子を残してCubeを追加可能 |
 | 通常版Cubeが1つ | `Cube` | 既存ノードと設定をそのまま維持 |
-| `bdCtrlShp_DeformableCube` | `Cube`、変形可能 | 変形版を維持し、変更を制限 |
+| `bdCtrlShp_DeformableCube` | `Cube`、変形可能 | 形状名だけの指定では維持。Pythonから変形状態の切り替えと接続の編集が可能 |
 | `bdCtrlShp_Sphere`など別の個別形状 | 実際の形状名 | 既存の本体を維持し、変更を制限 |
 | 本体が複数 | `main_shapes`に全候補を保持 | 構成エラーとして対象と理由を示し、変更を中止 |
 
@@ -937,9 +943,9 @@ if preview.would_change:
 
 両メソッドとも`shape_states()`と同じ規則で登録名や`Group`を受け取り、重複と欠損を除きます。
 対象を省略すると何も変更しません。必須のキーワード引数`shape_type`には
-`ctrl_shp.shape_names()`にある形状名か`None`を指定します。現在実行できる変更は
-通常版Cubeの作成・削除・再作成です。別の形状の作成や既存の本体の置換が必要な場合は、
-事前確認で理由を返します。
+`ctrl_shp.shape_names()`にある形状名か`None`を指定します。現在はCubeの作成・再作成、
+[通常版と変形版の切り替え](#工程5-5-editorから変形を操作する)、通常版の削除に対応します。
+別の形状の作成や置換が必要な場合は事前確認で理由を返します。
 
 `preview_shape()`はプラグインをロードせず、シーン、選択、Undo履歴を変えずに
 `bd_util.maya.ctrl_shp.ShapePreview`を返します。未定義の形状名を指定すると`ValueError`になります。
@@ -947,8 +953,9 @@ if preview.would_change:
 | プロパティ | 内容 |
 | --- | --- |
 | `changes` | 対象順の`ShapeChange`のタプル。各要素に名前空間付きの`controller_name`、DAGフルパスの`controller_path`、`action`、`reason`を保持 |
-| `errors` | `changes`のうち、実行できない理由が`reason`にある項目のタプル |
-| `can_apply` | エラーがなければ`True` |
+| `errors` | 全体を中止する項目のタプル |
+| `skipped` | 追加属性を保護するために除外する項目のタプル |
+| `can_apply` | 全体を中止する理由がなく、変更対象が全て除外されていなければ`True` |
 | `would_change` | エラーがなく、変更が少なくとも1件あれば`True` |
 
 `action`は`create`（作成）、`replace`（置換）、`delete`（削除）、`unchanged`（変更不要）の
@@ -2247,7 +2254,8 @@ Xが元から0.1でも、同じStepを入力し直して確定すれば他の行
 
 ## 第5段階 変形とフォーカス範囲
 
-**工程5-4まで実装済み**　現行のEditorで編集できるのは通常版Cubeの「形状」「描画」「カラー」です。
+**工程5-5まで実装済み**　現行のUIは通常版Cubeの「形状」「描画」「カラー」の3タブです。
+Pythonからは本体と既存のフォーカスを個別に変形版へ切り替え、配線を編集できます。
 第5段階ではCubeに絞り、変形入力の接続と、MayaのFキーでフレームする範囲を編集します。
 [開発順と担当](roadmap.md#bdctrlshpeditorの開発計画)、[共通処理とEditorの分担](architecture.md#第5段階の分担)、
 [検証計画](testing.md#第5段階-変形とフォーカス範囲の検証計画)を参照してください。
@@ -2260,7 +2268,7 @@ Xが元から0.1でも、同じStepを入力し直して確定すれば他の行
 工程5-0でutilに変形版のフォーカス用ノードを追加しました。`showShape` をONにすると、
 調整用の枠自体が回転・変形します。Fキーには変形後の8頂点を囲むローカル軸に平行な境界を使い、
 枠を隠しても入力に追従します。Editorは外部からの追加・削除に追従し、両版とも
-フォーカスがある間は本体だけの削除を禁止します。Editorからの作成・編集は以降の工程で対応します。
+フォーカスがある間は本体だけの削除を禁止します。フォーカスの新規作成は工程5-11で扱います。
 
 工程5-1では、子の追加・削除を監視するEditorも、utilの
 `definition_for_node_type(node_type, include_focus=True)` で本体とフォーカスを判別します。
@@ -2291,7 +2299,76 @@ UIからの変形版への切り替えは工程5-6、フォーカスの新規作
 同じインスタンスの中で、親の実体ごとに非アクティブな方式の接続と手動切断した候補を区別します。
 `set_type()` は表示するタイプだけ、`set_mode()` は指定グループの方式だけを変更します。
 `disconnect()` は候補を残し、`reconnect()` で元の直接接続を復元できます。
-Editorでの一時保持と登録名からの呼び出しは工程5-5、変形入力のUIは工程5-10で扱います。
+変形入力のUIは工程5-10で扱います。
+
+### 工程5-5 Editorから変形を操作する
+
+既存の `L_arm_ctrl` と `R_arm_ctrl` に変形版Cubeを作り、`driver.scale` から
+両方を変形させる例です。対象は現在のネームスペースに登録した短名かグループで指定します。
+接続元は登録不要で、名前空間を含めて一意に特定できる名前か `MPlug` を渡します。
+
+```python
+from bd_tools.bd_ctrl_shp_editor import Editor
+
+editor = Editor()
+arms = editor.create_group("Arms")
+editor.add_controllers("L_arm_ctrl", "R_arm_ctrl", parent=arms)
+editor.set_shape(arms, shape_type="Cube", deformable=True)
+
+inputs = editor.deform_inputs()
+inputs.set_type(arms, deform_type=1)
+inputs.connect(arms, destination="deformScale", source="driver.scale")
+inputs.set_mode(arms, group="deformScale", mode="components")
+inputs.disconnect(arms, destination="deformScaleY")
+
+# 通常版で色や形状を調整してから変形版に戻す
+editor.set_deformable(arms, deformable=False)
+editor.set_values(arms, values={"size": 2.0})
+editor.set_deformable(arms, deformable=True)
+
+# XとZは自動で戻り、Yだけは明示したときに再接続する
+print(inputs.candidate("L_arm_ctrl", destination="deformScaleY"))
+inputs.reconnect(arms, destination="deformScaleY")
+```
+
+| 目的 | 指定方法 |
+| --- | --- |
+| 本体のない親も含めて作成・置換 | `set_shape(..., shape_type="Cube", deformable=True)`。省略・`None` は既存の版を維持し、初回は通常版 |
+| 既存の本体だけ切り替え | `set_deformable(..., deformable=False)` で通常版、`True` で変形版 |
+| 既存のフォーカスだけ切り替え | `set_deformable(..., role="focus", deformable=True)`。入力は `editor.deform_inputs(role="focus")` で別に管理 |
+| 変更予定だけを調べる | 同じ引数を `preview_shape()` または `preview_deformable()` に渡す。接続の評価や復元は実行時に行う |
+
+変形タイプは `set_type()` で Matrix、Scale、Quat、Rotate の順に 0～3 を指定します。
+`mode()` は単一の登録名から `compound`、`components`、`mixed` のいずれかを返し、
+対象の変形版がなければ `None` を返します。`disconnect()` は候補を維持し、
+`reset()` は指定入力の候補も消します。[一括と成分別](#一括と成分別)の退避内容は
+同じEditor内で役割ごとに共有します。
+
+`capture_settings()` は現在のシーンの設定を、名前空間を除いた登録短名ごとに返します。
+未作成の役割は `None` です。変形タイプと全タイプの直接接続を明示的に戻す場合は、
+次のように `restore()` へ渡します。指定した親の入力を初期化してから設定し直すため、
+手動切断の候補や非アクティブな方式の記録は残りません。
+
+```python
+saved = {
+    name: item.main.deformation
+    for name, item in editor.capture_settings(arms).items()
+    if item.main is not None and item.main.deformation is not None
+}
+inputs.reset(arms)
+inputs.restore(arms, settings=saved)
+```
+
+通常版を経由した復元では、親と通常版のシェイプの実体を組にして記録します。
+Undoで古い通常版に戻って再編集しても、その時点の変形設定が使われます。
+接続元のシェイプも同じEditorで置換すると、退避している別方式の配線や
+手動切断した候補も新しい接続元を参照します。手動で切断した入力は未接続のままです。
+退避中に接続元が消失した場合は警告を出し、その入力を初期値のままにします。
+同名の別ノードには接続しません。欠損した接続元は `candidate()` で確認できます。
+
+**現在の削除範囲**　`shape_type=None` は接続とフォーカスがない通常版Cubeだけに使えます。
+変形版から通常版に切り替えて削除した場合は、通常版として再作成した後も変形設定を保持し、
+再び変形を有効にしたときに復元します。以降は後続工程のUI・削除範囲を含む方針です。
 
 本体とフォーカスはそれぞれ最大1つとし、両者の通常版・変形版を独立して選べます。初めて作るときは通常版です。
 変形版の負荷を必要なコントローラーに限るため、ユーザーが「変形可能にする」をONにしたとき、

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from . import icon
+    from ._deform_inputs import EditorDeformInputs
     from ._hierarchy import (
         ControllerEntry,
         Group,
@@ -23,6 +24,7 @@ __all__ = [
     "ControllerQuery",
     "CtrlShpEditorWindow",
     "Editor",
+    "EditorDeformInputs",
     "Group",
     "GroupMove",
     "MoveConflict",
@@ -51,6 +53,8 @@ def __getattr__(name: str) -> object:
         module_name = "._hierarchy"
     elif name == "SearchTarget":
         module_name = "._search"
+    elif name == "EditorDeformInputs":
+        module_name = "._deform_inputs"
     elif name in {"ControllerQuery", "Editor"}:
         module_name = ".editor"
     elif name == "CtrlShpEditorWindow":
