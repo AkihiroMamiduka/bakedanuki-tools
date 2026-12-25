@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from functools import partial
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -63,6 +63,8 @@ def exercise_cube_selection(
 
 def measure_cube_checks(nodes: Sequence[str], meter: Recorder) -> None:
     """未接続の通常版で、削除可否に関わる各処理を独立して反復する。"""
+    from inspect import signature
+
     from bd_util.maya.ctrl_shp import operation
     from maya.api import OpenMaya as om
 
@@ -75,9 +77,20 @@ def measure_cube_checks(nodes: Sequence[str], meter: Recorder) -> None:
     shapes = tuple(s.main_shapes[0].m_obj for s in summaries)
     functions = tuple(om.MFnDagNode(obj) for obj in shapes)
     owners = {om.MObjectHandle(obj): i for i, obj in enumerate(shapes)}
+    share_counts = (
+        hasattr(operation, "_protection_reason")
+        and "type_counts" in signature(operation._protection_reason).parameters
+    )
 
     def protect():
         """第5段階で追加した親ごとの追加属性保護だけを測る。"""
+        if share_counts:
+            # 対応版では事前確認と同様、1回の計測内だけ型別の属性数を共有する
+            type_counts = {}
+            return any(
+                operation._protection_reason((fn,), type_counts)
+                for fn in functions
+            )
         return any(operation._protection_reason((fn,)) for fn in functions)
 
     def connections():
@@ -201,65 +214,82 @@ def _inspect(window, nodes, flush, count, tab):
     return summary
 
 
-def _replace(window, nodes, meter, flush, counts):
+def _replace(window, nodes, meter, flush, counts, *, keep_first=False):
     """本体を往復置換し、毎回接続と先頭の補助、選択、履歴を計測外で検証する。"""
     from maya import cmds
 
     switch = window.deformable_check
+    # 選択のない状態では変形タブが非表示なので先に本体を選ぶ
+    if keep_first:
+        cmds.select(nodes[0], replace=True)
+        flush()
     window.tabs.setCurrentIndex(3)
     flush()
+    assert window.tabs.currentIndex() == 3
+
+    def check(targets, enabled):
+        """本体の型と接続、フォーカスの位置と入力を全件照合する。"""
+        assert switch.isChecked() == enabled
+        assert window.selected_controllers() == tuple(targets)
+        expected = "bdCtrlShp_DeformableCube" if enabled else "bdCtrlShp_Cube"
+        for name in targets:
+            body = name + "BDMainShape"
+            focus = name + "BDFocusBBShape"
+            assert cmds.nodeType(body) == expected
+            assert cmds.listRelatives(name, shapes=True) == [focus, body]
+            if enabled:
+                assert cmds.isConnected(
+                    "driver.matrix", body + ".deformMatrix"
+                )
+            assert cmds.isConnected("driver.matrix", focus + ".deformMatrix")
+
     for count in counts:
         targets = nodes[:count]
         cmds.select(targets, replace=True)
         flush()
-        for _ in meter.trials:
+        for trial in range(len(meter.trials) + int(keep_first)):
+            prefix = "first_" if keep_first and trial == 0 else ""
             for enabled, label in ((False, "to_normal"), (True, "to_deform")):
                 cmds.flushUndo()
                 assert switch.isEnabled() and switch.isChecked() != enabled
-                meter.step(f"{label}_{count}", switch.click)
-                assert switch.isChecked() == enabled
-                assert window.selected_controllers() == tuple(targets)
-                expected = (
-                    "bdCtrlShp_DeformableCube" if enabled else "bdCtrlShp_Cube"
-                )
-                for name in targets:
-                    body = name + "BDMainShape"
-                    assert cmds.nodeType(body) == expected
-                    assert cmds.listRelatives(name, shapes=True) == [
-                        name + "BDFocusBBShape",
-                        body,
-                    ]
-                    if enabled:
-                        assert cmds.isConnected(
-                            "driver.matrix", body + ".deformMatrix"
-                        )
-            # 直前の1操作だけで全件が戻ることも検査する
-            cmds.undo()
-            flush()
-            assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-            assert not switch.isChecked()
-            cmds.redo()
-            flush()
-            assert switch.isChecked()
+                meter.step(f"{prefix}{label}_{count}", switch.click)
+                check(targets, enabled)
+
+                # 従来の総合計測では復路のみ、置換専用では両方向を検証する
+                if enabled or keep_first:
+                    cmds.undo()
+                    flush()
+                    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+                    check(targets, not enabled)
+                    cmds.redo()
+                    flush()
+                    check(targets, enabled)
 
 
-def exercise_stage5(window, nodes, meter, flush, result):
-    """同一の通常版で旧版と比較し、現行版では接続ありの各タブを分ける。"""
+def exercise_replacement(
+    window: CtrlShpEditorWindow,
+    nodes: Sequence[str],
+    meter: Recorder,
+    flush: Callable[[], None],
+    counts: Sequence[int],
+    *,
+    detail: bool,
+) -> None:
+    """同じ行列を共有する変形版2種を準備し、本体の置換だけを計測する。"""
+    _prepare_deformation(window, nodes, flush)
+    profile = (
+        meter.profile(editor=True, replacement=True)
+        if detail
+        else nullcontext()
+    )
+    with profile:
+        _replace(window, nodes, meter, flush, counts, keep_first=True)
+
+
+def _prepare_deformation(window, nodes, flush):
+    """本体とフォーカスの全件に同じ接続元を指定し、準備時の履歴を消す。"""
     from maya import cmds
 
-    conditions = result["conditions"]
-    counts = conditions["selection"]["counts"]
-    audit = result["inspection"] = {}
-    if conditions["mode"] in ("cube", "cube-detail"):
-        audit["visible_rows"] = exercise_cube_selection(
-            window, nodes, meter, flush, counts
-        )
-        return
-    _select(window, nodes, meter, flush, counts, "normal")
-    if conditions["mode"] == "reference":
-        return
-
-    # すべての親に同じ入力を持たせ、選択変更による配線の変更を検出する
     cmds.select(clear=True)
     flush()
     editor = window.editor
@@ -274,8 +304,36 @@ def exercise_stage5(window, nodes, meter, flush, result):
     window.refresh()
     flush()
     cmds.flushUndo()
+
+
+def exercise_stage5(window, nodes, meter, flush, result):
+    """同一の通常版で旧版と比較し、現行版では接続ありの各タブを分ける。"""
+    conditions = result["conditions"]
+    counts = conditions["selection"]["counts"]
+    audit = result["inspection"] = {}
+    if conditions["mode"] in ("cube", "cube-detail"):
+        audit["visible_rows"] = exercise_cube_selection(
+            window, nodes, meter, flush, counts
+        )
+        return
+    replace = conditions["mode"] in ("replace", "replace-detail")
+    if not replace:
+        _select(window, nodes, meter, flush, counts, "normal")
+        if conditions["mode"] == "reference":
+            return
     conditions["input"] = "driver.matrix"
     conditions["focus"] = "bdCtrlShp_DeformableFocusBoundingBox"
+    if replace:
+        exercise_replacement(
+            window,
+            nodes,
+            meter,
+            flush,
+            counts,
+            detail=conditions["mode"] == "replace-detail",
+        )
+        return
+    _prepare_deformation(window, nodes, flush)
     group = window.focus_tab.deform_group
     for label, index in (
         ("shape", 0),

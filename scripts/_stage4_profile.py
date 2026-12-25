@@ -11,6 +11,7 @@ from functools import wraps
 import gc
 from statistics import median
 from time import perf_counter_ns
+from types import SimpleNamespace
 from typing import TypeVar
 from unittest.mock import patch
 
@@ -170,18 +171,21 @@ class Recorder:
         binding: bool = False,
         query: bool = False,
         drag: bool = False,
+        replacement: bool = False,
     ) -> Iterator[None]:
         """専用プロセス内で計測し、例外時もすべての関数を元に戻す。"""
         from bd_util.maya.ui.attribute_row import MayaAttributeRow
         from bd_util.maya.ui.binding._plugs_store import PlugsStore
 
-        if (binding or query or drag) and (
+        if (binding or query or drag or replacement) and (
             not editor
             or self._split_selection
             or tabs
-            or sum((binding, query, drag)) > 1
+            or sum((binding, query, drag, replacement)) > 1
         ):
-            raise ValueError("代表変更、大量選択、ドラッグは個別に計測します")
+            raise ValueError(
+                "代表変更、大量選択、ドラッグ、置換は個別に計測します"
+            )
         with ExitStack() as stack:
 
             def watch(owner, *names: str, group: str | None = None) -> None:
@@ -199,6 +203,13 @@ class Recorder:
                         if isinstance(vars(owner).get(name), staticmethod):
                             wrapped = staticmethod(wrapped)
                     stack.enter_context(patch.object(owner, name, wrapped))
+
+            if replacement:
+                _watch_replacement(watch, stack)
+                events = self._wrap("events", self._flush)
+                stack.enter_context(patch.object(self, "_flush", events))
+                yield
+                return
 
             if editor and self._split_selection:
                 # 通常版の比較ではシェイプごとの呼び出しに計測負荷を加えない
@@ -304,6 +315,46 @@ class Recorder:
                 events = self._wrap("events", self._flush)
                 stack.enter_context(patch.object(self, "_flush", events))
             yield
+
+
+def _watch_replacement(watch: Callable[..., None], stack: ExitStack) -> None:
+    """本体の一括置換を、事前確認・設定と配線・履歴確定・表示更新に分ける。"""
+    from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, Editor
+    from bd_tools.bd_ctrl_shp_editor._shape_memory import ShapeMemory
+    from bd_tools.bd_ctrl_shp_editor._tree_appearance import TreeAppearance
+    from bd_util.maya import ctrl_shp
+    from bd_util.maya.ctrl_shp import _build, facade, mpx_command, operation
+    from bd_util.maya.node.modifier import ModifierManager
+    from maya.api import OpenMaya as om
+
+    # Editor、共通API、コマンド内の再確認は各呼び出し元で個別に記録する
+    watch(Editor, "set_deformable")
+    watch(ShapeMemory, "_prepare", "_remember", "_remap_sources")
+    watch(ctrl_shp, "preview_deformable")
+    watch(facade, "preview_deformable", "encode_settings")
+    watch(mpx_command, "_decode_settings", "apply_build")
+    watch(
+        _build,
+        "plan_build",
+        "_capture",
+        "delete_planned_shapes",
+        "_create",
+        "restore_child_order",
+        "queue_shape_settings",
+        "reconnect_shapes",
+    )
+    watch(operation, "disconnect_shapes")
+    watch(ModifierManager, "do_it_dag", "do_it_dg")
+    watch(CtrlShpEditorWindow, "_sync_targets", "_refresh_tree")
+    watch(TreeAppearance, "flush")
+
+    # Mayaの型を変更せず、置換処理の警告だけを実際に出力しながら測る
+    api = SimpleNamespace(**vars(om))
+    api.MGlobal = SimpleNamespace(
+        __name__="MGlobal", displayWarning=om.MGlobal.displayWarning
+    )
+    stack.enter_context(patch.object(_build, "om", api))
+    watch(api.MGlobal, "displayWarning")
 
 
 def _watch_cube_selection(watch: Callable[..., None]) -> None:

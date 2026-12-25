@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Protocol, cast
 
@@ -119,10 +120,13 @@ class TreeAppearance(qt.QObject):
     protection_changed = qt.Signal()
 
     def __init__(
-        self, owner: qt.QWidget, apply: Callable[[object, Appearance], None]
+        self,
+        owner: qt.QTreeWidget,
+        apply: Callable[[object, Appearance], None],
     ) -> None:
         """属性通知の中ではMayaの値を読まず、操作完了後に対象行だけを更新する。"""
         super().__init__(owner)
+        self._header = owner.header()
         self._apply = apply
         self._callbacks = MayaCallbackRegistry(self)
         self._targets: dict[object, _Target] = {}
@@ -132,6 +136,22 @@ class TreeAppearance(qt.QObject):
         self._timer = qt.QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.flush)
+
+    @contextmanager
+    def _batch_labels(self, count: int) -> Generator[None, None, None]:
+        """複数の形状名を変える間だけ、行ごとの列幅の再計算を止める。"""
+        mode = qt.QHeaderView.ResizeMode
+        if (
+            count < 2
+            or self._header.sectionResizeMode(1) != mode.ResizeToContents
+        ):
+            yield
+            return
+        self._header.setSectionResizeMode(1, mode.Fixed)
+        try:
+            yield
+        finally:
+            self._header.setSectionResizeMode(1, mode.ResizeToContents)
 
     def sync(
         self,
@@ -149,23 +169,23 @@ class TreeAppearance(qt.QObject):
         ]
         if removed:
             self._remove(removed)
-        if rebuilt:
-            for key, target in self._targets.items():
-                self._apply(key, target.view)
-
         # 以前からある行は選択やグループの変更だけでは再照会しない
         added = {
             name: key
             for key, name in current.items()
             if key not in self._targets
         }
-        if added:
-            for state in query.shape_summaries(*added):
-                key = added[state.controller_name.rpartition(":")[2]]
-                handle = om.MObjectHandle(state.controller)
-                self._parents[handle] = key
-                self._targets[key] = _Target(handle)
-                self._update_shape(key, state)
+        with self._batch_labels(len(current) if rebuilt else len(added)):
+            if rebuilt:
+                for key, target in self._targets.items():
+                    self._apply(key, target.view)
+            if added:
+                for state in query.shape_summaries(*added):
+                    key = added[state.controller_name.rpartition(":")[2]]
+                    handle = om.MObjectHandle(state.controller)
+                    self._parents[handle] = key
+                    self._targets[key] = _Target(handle)
+                    self._update_shape(key, state)
         self.flush()
 
     def _remove(self, keys: Iterable[object]) -> None:
@@ -293,12 +313,13 @@ class TreeAppearance(qt.QObject):
             self._callbacks.remove_many(
                 [cid for key in shapes for cid in self._targets[key].callbacks]
             )
-        for key in shapes:
-            parent = self._targets[key].parent
-            if parent.isValid():
-                self._update_shape(
-                    key, ctrl_shp.shape_summary(parent.object())
-                )
+            with self._batch_labels(len(shapes)):
+                for key in shapes:
+                    parent = self._targets[key].parent
+                    if parent.isValid():
+                        self._update_shape(
+                            key, ctrl_shp.shape_summary(parent.object())
+                        )
         for key in colors:
             target = self._targets[key]
             shape = target.shape

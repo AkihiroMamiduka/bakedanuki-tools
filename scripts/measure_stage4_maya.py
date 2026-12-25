@@ -61,6 +61,8 @@ def _launch() -> int:
             "frame",
             "cube",
             "cube-detail",
+            "replace",
+            "replace-detail",
         ),
         help="通常版の選択と内訳、変形と一括置換、接続照会、Maya本体のFキーを検証する",
     )
@@ -528,6 +530,17 @@ def _run(settings, result, meter):
                 checks = Recorder(lambda: None, meter.samples, warmup=0)
                 measure_cube_checks(nodes[: max(COUNTS)], checks)
                 result["cube_checks"] = checks.report()
+            return
+        if settings["stage5"] in ("replace", "replace-detail"):
+            conditions.update(
+                scenario="5-16-4",
+                mode=settings["stage5"],
+                selection={"counts": COUNTS, "order": "sample[:count]"},
+                replacement_tab=3,
+                warmup=1,
+                samples=3,
+            )
+            _run_editor(settings, result, Recorder(_flush, 3, warmup=0), nodes)
             return
         scenario = "5-16-2" if settings["stage5"] == "connections" else "5-15"
         conditions.update(

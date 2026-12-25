@@ -87,6 +87,35 @@ def test_tabs_follow_representative_and_restore_previous_tab(
     assert tabs.currentIndex() == index
 
 
+def test_batch_replacement_resizes_shape_column_after_each_change(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """複数行を書き換えた後も、形状列の幅と選択が置換・Undo・Redoに追従する。"""
+    window.resize(900, 600)
+    _select("arm", "hand")
+    window.tabs.setCurrentIndex(3)
+    tree = window.controller_tree
+    header = tree.header()
+    initial = header.sectionSize(1)
+
+    def check(label: str) -> int:
+        """両方の形状が更新され、自動調整に戻った列幅を返す。"""
+        _events()
+        mode = qt.QHeaderView.ResizeMode
+        assert header.sectionResizeMode(1) == mode.ResizeToContents
+        assert [tree.topLevelItem(i).text(1) for i in range(2)] == [label] * 2
+        assert window.selected_controllers() == ("arm", "hand")
+        return header.sectionSize(1)
+
+    window.deformable_check.click()
+    expanded = check("DeformableCube")
+    assert expanded > initial
+    cmds.undo()
+    assert check("Cube") == initial
+    cmds.redo()
+    assert check("DeformableCube") == expanded
+
+
 def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
     window: CtrlShpEditorWindow,
 ) -> None:

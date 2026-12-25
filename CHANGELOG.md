@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` で[通常版と変形版の一括置換](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-16-4-一括置換の高速化)を高速化しました。
+  ツリーの形状列の幅をまとめて調整します。設定の引き継ぎと削除可否の確認も高速化するには、
+  工程5-16-4対応の `bakedanuki-util` と一緒にPythonを更新してください。シーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の[変形・フォーカスタブの接続照会](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-16-2-変形とフォーカスの接続照会)を1回の表示更新内で共有します。
   `ControllerQuery.deform_states()` を追加しました。`ControllerQuery` を直接生成していた場合は
   `Editor.controller_query()` から取得してください。工程5-16-2対応の `bakedanuki-util` と
