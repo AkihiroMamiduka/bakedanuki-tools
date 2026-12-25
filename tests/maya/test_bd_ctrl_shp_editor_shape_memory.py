@@ -171,6 +171,41 @@ def test_mixed_shape_and_version_changes_in_one_call(editor: Editor) -> None:
     assert cmds.getAttr("handBDMainShape.offset2") == 4.0
 
 
+def test_dormant_inputs_with_short_undo_queue(editor: Editor) -> None:
+    """古いシェイプが履歴から消えても、別の親とUndo可能な本体の配線を保つ。"""
+    parents = ("arm", "hand")
+    cmds.createNode("transform", name="driver")
+    editor.set_shape(*parents, shape_type="Cube", deformable=True)
+    cmds.connectAttr("driver.matrix", "armBDMainShape.deformMatrix")
+    cmds.connectAttr("driver.scale", "handBDMainShape.deformScale")
+    undo_info = cast(Callable[..., int], cmds.undoInfo)
+    infinite = bool(undo_info(query=True, infinity=True))
+    length = undo_info(query=True, length=True)
+
+    def check_connections() -> None:
+        """2つの親で異なる入力が同じ接続元に戻ることを確認する。"""
+        assert cmds.isConnected("driver.matrix", "armBDMainShape.deformMatrix")
+        assert cmds.isConnected("driver.scale", "handBDMainShape.deformScale")
+
+    try:
+        # 短い履歴から押し出される本体と、まだ復元可能な本体を混在させる
+        cmds.flushUndo()
+        undo_info(infinity=False, length=1)
+        editor.set_deformable(*parents, deformable=False)
+        for _ in range(3):
+            editor.set_shape("hand", shape_type="Circle")
+            editor.set_shape(*parents, shape_type="Circle", deformable=True)
+            check_connections()
+            editor.set_shape(*parents, shape_type="Cube")
+            editor.set_deformable(*parents, deformable=False)
+            cmds.undo()
+            check_connections()
+            cmds.redo()
+    finally:
+        cmds.flushUndo()
+        undo_info(length=length, infinity=infinite)
+
+
 def test_partial_protection_and_failed_replacement(editor: Editor) -> None:
     """置換できた親だけ退避し、保護や失敗を経ても親ごとの固有値を保つ。"""
     editor.set_shape("arm", shape_type="Cube")

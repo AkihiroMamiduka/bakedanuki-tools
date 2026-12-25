@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の `Editor.fit_focus()` が[全32形状の通常版・変形版](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-6-全形状の変形前の範囲取得)に対応しました。
+  グループに含まれるCube以外の本体も、既存のフォーカスがあれば更新されます。
+  Cubeだけを対象にしたい場合は登録名を絞ってください。Mayaを終了して工程6-6対応の
+  `bakedanuki-util` のPythonと `bdUtilNodes.mll` を一緒に更新してください。
+  シーンと個人設定の移行は不要です。画面から選べる形状は引き続き `None` と `Cube` です。
+
 - `bdCtrlShpEditor` の [属性照会・一括編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-5-異なる形状の属性照会一括編集)が
   CubeとCircleの通常版・変形版に対応しました。画面ではCubeが代表のとき、選択中のCircleにも
   互換属性の編集を反映します。従来どおりCubeだけに適用する場合は対象を絞ってください。
@@ -413,6 +419,10 @@
 
 ### Fixed
 
+- `bdCtrlShpEditor` で通常版と変形版を切り替えた後、別の形状に置換すると、
+  退避した接続の更新中に `dictionary changed size during iteration` が発生する場合がありました。
+  Undo履歴から消えた実体を除いて接続情報を更新するように修正しました。
+  シーンと個人設定の移行は不要です。
 - `bdCtrlShpEditor` をドックに表示した後、複数行の登録や一括置換でツリーの更新が
   止まる場合がありました。形状列の幅を調整するときに現在のヘッダーを取得するように
   修正しました。既存のシーンや個人設定の移行は不要です。

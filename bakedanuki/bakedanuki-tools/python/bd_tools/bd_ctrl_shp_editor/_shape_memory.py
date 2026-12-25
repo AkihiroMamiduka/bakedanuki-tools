@@ -501,8 +501,12 @@ class ShapeMemory:
         """別の親や役割に退避した入力元も、今回置換した実体だけを追跡する。"""
         for inputs in self._inputs.values():
             inputs.remap_sources(replacements)
-        for key, saved in self._dormant.items():
-            self._dormant[key] = _remap(saved, replacements)
+        # 置換中にUndo履歴から消えた実体はハッシュが変わるため、元の辞書に書き戻さない
+        self._dormant = {
+            key: _remap(saved, replacements)
+            for key, saved in self._dormant.items()
+            if key[0].isAlive() and key[1].isAlive()
+        }
         for parent, deleted in self._deleted.items():
             if deleted.original in replacements:
                 continue
