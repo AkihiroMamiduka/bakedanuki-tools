@@ -32,6 +32,27 @@ def rig() -> Iterator[tuple[Editor, Group]]:
         scene(new=True, force=True)
 
 
+def test_circle_is_read_only_until_editor_can_restore_its_settings(
+    rig: tuple[Editor, Group],
+) -> None:
+    """utilの作成対応後も、Editorでは未対応の本体を他の親と一緒に変更しない。"""
+    editor, group = rig
+    ctrl_shp.set_shape("arm", shape_type=ctrl_shp.names.CIRCLE)
+    editor.set_shape("hand", shape_type="Cube")
+    before = editor.capture_settings(group)
+    cmds.flushUndo()
+
+    for name in (None, "Cube", "Circle"):
+        assert not editor.preview_shape(group, shape_type=name).can_apply
+        with pytest.raises(ValueError, match="Circle"):
+            editor.set_shape(group, shape_type=name)
+    assert not editor.preview_deformable(group, deformable=True).can_apply
+    with pytest.raises(ValueError, match="Circle"):
+        editor.set_deformable(group, deformable=True)
+    assert editor.capture_settings(group) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_explicit_shape_build_creates_and_replaces_in_one_undo(
     rig: tuple[Editor, Group],
 ) -> None:

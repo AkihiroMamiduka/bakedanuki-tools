@@ -3006,6 +3006,21 @@ for name, item in editor.capture_settings("L_arm_ctrl", "R_arm_ctrl").items():
 `editor.set_shape("L_arm_ctrl", shape_type=ctrl_shp.names.CUBE)` で作成できます。
 一時保持した本体設定も `MainSettings` で扱い、シーンや個人設定の保存形式は変わりません。
 
+### 工程6-3 CubeとCircleの形状間の置換
+
+`bd_util.maya.ctrl_shp.set_shape()` でCubeとCircleを相互に置換できます。
+`deformable` を省略すると各親の通常版・変形版を維持し、同じ型の本体は再利用します。
+両形状に共通する66項目は現在値を引き継ぎ、フォーカスはそのまま残します。
+形状固有の値を戻すには、呼び出し側で置換前に `capture_settings()` を使い、
+戻す形状と一致する本体設定を `main_settings=` に渡します。
+使用例はbakedanuki-utilの `docs/maya/ctrl_shp.md`「工程6-3」にあります。
+
+**Editorでの本体変更は引き続きCubeに限ります。** Circle固有の値を保持できるようになるまで、
+既存のCircleをEditorから削除・置換したり、版を変更したりする操作を防ぎます。
+表示時と実行直前に同じ条件で確認するため、表示後にシーン側でCubeをCircleに差し替えた場合も
+未対応の本体を変更しません。全形状の設定照会とフォーカス単独の操作は従来どおりです。
+[形状間の設定と一時保持](#形状間の設定と一時保持)は工程6-4、形状選択欄の拡張は工程6-7で扱います。
+
 ### 形状タイプとアイコン一覧
 
 「形状」「描画」「カラー」「変形」「フォーカス」の5タブと、右側の幅340論理pxを維持します。

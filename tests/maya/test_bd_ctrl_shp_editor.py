@@ -2283,8 +2283,10 @@ def test_shape_combo_shows_protected_cube_and_partial_delete(
     assert combo.isEnabled() and "newName" in combo.toolTip()
 
 
+@pytest.mark.parametrize("shape", ("Sphere", "Circle"))
 def test_shape_combo_rechecks_replaced_body_before_delete(
     window: CtrlShpEditorWindow,
+    shape: str,
 ) -> None:
     """表示後に同名の未対応型へ差し替えた場合、全件の削除を中止する。"""
     _select_cubes(window)
@@ -2292,7 +2294,7 @@ def test_shape_combo_rechecks_replaced_body_before_delete(
     assert combo.currentText() == "Cube" and combo.isEnabled()
     cmds.delete("handBDMainShape")
     cmds.createNode(
-        "bdCtrlShp_Sphere",
+        "bdCtrlShp_" + shape,
         name="handBDMainShape",
         parent="hand",
         skipSelect=True,
@@ -2305,7 +2307,7 @@ def test_shape_combo_rechecks_replaced_body_before_delete(
     assert cmds.ls("armBDMainShape", "handBDMainShape", uuid=True) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     assert not combo.isEnabled() and combo.placeholderText() == "Mixed"
-    assert "Sphere" in combo.toolTip()
+    assert shape in combo.toolTip()
 
 
 def test_shape_combo_rechecks_nonrepresentative_cube(

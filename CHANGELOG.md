@@ -9,6 +9,10 @@
 
 ### Changed
 
+- 工程6-3対応の `bakedanuki-util` と組み合わせても、`bdCtrlShpEditor` では
+  [Circleの本体を保護](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-3-cubeとcircleの形状間の置換)します。
+  両パッケージのPythonを一緒に更新してください。シーン・個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の [`Editor.capture_settings()`](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-2-全形状の定義と設定の照会)
   で、全32形状の通常版・変形版を照会できます。工程6-2対応の `bakedanuki-util` と一緒にPythonを更新してください。
   取得した本体の型は `ctrl_shp.CubeSettings` から `ctrl_shp.MainSettings` に変更しました。

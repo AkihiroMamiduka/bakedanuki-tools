@@ -274,6 +274,7 @@ def test_preview_only_on_deform_tab(window: CtrlShpEditorWindow) -> None:
     """変形タブを開くまで置換の確認をせず、表示だけでは手入力値を初期化しない。"""
     window.editor.set_deformable("arm", deformable=True)
     _set_scalar("armBDMainShape.deformScaleX", 3.5)
+    expected = window.editor.preview_deformable("arm", deformable=False)
     with patch.object(
         ctrl_shp.ShapeQuery, "preview_deformable", autospec=True
     ) as preview:
@@ -281,9 +282,7 @@ def test_preview_only_on_deform_tab(window: CtrlShpEditorWindow) -> None:
         window.tabs.setCurrentIndex(1)
         window.tabs.setCurrentIndex(2)
         preview.assert_not_called()
-        preview.return_value = window.editor.preview_deformable(
-            "arm", deformable=False
-        )
+        preview.return_value = expected
         cmds.flushUndo()
         window.tabs.setCurrentIndex(3)
         _events()
