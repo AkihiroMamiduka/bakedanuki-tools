@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` で本体やフォーカスの「変形可能にする」をOFFにした際、
+  [一時保持した変形入力](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-17-シェイプ置換時の警告条件の整理)の警告を省きます。
+  復元できない接続の警告は残ります。工程5-17対応の `bakedanuki-util` と一緒に
+  Pythonを更新してください。既存のシーン・個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` で[通常版と変形版の一括置換](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-16-4-一括置換の高速化)を高速化しました。
   ツリーの形状列の幅をまとめて調整します。設定の引き継ぎと削除可否の確認も高速化するには、
   工程5-16-4対応の `bakedanuki-util` と一緒にPythonを更新してください。シーンや個人設定の移行は不要です。

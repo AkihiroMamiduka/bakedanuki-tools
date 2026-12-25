@@ -338,6 +338,7 @@ class ShapeMemory:
         """置換時は現行の静的な値を優先し、再作成時だけ削除時の値を渡す。"""
         cubes: dict[str, ctrl_shp.CubeSettings] = {}
         boxes: dict[str, ctrl_shp.FocusSettings] = {}
+        retained: dict[om.MObjectHandle, ctrl_shp.DeformationSettings] = {}
         for item in pending:
             if item.cube is not None:
                 cubes[item.path] = (
@@ -345,6 +346,14 @@ class ShapeMemory:
                     if deformable
                     else item.cube
                 )
+            elif (
+                deformable is False
+                and item.original is not None
+                and item.deformation is not None
+                and item.deformation.connections
+            ):
+                # 置換成功後にこのEditorで保持する入力だけを照合に使う
+                retained[item.original] = item.deformation
             elif deformable and item.deformation is not None:
                 if role == "focus":
                     boxes[item.path] = ctrl_shp.FocusSettings(
@@ -365,6 +374,7 @@ class ShapeMemory:
                 shape_type=shape_type,
                 deformable=deformable,
                 cube_settings=cubes,
+                retained_inputs=retained,
                 focus_settings={
                     path: box.settings for path, box in paired.items()
                 },
@@ -384,6 +394,7 @@ class ShapeMemory:
                 role=role,
                 deformable=deformable,
                 settings=boxes if role == "focus" else cubes,
+                retained_inputs=retained,
             )
 
     def _remember(

@@ -336,6 +336,7 @@ def _watch_replacement(watch: Callable[..., None], stack: ExitStack) -> None:
     watch(ShapeMemory, "_prepare", "_remember", "_remap_sources")
     watch(ctrl_shp, "preview_deformable")
     watch(facade, "preview_deformable", "encode_settings")
+    watch(facade, "apply_build")
     watch(mpx_command, "_decode_settings", "apply_build")
     watch(
         _build,

@@ -54,7 +54,7 @@ def test_editor_replacement_profile(detail: bool) -> None:
         scene(new=True, force=True)
     assert ctrl_shp.preview_deformable is original
 
-    # 通常版への置換だけが、復元先のない変形入力を件数分警告する
+    # 全入力を退避・復元できる往復では、親の件数によらず警告を出さない
     result = meter.report()
     for prefix in ("first_", ""):
         for count in (1, 2):
@@ -75,9 +75,7 @@ def test_editor_replacement_profile(detail: bool) -> None:
                     "_build.queue_shape_settings": count,
                     "_build.reconnect_shapes": 1,
                     "TreeAppearance.flush": 1,
-                    "MGlobal.displayWarning": (
-                        count if label == "to_normal" else 0
-                    ),
+                    "MGlobal.displayWarning": 0,
                     "events": 1,
                 }
                 for key, calls in expected.items():

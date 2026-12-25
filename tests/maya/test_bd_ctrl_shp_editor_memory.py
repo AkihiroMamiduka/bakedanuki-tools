@@ -33,10 +33,27 @@ def editor() -> Iterator[Editor]:
         _scene(new=True, force=True)
 
 
+@pytest.fixture
+def deformation_warnings() -> Iterator[list[str]]:
+    """通常版への置換から変形版への復元まで、変形属性の警告を記録する。"""
+    warnings: list[str] = []
+
+    def record(message: str, kind: int, data: object) -> None:
+        """変形属性が接続のどちら側にあっても警告を拾う。"""
+        if kind == om.MCommandMessage.kWarning and ".deform" in message:
+            warnings.append(message)
+
+    callback = om.MCommandMessage.addCommandOutputCallback(record)
+    try:
+        yield warnings
+    finally:
+        om.MMessage.removeCallback(callback)
+
+
 def test_previous_values_and_connections_survive_independent_switches(
-    editor: Editor,
+    editor: Editor, deformation_warnings: list[str]
 ) -> None:
-    """役割ごとの全タイプの接続を戻し、通常版の新しい静的設定を優先する。"""
+    """両役の入力を警告なく退避・復元し、通常版の新しい静的設定を優先する。"""
     cmds.rename("armBDMainShape", "body")
     cmds.createNode(
         "bdCtrlShp_DeformableFocusBoundingBox", name="frame", parent="arm"
@@ -59,6 +76,7 @@ def test_previous_values_and_connections_survive_independent_switches(
     editor.set_shape("arm", shape_type="Cube", deformable=False)
     assert editor.capture_settings("arm")["arm"].focus == before.focus
     editor.set_deformable("arm", role="focus", deformable=False)
+    assert not deformation_warnings
     _set("body.offset1P", 2.5)
     _set("frame.offset1P", 4.5)
     cmds.rename("first", "moved")
@@ -76,6 +94,7 @@ def test_previous_values_and_connections_survive_independent_switches(
     assert after.main is not None and after.focus is not None
     assert after.main.deformation == before.main.deformation
     assert after.focus.deformation == before.focus.deformation
+    assert not deformation_warnings
     assert dict(after.main.values)["offset1P"] == 2.5
     assert dict(after.focus.values)["offset1P"] == 4.5
     assert cmds.isConnected("moved.visibility", "body.visibility")
@@ -139,29 +158,38 @@ def test_restoration_after_undo_uses_previous_regular_shape(
     assert cmds.isConnected("first.scale", "armBDMainShape.deformScale")
 
 
+def test_warn_only_for_unretained_output_on_same_plug(
+    editor: Editor, deformation_warnings: list[str]
+) -> None:
+    """同じ変形属性への入力は退避し、失われる出力だけを警告する。"""
+    plug = "armBDMainShape.deformScaleX"
+    cmds.connectAttr("first.scaleX", plug)
+    cmds.connectAttr(plug, "second.scaleX")
+    editor.set_deformable("arm", deformable=False)
+    (warning,) = deformation_warnings
+    assert plug in warning and "second.scaleX" in warning
+    assert not cmds.connectionInfo("second.scaleX", isDestination=True)
+
+    editor.set_deformable("arm", deformable=True)
+    assert cmds.isConnected("first.scaleX", plug)
+    assert not cmds.connectionInfo("second.scaleX", isDestination=True)
+    assert deformation_warnings == [warning]
+
+
 def test_missing_source_on_restore_keeps_candidate_and_mode(
-    editor: Editor,
+    editor: Editor, deformation_warnings: list[str]
 ) -> None:
     """外部でつないだ最後の成分が欠損しても同名の別実体は使わない。"""
     plug = "armBDMainShape.deformScaleY"
     cmds.connectAttr("first.scaleY", plug)
     editor.set_deformable("arm", deformable=False)
+    assert not deformation_warnings
     cmds.delete("first")
     cmds.createNode("transform", name="first")
     cmds.flushUndo()
-    warnings: list[str] = []
-
-    def record(message: str, kind: int, data: object) -> None:
-        """復元時に出力された警告だけを集める。"""
-        if kind == om.MCommandMessage.kWarning and "deformScaleY" in message:
-            warnings.append(message)
-
-    callback = om.MCommandMessage.addCommandOutputCallback(record)
-    try:
-        editor.set_deformable("arm", deformable=True)
-    finally:
-        om.MMessage.removeCallback(callback)
-    assert len(warnings) == 1
+    editor.set_deformable("arm", deformable=True)
+    (warning,) = deformation_warnings
+    assert plug in warning and "first.scale" in warning
     assert not cmds.connectionInfo(plug, isDestination=True)
     assert cmds.getAttr(plug) == 1.0
     inputs = editor.deform_inputs()
@@ -173,8 +201,10 @@ def test_missing_source_on_restore_keeps_candidate_and_mode(
     assert inputs.candidate("arm", destination="deformScaleY") is None
 
 
-def test_driver_and_destination_replaced_together(editor: Editor) -> None:
-    """変形の接続元も同時に置換するときは新しい本体同士をつなぐ。"""
+def test_driver_and_destination_replaced_together(
+    editor: Editor, deformation_warnings: list[str]
+) -> None:
+    """入力元も同時に置換するときは警告なく新しい本体同士をつなぐ。"""
     editor.add_controllers("first")
     editor.set_shape("first", shape_type="Cube", deformable=True)
     source = "firstBDMainShape.geoScaleX"
@@ -184,6 +214,7 @@ def test_driver_and_destination_replaced_together(editor: Editor) -> None:
     cmds.flushUndo()
     editor.set_deformable("first", "arm", deformable=True)
     assert cmds.isConnected(source, destination)
+    assert not deformation_warnings
     cmds.undo()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     cmds.redo()
