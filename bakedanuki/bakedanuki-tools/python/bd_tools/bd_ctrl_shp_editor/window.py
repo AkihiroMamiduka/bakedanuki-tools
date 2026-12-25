@@ -1144,7 +1144,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             return
         # 直前の選択変更や外部からの本体の差し替えを、操作可否の判定前に反映する
         self._flush_updates()
-        if not self.shape_combo.isEnabled():
+        if not self.shape_combo.is_selectable(index):
+            self._sync_shape()
             return
         try:
             self.editor.set_shape(

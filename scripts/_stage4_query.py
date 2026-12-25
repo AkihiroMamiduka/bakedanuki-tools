@@ -75,7 +75,7 @@ def exercise_query(
     flush()
 
     def check(names: tuple[str, ...]) -> None:
-        """Mayaとツリーの順序、代表の本体、属性値、削除候補を照合する。"""
+        """Mayaとツリーの順序、代表の本体、属性値、全候補の可否を照合する。"""
         assert tuple(cmds.ls(selection=True)) == names
         assert panel.selected_controllers() == shape.controller_names == names
         index, value = values[names[-1]]
@@ -86,7 +86,8 @@ def exercise_query(
         assert sum(row.isVisible() for row in shape.rows.values()) == 46
         assert combo.isEnabled() and combo.currentText() == "Cube"
         model = cast(qt.QStandardItemModel, combo.model())
-        assert model.item(combo.findText("None")).isEnabled()
+        assert combo.itemText(0) == "None"
+        assert all(model.item(i).isEnabled() for i in range(combo.count()))
 
     selection: dict[str, object] = {}
     for key, (source, destination) in orders.items():

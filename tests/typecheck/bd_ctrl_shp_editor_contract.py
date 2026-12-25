@@ -67,6 +67,10 @@ assert_type(
 )
 assert_type(query.preview_shape("arm", shape_type=None), ctrl_shp.ShapePreview)
 assert_type(
+    query.preview_shapes("arm", "hand"),
+    dict[ctrl_shp.ShapeName | None, ctrl_shp.ShapePreview],
+)
+assert_type(
     query.preview_deformable("arm", deformable=True), ctrl_shp.ShapePreview
 )
 assert_type(query.preview_focus("arm", enabled=True), ctrl_shp.ShapePreview)

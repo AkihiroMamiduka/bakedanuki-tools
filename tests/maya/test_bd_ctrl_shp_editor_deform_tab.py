@@ -191,7 +191,7 @@ def test_toggle_rechecks_circle_before_changing_version(
     assert not check.isEnabled() and "Circle" in check.toolTip()
     assert check.isChecked() == deformable
     assert window.shape_combo.placeholderText() == "Mixed"
-    assert not window.shape_combo.isEnabled()
+    assert window.shape_combo.isEnabled()
 
     # 同じ選択のまま対応する本体に戻せば操作を再開できる
     window.editor.set_shape("arm", shape_type="Cube")
@@ -419,9 +419,15 @@ def test_protected_focus_keeps_live_inputs_with_empty_parent(
         wraps=getattr(_connections, "_direct_connections"),
     ) as scan:
         _select("empty", "arm", "hand")
-    # 本体のない親を除いた後も、先に取得した配線を読み直さない
+    # handの枠は削除から保護しても、Circleへの置換には本体の配線が必要
     scanned = [call.args[0] for call in scan.call_args_list]
-    assert len(set(scanned)) == len(scanned) == 3
+    assert len(scanned) == 4
+    assert {om.MFnDependencyNode(h.object()).name() for h in scanned} == {
+        "armBDMainShape",
+        "handBDMainShape",
+        "armBDFocusBBShape",
+        "handBDFocusBBShape",
+    }
     tab = window.focus_tab
     assert tab.names == ("arm", "hand")
     assert "keepMe" in tab.deformable_check.toolTip()

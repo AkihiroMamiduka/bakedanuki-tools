@@ -9,11 +9,17 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[形状タイプ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-7-形状タイプの検索と変更可否の一括判定)から
+  `None`・`Cube`・`Circle` を検索し、確定した形状へすぐ変更できます。既存のCircleも
+  置換・削除の対象になります。ホイールでCubeとCircleを切り替えられますが、削除はできません。
+  工程6-7対応の `bakedanuki-util` と一緒にPythonを更新してください。
+  シーンと個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の `Editor.fit_focus()` が[全32形状の通常版・変形版](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-6-全形状の変形前の範囲取得)に対応しました。
   グループに含まれるCube以外の本体も、既存のフォーカスがあれば更新されます。
   Cubeだけを対象にしたい場合は登録名を絞ってください。Mayaを終了して工程6-6対応の
   `bakedanuki-util` のPythonと `bdUtilNodes.mll` を一緒に更新してください。
-  シーンと個人設定の移行は不要です。画面から選べる形状は引き続き `None` と `Cube` です。
+  シーンと個人設定の移行は不要です。
 
 - `bdCtrlShpEditor` の [属性照会・一括編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-5-異なる形状の属性照会一括編集)が
   CubeとCircleの通常版・変形版に対応しました。画面ではCubeが代表のとき、選択中のCircleにも
@@ -26,7 +32,7 @@
 - `bdCtrlShpEditor` の `Editor.set_shape()` で[CubeとCircleの固有値を一時保持](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-4-異なる形状間の設定の引き継ぎと一時保持)し、
   往復時は共通属性の最新値を優先します。Pythonからの置換・削除・版の切り替えは既存のCircleも対象です。
   Cubeだけを変更するスクリプトは `shape_states()` の `shape_type` で対象を絞ってください。
-  画面からの形状選択は引き続きCubeと `None` です。工程6-4対応の `bakedanuki-util` と
+  工程6-4対応の `bakedanuki-util` と
   一緒にPythonを更新してください。シーン・個人設定の移行は不要です。
 
 - `bdCtrlShpEditor` の [`Editor.capture_settings()`](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-2-全形状の定義と設定の照会)

@@ -288,6 +288,8 @@ class Recorder:
 
                     watch(ControllerTree, "_sync_rows")
                     watch(ControllerQuery, "shape_states", "preview_shape")
+                    if hasattr(ControllerQuery, "preview_shapes"):
+                        watch(ControllerQuery, "preview_shapes")
                     if hasattr(ControllerQuery, "shape_summaries"):
                         watch(ControllerQuery, "shape_summaries")
                 watch(_shape_attributes, "_binding")
@@ -365,7 +367,7 @@ def _watch_replacement(watch: Callable[..., None], stack: ExitStack) -> None:
 
 
 def _watch_cube_selection(watch: Callable[..., None]) -> None:
-    """第4・第5段階に共通する選択更新を、処理のまとまりごとに測る。"""
+    """第4段階以降の選択更新を、処理のまとまりごとに測る。"""
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, editor
     from bd_tools.bd_ctrl_shp_editor._shape_attributes import ShapeAttributes
     from bd_tools.bd_ctrl_shp_editor._shape_combo import ShapeComboBox
@@ -383,6 +385,8 @@ def _watch_cube_selection(watch: Callable[..., None]) -> None:
     watch(ControllerTree, "_apply_selection")
     watch(editor.ControllerQuery, "shape_summaries")
     watch(ShapeQuery, "__init__", "preview_shape")
+    if hasattr(ShapeQuery, "preview_shapes"):
+        watch(ShapeQuery, "preview_shapes")
     watch(ShapeComboBox, "sync")
     watch(ShapeAttributes, "sync", "_bind_row")
 
@@ -444,6 +448,9 @@ def _watch_query(watch: Callable[..., None]) -> None:
     watch(_ExistingNodeAccessor, "__call__")
     watch(_shape_combo.ShapeComboBox, "sync")
     watch(_shape_combo, "shape_label")
+    # 工程6-7の候補間で共有する追加属性の照会を親ごとに数える
+    if hasattr(operation, "user_attributes"):
+        watch(operation, "user_attributes")
     # 工程5で作成・置換と削除の判定を分離した前後の版を計測する
     if hasattr(operation, "_delete_change"):
         watch(operation, "_build_change", "_delete_change")

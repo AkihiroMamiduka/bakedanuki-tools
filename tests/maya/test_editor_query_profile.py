@@ -50,7 +50,7 @@ def test_editor_query_profile() -> None:
         _flush()
         scene(new=True, force=True)
 
-    # 選択が重なる件数にかかわらず、表示と削除候補の判定で照会を共有する
+    # 選択が重なる件数にかかわらず、全候補で本体と追加属性の照会を共有する
     targets = {
         "select_1": (1, 0),
         "start_4": (4, 1),
@@ -76,10 +76,11 @@ def test_editor_query_profile() -> None:
             "ControllerTree._sync_rows": 0,
             "ControllerQuery.shape_states": 0,
             "ControllerQuery.shape_summaries": 1,
-            "ControllerQuery.preview_shape": 1,
+            "ControllerQuery.preview_shape": 0,
+            "ControllerQuery.preview_shapes": 1,
             "ShapeQuery.__init__": 1,
             "inspection._inspect": count,
-            "operation._delete_change": count,
+            "operation.user_attributes": count,
             "_ExistingNodeAccessor.__call__": (
                 0 if name.endswith("_same") else 1
             ),
@@ -97,7 +98,7 @@ def test_cube_selection_profile() -> None:
 
     scene = cast(Callable[..., str], cmds.file)
     scene(new=True, force=True)
-    original = ShapeQuery.preview_shape
+    original = ShapeQuery.preview_shapes
     meter = Recorder(_flush, samples=2, warmup=0, split_selection=True)
     checks = Recorder(lambda: None, samples=2, warmup=0)
     nodes = [f"sample{i:04d}" for i in range(4)]
@@ -122,7 +123,7 @@ def test_cube_selection_profile() -> None:
         measure_cube_checks(nodes[:3], checks)
     finally:
         scene(new=True, force=True)
-    assert ShapeQuery.preview_shape is original
+    assert ShapeQuery.preview_shapes is original
 
     # 代表の交替ごとに1回照会し、形状の46行だけを接続する
     timings = meter.report()
@@ -134,7 +135,8 @@ def test_cube_selection_profile() -> None:
             for key, calls in (
                 ("select.CtrlShpEditorWindow._maya_selected", 1),
                 ("events.ShapeQuery.__init__", 1),
-                ("events.ShapeQuery.preview_shape", 1),
+                ("events.ShapeQuery.preview_shape", 0),
+                ("events.ShapeQuery.preview_shapes", 1),
                 ("events.ShapeAttributes._bind_row", 46),
             ):
                 assert parts[key]["calls"] == [calls] * repeats

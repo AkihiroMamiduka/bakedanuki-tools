@@ -1404,7 +1404,7 @@ def _wheel(widget: qt.QWidget, delta: int) -> None:
 def test_shape_combo_wheel_requires_focus_and_never_deletes(
     window: CtrlShpEditorWindow, enabled: bool, focused: bool
 ) -> None:
-    """設定とフォーカスに応じて作成だけを許可し、混在時も削除を防ぐ。"""
+    """設定とフォーカスに応じて作成・置換を許可し、削除と混在時の変更を防ぐ。"""
     window.editor.add_controllers("arm", "hand")
     cmds.select("arm", replace=True)
     window.refresh()
@@ -1429,9 +1429,17 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
 
     assert combo.currentText() == "Cube"
     assert cmds.ls(type="bdCtrlShp_Cube") == ["armBDMainShape"]
+    _wheel(combo, -120)
+    assert combo.currentText() == "Circle"
+    assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_Circle"
+    _wheel(combo, 120)
+    assert combo.currentText() == "Cube"
+    assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_Cube"
+    cmds.flushUndo()
     _wheel(combo, 120)
     assert combo.currentText() == "Cube"
     assert cmds.objExists("armBDMainShape")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
     # Mixedの内部インデックスは-1なので、下方向にも削除を許可しない
     cmds.select("arm", "hand", replace=True)
@@ -1615,7 +1623,7 @@ def test_selection_refresh_shares_registration_lookup(
             window.shape_combo, "sync", wraps=window.shape_combo.sync
         ) as display,
     ):
-        # Mixedでは両候補を照会するが、登録を照合し直す必要はない
+        # Mixedでは全候補を照会するが、登録を照合し直す必要はない
         cmds.select("hand", "arm", replace=True)
         _events()
         _assert_synced(window, "hand", "arm")
@@ -1685,6 +1693,7 @@ def test_selection_refresh_shares_shape_inspection(
     enabled = qt.Qt.ItemFlag.ItemIsEnabled
     assert combo.model().index(0, 0).flags() & enabled
     assert not combo.model().index(1, 0).flags() & enabled
+    assert not combo.model().index(2, 0).flags() & enabled
     assert "hand" in combo.toolTip() and "ロック" in combo.toolTip()
 
 
@@ -1784,6 +1793,7 @@ def test_shape_combo_follows_registered_selection(
     assert [combo.itemText(i) for i in range(combo.count())] == [
         "None",
         "Cube",
+        "Circle",
     ]
     assert combo.currentIndex() == -1 and not combo.placeholderText()
     assert not combo.isEnabled()
@@ -1820,6 +1830,109 @@ def test_shape_combo_follows_registered_selection(
     assert not combo.placeholderText()
 
 
+@pytest.mark.parametrize("click", (False, True))
+def test_shape_combo_search_applies_only_on_commit(
+    window: CtrlShpEditorWindow, click: bool
+) -> None:
+    """検索・仮選択・取消は編集せず、確定した形状に両版を一度で置換する。"""
+    _select_cubes(window)
+    window.editor.set_deformable("arm", deformable=True)
+    combo = window.shape_combo
+    tree = window.controller_tree
+
+    def check(label: str) -> None:
+        """各親の版を区別したまま選択欄とツリーが実体に追従することを確認する。"""
+        _events()
+        _assert_synced(window, "arm", "hand")
+        assert combo.currentText() == label
+        for i, name in enumerate(("arm", "hand")):
+            expected = "Deformable" + label if i == 0 else label
+            assert tree.topLevelItem(i).text(1) == expected
+            actual = cmds.nodeType(name + "BDMainShape")
+            assert actual == "bdCtrlShp_" + expected
+
+    check("Cube")
+    cmds.flushUndo()
+    combo.showPopup()
+    combo.search_edit.setText("c")
+    _press(combo.search_edit, qt.Qt.Key.Key_Down)
+    assert combo.results_view.currentIndex().row() == 1
+    check("Cube")
+    _press(combo.search_edit, qt.Qt.Key.Key_Escape)
+    check("Cube")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 絞り込んだ先頭行が、元の先頭にある削除操作に化けないことを確認する
+    combo.showPopup()
+    combo.search_edit.setText("IrC")
+    index = combo.results_view.currentIndex()
+    assert index.row() == 0 and combo.currentText() == "Cube"
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    if click:
+        combo.results_view.clicked.emit(index)
+    else:
+        _press(combo.search_edit, qt.Qt.Key.Key_Return)
+    check("Circle")
+    cmds.undo()
+    check("Cube")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    check("Circle")
+
+
+def test_shape_combo_search_respects_per_shape_lock(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """変更不要な本体のロックは許容し、置換が必要な候補は検索しても確定しない。"""
+    _select_cubes(window)
+    window.editor.set_shape("hand", shape_type="Circle")
+    cmds.lockNode("arm", lock=True)
+    window.refresh()
+    _events()
+    combo = window.shape_combo
+    assert combo.isEnabled() and combo.placeholderText() == "Mixed"
+    enabled = qt.Qt.ItemFlag.ItemIsEnabled
+    assert not combo.model().index(0, 0).flags() & enabled
+    assert combo.model().index(1, 0).flags() & enabled
+    assert not combo.model().index(2, 0).flags() & enabled
+
+    cmds.flushUndo()
+    combo.showPopup()
+    combo.search_edit.setText("Circle")
+    assert not combo.results_view.currentIndex().isValid()
+    _press(combo.search_edit, qt.Qt.Key.Key_Return)
+    assert combo.placeholderText() == "Mixed"
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    combo.search_edit.setText("Cube")
+    _press(combo.search_edit, qt.Qt.Key.Key_Return)
+    assert combo.currentText() == "Cube"
+    assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_Cube"
+
+
+def test_shape_combo_cannot_delete_a_lone_focus(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """本体なしの表示を維持し、残っている枠の削除を禁止して作成だけ許可する。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    box = cmds.createNode("bdCtrlShp_FocusBoundingBox", parent="arm")
+    window.editor.add_controllers("arm")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    combo = window.shape_combo
+    assert combo.currentText() == "None"
+    assert not combo.is_selectable(0)
+    assert combo.is_selectable(1) and combo.is_selectable(2)
+    cmds.flushUndo()
+    combo.showPopup()
+    combo.search_edit.setText("None")
+    _press(combo.search_edit, qt.Qt.Key.Key_Return)
+    assert cmds.objExists(box)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    _press(combo.search_edit, qt.Qt.Key.Key_Escape)
+    _activate_shape(window, 2)
+    assert combo.currentText() == "Circle" and cmds.objExists(box)
+
+
 def test_shape_combo_edits_only_filtered_partial_group(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -1841,7 +1954,7 @@ def test_shape_combo_edits_only_filtered_partial_group(
     # Mixedは候補に含めず、Cubeを選ぶと本体がない左手だけに追加する
     combo = window.shape_combo
     assert combo.currentIndex() == -1 and combo.placeholderText() == "Mixed"
-    assert combo.count() == 2 and combo.findText("Mixed") == -1
+    assert combo.count() == 3 and combo.findText("Mixed") == -1
     _activate_shape(window, 1)
     assert combo.currentText() == "Cube"
     assert cmds.ls(shoulder, right, uuid=True) == before
@@ -2066,7 +2179,7 @@ def test_shape_combo_tracks_external_protection(
     combo = window.shape_combo
     assert combo.currentText() == "Cube" and combo.isEnabled()
 
-    # 両版ともフォーカスがあるだけなら削除可能で、追加属性があれば本体も保護する
+    # フォーカスだけの追加属性は本体と一緒に削除する場合にのみ保護する
     for focus_type in (
         "bdCtrlShp_FocusBoundingBox",
         "bdCtrlShp_DeformableFocusBoundingBox",
@@ -2076,7 +2189,10 @@ def test_shape_combo_tracks_external_protection(
         assert combo.currentText() == "Cube" and combo.isEnabled()
         cmds.addAttr(focus, longName="keepFocus", attributeType="bool")
         _events()
-        assert combo.currentText() == "Cube" and not combo.isEnabled()
+        assert combo.currentText() == "Cube" and combo.isEnabled()
+        enabled = qt.Qt.ItemFlag.ItemIsEnabled
+        assert not combo.model().index(0, 0).flags() & enabled
+        assert combo.model().index(2, 0).flags() & enabled
         assert "keepFocus" in combo.toolTip()
         cmds.renameAttr(f"{focus}.keepFocus", "protect")
         _events()
@@ -2185,11 +2301,12 @@ def test_selection_refresh_after_undo_before_shape_commit(
 def test_shape_combo_preserves_existing_shape(
     window: CtrlShpEditorWindow, shape: str
 ) -> None:
-    """混在時に変形版Cubeはそのまま残し、別形状の置換は禁止する。"""
+    """対応形状の再指定では既存の版と接続を残し、未対応形状の置換を防ぐ。"""
     cmds.loadPlugin("bdUtilNodes", quiet=True)
     cmds.createNode("bdCtrlShp_" + shape, name="original", parent="arm")
-    can_create = shape == "DeformableCube"
-    if can_create:
+    label = shape.removeprefix("Deformable")
+    can_create = label in ("Cube", "Circle")
+    if shape.startswith("Deformable"):
         cmds.connectAttr("arm.scale", "original.deformScale")
     original = cmds.ls("original", uuid=True)
     window.editor.add_controllers("arm", "hand")
@@ -2198,10 +2315,10 @@ def test_shape_combo_preserves_existing_shape(
     combo = window.shape_combo
     assert combo.isEnabled() == can_create
     if can_create:
-        assert combo.currentText() == "Cube"
+        assert combo.currentText() == label
     else:
         assert combo.currentIndex() == -1
-        assert combo.placeholderText() == shape.removeprefix("Deformable")
+        assert combo.placeholderText() == label
         assert shape in combo.toolTip()
 
     # 本体のない親だけを表示すればどちらの組み合わせでも作成できる
@@ -2218,9 +2335,10 @@ def test_shape_combo_preserves_existing_shape(
     )
     if can_create:
         cmds.flushUndo()
-        _activate_shape(window, 1)
-        assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_Cube"
-        assert cmds.isConnected("arm.scale", "original.deformScale")
+        _activate_shape(window, combo.findText(label))
+        assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_" + label
+        if shape.startswith("Deformable"):
+            assert cmds.isConnected("arm.scale", "original.deformScale")
         cmds.undo()
         assert not cmds.objExists("handBDMainShape")
     assert cmds.ls("original", uuid=True) == original
@@ -2253,12 +2371,23 @@ def test_shape_combo_restores_display_when_parent_locked(
 def test_shape_combo_shows_protected_cube_and_partial_delete(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """除外理由と混在状態を表示し、削除とUndoで選択順を維持する。"""
+    """除外理由と混在状態を表示し、置換・削除とUndoで選択順を維持する。"""
     _select_cubes(window)
     combo = window.shape_combo
     cmds.addAttr("armBDMainShape", longName="keepMe", attributeType="bool")
     _events()
     assert combo.isEnabled() and "keepMe" in combo.toolTip()
+
+    # 保護したCubeを残してCircleに置換した後は、全件が同じ形状とは表示しない
+    _activate_shape(window, 2)
+    assert combo.placeholderText() == "Mixed"
+    assert cmds.objExists("armBDMainShape.keepMe")
+    assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_Circle"
+    assert not combo.model().index(2, 0).flags() & qt.Qt.ItemFlag.ItemIsEnabled
+    cmds.undo()
+    _events()
+    assert combo.currentText() == "Cube" and combo.isEnabled()
+
     cmds.flushUndo()
     _activate_shape(window, 0)
     assert combo.placeholderText() == "Mixed"
@@ -2286,7 +2415,7 @@ def test_shape_combo_shows_protected_cube_and_partial_delete(
     assert combo.isEnabled() and "newName" in combo.toolTip()
 
 
-@pytest.mark.parametrize("shape", ("Sphere", "Circle"))
+@pytest.mark.parametrize("shape", ("Sphere", "DeformableSphere"))
 def test_shape_combo_rechecks_replaced_body_before_delete(
     window: CtrlShpEditorWindow,
     shape: str,
@@ -2770,7 +2899,8 @@ def test_mixed_shape_scale_ignores_absent_leaf_but_warns_for_lock(
     _select_cubes(window)
     window.editor.set_shape("arm", shape_type="Circle", deformable=True)
     _events()
-    assert not window.shape_combo.isEnabled()
+    assert window.shape_combo.isEnabled()
+    assert window.shape_combo.placeholderText() == "Mixed"
     panel = window.shape_attributes
     assert panel.controller_names == ("arm", "hand")
     _click_attribute(window, "scale1P2")

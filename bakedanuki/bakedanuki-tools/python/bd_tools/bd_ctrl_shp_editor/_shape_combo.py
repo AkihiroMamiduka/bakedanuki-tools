@@ -6,12 +6,14 @@ from __future__ import annotations
 from typing import cast
 
 from bd_util.maya.ctrl_shp import (
+    ShapeName,
     ShapePreview,
     ShapeSummary,
     definition_for_node_type,
+    editable_shape_names,
     shape_definition,
 )
-from bd_util.ui import qt
+from bd_util.ui import SearchableComboBox, qt
 
 from .editor import ControllerQuery
 
@@ -24,7 +26,7 @@ __all__ = [
 ]
 
 _CUBE = shape_definition("Cube")
-_SHAPES = (None, "Cube")
+_SHAPES: tuple[ShapeName | None, ...] = (None, *editable_shape_names())
 _HELP = (
     "形状を選ぶとすぐに反映します。"
     "Noneを選ぶと本体とフォーカスを削除します。"
@@ -32,7 +34,7 @@ _HELP = (
 
 
 def cube_deformable(state: ShapeSummary) -> bool | None:
-    """編集できる型の本体が1つなら変形可能状態を、それ以外はNoneを返す。"""
+    """Cube用の属性欄を表示できる場合だけ、変形可能状態を返す。"""
     if len(state.main_shapes) == 1:
         node_type = state.main_shapes[0].node_type
         if node_type == _CUBE.node_type:
@@ -43,13 +45,13 @@ def cube_deformable(state: ShapeSummary) -> bool | None:
 
 
 def main_edit_error(states: tuple[ShapeSummary, ...]) -> str:
-    """Pythonから置換可能でも、画面が未対応の本体を含む場合は理由を返す。"""
+    """変形タブから版を切り替えられない本体があれば理由を返す。"""
     for state in states:
         if len(state.main_shapes) == 1 and cube_deformable(state) is None:
             node_type = state.main_shapes[0].node_type
             return (
                 f"{state.controller_name}  "
-                f"画面からの {node_type} の変更は未対応です。"
+                f"変形タブからの {node_type} の変更は未対応です。"
             )
     return ""
 
@@ -83,7 +85,7 @@ def preview_reasons(label: str, preview: ShapePreview) -> list[str]:
     return reasons
 
 
-class ShapeComboBox(qt.QComboBox):
+class ShapeComboBox(SearchableComboBox):
     """形状を選ぶ欄。ホイールで削除される操作は常に受け付けない。"""
 
     def __init__(self, parent: qt.QWidget) -> None:
@@ -104,18 +106,33 @@ class ShapeComboBox(qt.QComboBox):
         )
 
     def wheelEvent(self, e: qt.QtGui.QWheelEvent) -> None:
-        """NoneからCubeへの変更だけをQtの標準操作に渡す。"""
+        """混在時と検索中を除き、削除以外の有効な隣の候補へ移動する。"""
         if (
             not self.hasFocus()
             and self.focusPolicy() != qt.Qt.FocusPolicy.WheelFocus
         ):
             e.ignore()
             return
-        # Mixedの次も先頭のNoneになるため、Cubeからの逆方向とともに防ぐ
-        if self.currentIndex() != 0 or e.angleDelta().y() >= 0:
-            e.accept()
+        e.accept()
+        current = self.currentIndex()
+        delta = e.angleDelta().y()
+        if current < 0 or not delta or self.search_edit.isVisible():
             return
-        super().wheelEvent(e)
+        # 無効な候補を飛ばした先でも、先頭のNoneへは移動させない
+        step = 1 if delta < 0 else -1
+        index = current + step
+        while 0 < index < self.count():
+            if self.is_selectable(index):
+                self.setCurrentIndex(index)
+                self.activated.emit(index)
+                return
+            index += step
+
+    def is_selectable(self, index: int) -> bool:
+        """表示更新後も指定の候補を確定できるか確認する。"""
+        return self.isEnabled() and bool(
+            self.model().index(index, 0).flags() & qt.Qt.ItemFlag.ItemIsEnabled
+        )
 
     def clear_selection(self, reason: str = "") -> None:
         """編集対象がない場合や照会できない場合は空欄にする。"""
@@ -140,31 +157,25 @@ class ShapeComboBox(qt.QComboBox):
         self.setPlaceholderText(label if current < 0 else "")
         self.setCurrentIndex(current)
 
-        # 未対応の形状名や混在表示を残し、候補からの置換・削除を止める
-        model = cast(qt.QStandardItemModel, self.model())
-        if reason := main_edit_error(states):
-            for index in range(len(_SHAPES)):
-                model.item(index).setEnabled(False)
-            self.setEnabled(False)
-            self.setToolTip(reason)
-            return
-
         # 混在時は、作成と削除の片方だけを実行できる場合がある
+        previews = query.preview_shapes(*names)
+        model = cast(qt.QStandardItemModel, self.model())
         enabled = False
         reasons: list[str] = []
         for index, shape in enumerate(_SHAPES):
             item = model.item(index)
-            if index == current:
+            # 同じ形状の再指定は変更なし。枠だけの親では表示がNoneでも削除不可
+            if index == current and shape is not None:
                 item.setEnabled(True)
                 continue
-            preview = query.preview_shape(*names, shape_type=shape)
+            preview = previews[shape]
             item.setEnabled(preview.can_apply)
             enabled |= preview.would_change
             reasons.extend(preview_reasons(str(shape), preview))
         self.setEnabled(enabled)
         self.setToolTip("\n".join(reasons) or _HELP)
 
-    def shape_at(self, index: int) -> str | None:
+    def shape_at(self, index: int) -> ShapeName | None:
         """確定した候補をEditorに渡す形状名へ変換する。"""
         if not 0 <= index < len(_SHAPES):
             raise ValueError("形状を選択してください")

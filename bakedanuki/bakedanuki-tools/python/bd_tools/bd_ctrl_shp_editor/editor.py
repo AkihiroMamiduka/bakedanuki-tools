@@ -97,6 +97,12 @@ class ControllerQuery:
             shape_type=shape_type, deformable=deformable
         )
 
+    def preview_shapes(
+        self, *names: str
+    ) -> dict[ctrl_shp.ShapeName | None, ctrl_shp.ShapePreview]:
+        """表示用の親と直接接続を共有し、削除・作成・置換の全候補を調べる。"""
+        return self._shapes(names).preview_shapes()
+
     def preview_deformable(
         self,
         *names: str,
