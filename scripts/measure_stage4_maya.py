@@ -54,8 +54,15 @@ def _launch() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--stage5",
-        choices=("reference", "full", "connections", "frame"),
-        help="通常版の選択、変形と一括置換、接続照会、Maya本体のFキーを検証する",
+        choices=(
+            "reference",
+            "full",
+            "connections",
+            "frame",
+            "cube",
+            "cube-detail",
+        ),
+        help="通常版の選択と内訳、変形と一括置換、接続照会、Maya本体のFキーを検証する",
     )
     mode.add_argument(
         "--scene-idle",
@@ -502,6 +509,26 @@ def _run(settings, result, meter):
 
     if settings.get("stage5"):
         conditions.pop("channel_attribute")
+        if settings["stage5"] in ("cube", "cube-detail"):
+            # 初回を別に残し、内訳の計測時だけ選択通知の登録前から観測する
+            detail = settings["stage5"] == "cube-detail"
+            meter = Recorder(_flush, 15, split_selection=detail, warmup=0)
+            conditions.update(
+                scenario="5-16-3",
+                mode=settings["stage5"],
+                warmup=1,
+                samples=meter.samples,
+            )
+            with meter.profile(editor=True) if detail else nullcontext():
+                _run_editor(settings, result, meter, nodes)
+            if detail:
+                from _stage5_editor import measure_cube_checks
+
+                # UIの計測を終えた同じシーンで、操作候補の判定だけを調べる
+                checks = Recorder(lambda: None, meter.samples, warmup=0)
+                measure_cube_checks(nodes[: max(COUNTS)], checks)
+                result["cube_checks"] = checks.report()
+            return
         scenario = "5-16-2" if settings["stage5"] == "connections" else "5-15"
         conditions.update(
             scenario=scenario, mode=settings["stage5"], warmup=1, samples=3

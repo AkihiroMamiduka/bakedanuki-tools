@@ -10,6 +10,16 @@ from maya import cmds
 
 from scripts._stage4_profile import Recorder
 from scripts._stage4_query import exercise_query
+from scripts._stage5_editor import exercise_cube_selection, measure_cube_checks
+
+
+def _flush() -> None:
+    """選択通知に伴う属性行の更新と遅延削除を処理する。"""
+    from bd_util.ui import qt
+
+    for _ in range(3):
+        qt.QApplication.processEvents()
+        qt.QApplication.sendPostedEvents(None, qt.QEvent.Type.DeferredDelete)
 
 
 def test_editor_query_profile() -> None:
@@ -17,19 +27,11 @@ def test_editor_query_profile() -> None:
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
     from bd_util.ui import qt
 
-    def flush() -> None:
-        """選択通知に伴う属性行の更新と遅延削除を処理する。"""
-        for _ in range(3):
-            qt.QApplication.processEvents()
-            qt.QApplication.sendPostedEvents(
-                None, qt.QEvent.Type.DeferredDelete
-            )
-
     scene = cast(Callable[..., str], cmds.file)
     scene(new=True, force=True)
     panel = CtrlShpEditorWindow()
     # 連続する2試行で、元の選択へ戻す操作が混ざらないことも確かめる
-    meter = Recorder(flush, samples=2)
+    meter = Recorder(_flush, samples=2)
     try:
         qt.QWidget.setVisible(panel, True)
         panel.dock_attached.emit()
@@ -39,13 +41,13 @@ def test_editor_query_profile() -> None:
         panel.editor.add_controllers(*nodes)
         panel.editor.set_shape(*nodes, shape_type="Cube")
         panel.refresh()
-        flush()
+        _flush()
         with meter.profile(editor=True, query=True):
-            selection = exercise_query(panel, nodes, meter, flush)
+            selection = exercise_query(panel, nodes, meter, _flush)
     finally:
         panel.dock_closed.emit()
         panel.deleteLater()
-        flush()
+        _flush()
         scene(new=True, force=True)
 
     # 選択が重なる件数にかかわらず、表示と削除候補の判定で照会を共有する
@@ -85,6 +87,60 @@ def test_editor_query_profile() -> None:
         }
         for label, calls in expected.items():
             assert parts[label]["calls"] == [calls, calls], (name, label)
+
+
+def test_cube_selection_profile() -> None:
+    """通常版の初回と反復を分け、選択通知と遅延更新の照会回数を確認する。"""
+    from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
+    from bd_util.maya.ctrl_shp import ShapeQuery
+    from bd_util.ui import qt
+
+    scene = cast(Callable[..., str], cmds.file)
+    scene(new=True, force=True)
+    original = ShapeQuery.preview_shape
+    meter = Recorder(_flush, samples=2, warmup=0, split_selection=True)
+    checks = Recorder(lambda: None, samples=2, warmup=0)
+    nodes = [f"sample{i:04d}" for i in range(4)]
+    try:
+        # Window生成時に登録される選択通知から計測する
+        with meter.profile(editor=True):
+            panel = CtrlShpEditorWindow()
+            try:
+                qt.QWidget.setVisible(panel, True)
+                panel.dock_attached.emit()
+                for name in nodes:
+                    cmds.createNode("transform", name=name, skipSelect=True)
+                panel.editor.add_controllers(*nodes)
+                panel.editor.set_shape(*nodes, shape_type="Cube")
+                panel.refresh()
+                _flush()
+                exercise_cube_selection(panel, nodes, meter, _flush, (1, 3))
+            finally:
+                panel.dock_closed.emit()
+                panel.deleteLater()
+                _flush()
+        measure_cube_checks(nodes[:3], checks)
+    finally:
+        scene(new=True, force=True)
+    assert ShapeQuery.preview_shape is original
+
+    # 代表の交替ごとに1回照会し、形状の46行だけを接続する
+    timings = meter.report()
+    operations = checks.report()
+    for prefix, repeats in (("first_", 1), ("", 2)):
+        for count in (1, 3):
+            record = timings[f"{prefix}normal_{count}"]
+            parts = cast(dict[str, dict[str, list[int]]], record["parts"])
+            for key, calls in (
+                ("select.CtrlShpEditorWindow._maya_selected", 1),
+                ("events.ShapeQuery.__init__", 1),
+                ("events.ShapeQuery.preview_shape", 1),
+                ("events.ShapeAttributes._bind_row", 46),
+            ):
+                assert parts[key]["calls"] == [calls] * repeats
+        for key in ("preview", "protect", "connections"):
+            values = cast(list[float], operations[prefix + key]["ms"])
+            assert len(values) == repeats
 
 
 def test_editor_query_profile_restores_methods_on_error() -> None:

@@ -200,6 +200,12 @@ class Recorder:
                             wrapped = staticmethod(wrapped)
                     stack.enter_context(patch.object(owner, name, wrapped))
 
+            if editor and self._split_selection:
+                # 通常版の比較ではシェイプごとの呼び出しに計測負荷を加えない
+                _watch_cube_selection(watch)
+                yield
+                return
+
             watch(MayaAttributeRow, "set_binding", "can_reuse_binding")
             # 4-9-3以降は再利用の判定と接続をまとめた入口も計測する
             if hasattr(MayaAttributeRow, "try_set_binding"):
@@ -298,6 +304,29 @@ class Recorder:
                 events = self._wrap("events", self._flush)
                 stack.enter_context(patch.object(self, "_flush", events))
             yield
+
+
+def _watch_cube_selection(watch: Callable[..., None]) -> None:
+    """第4・第5段階に共通する選択更新を、処理のまとまりごとに測る。"""
+    from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, editor
+    from bd_tools.bd_ctrl_shp_editor._shape_attributes import ShapeAttributes
+    from bd_tools.bd_ctrl_shp_editor._shape_combo import ShapeComboBox
+    from bd_tools.bd_ctrl_shp_editor.controller_tree import ControllerTree
+    from bd_util.maya.ctrl_shp.operation import ShapeQuery
+
+    watch(
+        CtrlShpEditorWindow,
+        "_maya_selected",
+        "_scene_selection",
+        "_refresh_tree",
+        "_sync_targets",
+    )
+    watch(editor, "inspect_node_selection")
+    watch(ControllerTree, "_apply_selection")
+    watch(editor.ControllerQuery, "shape_summaries")
+    watch(ShapeQuery, "__init__", "preview_shape")
+    watch(ShapeComboBox, "sync")
+    watch(ShapeAttributes, "sync", "_bind_row")
 
 
 def _watch_drag(watch: Callable[..., None]) -> None:

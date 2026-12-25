@@ -3,26 +3,107 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from functools import partial
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
+if TYPE_CHECKING:
+    from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
+    from scripts._stage4_profile import Recorder
 
-def _select(window, nodes, meter, flush, counts, label):
+
+def _select(window, nodes, meter, flush, counts, label, *, keep_first=False):
     """選択の先頭と末尾を1件ずつ入れ替え、常に代表の異なる選択を作る。"""
     from maya import cmds
+    from maya.api import OpenMaya as om
 
     for count in counts:
         cmds.select(nodes[1 : count + 1], replace=True)
         flush()
-        for trial in meter.trials:
+        trials = len(meter.trials) + int(keep_first)
+        for trial in range(trials):
             offset = trial % 2
             target = nodes[offset : offset + count]
+            prefix = "first_" if keep_first and trial == 0 else ""
             meter.step(
-                f"{label}_{count}",
+                f"{prefix}{label}_{count}",
                 partial(cmds.select, target, replace=True),
             )
             assert window.selected_controllers() == tuple(target)
+            if keep_first:
+                # 通常版の反復では毎回、選択順と代表の本体まで照合する
+                shape = window.shape_attributes
+                assert shape.controller_names == tuple(target)
+                body = om.MFnDependencyNode(shape.representative.object())
+                assert body.name() == target[-1] + "BDMainShape"
+                assert body.typeName == "bdCtrlShp_Cube"
+
+
+def exercise_cube_selection(
+    window: CtrlShpEditorWindow,
+    nodes: Sequence[str],
+    meter: Recorder,
+    flush: Callable[[], None],
+    counts: Sequence[int],
+) -> int:
+    """通常版だけを選択し、各件数の初回と反復を分けて記録する。"""
+    assert window.tabs.currentIndex() == 0
+    assert all(
+        g.is_expanded() for g in window.shape_attributes.groups.values()
+    )
+    _select(window, nodes, meter, flush, counts, "normal", keep_first=True)
+    assert window.shape_combo.currentText() == "Cube"
+    rows = window.shape_attributes.rows.values()
+    visible = sum(row.isVisible() for row in rows)
+    assert visible == 46
+    return visible
+
+
+def measure_cube_checks(nodes: Sequence[str], meter: Recorder) -> None:
+    """未接続の通常版で、削除可否に関わる各処理を独立して反復する。"""
+    from bd_util.maya.ctrl_shp import operation
+    from maya.api import OpenMaya as om
+
+    summaries = operation.ShapeQuery(*nodes).summaries
+    assert len(summaries) == len(nodes)
+    assert all(
+        len(s.main_shapes) == 1 and not s.focus_bounding_boxes
+        for s in summaries
+    )
+    shapes = tuple(s.main_shapes[0].m_obj for s in summaries)
+    functions = tuple(om.MFnDagNode(obj) for obj in shapes)
+    owners = {om.MObjectHandle(obj): i for i, obj in enumerate(shapes)}
+
+    def protect():
+        """第5段階で追加した親ごとの追加属性保護だけを測る。"""
+        return any(operation._protection_reason((fn,)) for fn in functions)
+
+    def connections():
+        """第4段階の直接取得、第5段階の退避、表示用の照会を区別する。"""
+        if hasattr(operation, "ConnectionQuery"):
+            return tuple(operation.ConnectionQuery().for_shapes(owners))
+        if hasattr(operation, "shape_connections"):
+            return operation.shape_connections(shapes)
+        return any(fn.getConnections() for fn in functions)
+
+    # 表示更新をまたいだ再利用を避け、各回で親直下の照会を計測前に済ませる
+    for trial in range(meter.samples + 1):
+        prefix = "" if trial else "first_"
+        query = operation.ShapeQuery(*nodes)
+        preview = meter.step(
+            prefix + "preview", partial(query.preview_shape, shape_type=None)
+        )
+        assert len(preview.changes) == len(nodes)
+        assert all(
+            c.action == "delete" and c.reason is None for c in preview.changes
+        )
+        if hasattr(operation, "_protection_reason"):
+            protected = meter.step(prefix + "protect", protect)
+            assert not protected
+        connected = meter.step(prefix + "connections", connections)
+        assert not connected
 
 
 def _bindings(window):
@@ -169,6 +250,11 @@ def exercise_stage5(window, nodes, meter, flush, result):
     conditions = result["conditions"]
     counts = conditions["selection"]["counts"]
     audit = result["inspection"] = {}
+    if conditions["mode"] in ("cube", "cube-detail"):
+        audit["visible_rows"] = exercise_cube_selection(
+            window, nodes, meter, flush, counts
+        )
+        return
     _select(window, nodes, meter, flush, counts, "normal")
     if conditions["mode"] == "reference":
         return
