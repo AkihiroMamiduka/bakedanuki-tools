@@ -123,8 +123,10 @@ class Recorder:
         self._records.setdefault(name, []).append(reading)
         return value
 
-    def report(self, *, partial: bool = False) -> dict[str, dict[str, object]]:
-        """試行数を確認して集計し、中断理由の調査時だけ途中の記録を許す。"""
+    def report(
+        self, *, partial: bool = False, keep_first: bool = False
+    ) -> dict[str, dict[str, object]]:
+        """中断時以外は試行数を確認し、指定時は反復から除いた初回も残す。"""
         result = {}
         for name, records in self._records.items():
             first = name == "show" or name.startswith("first_")
@@ -132,6 +134,8 @@ class Recorder:
             if not partial and len(records) != expected:
                 raise ValueError(f"{name} の計測回数が不正です")
             result[name] = _summary(records[-self.samples :], self._observed)
+            if keep_first and len(records) > self.samples:
+                result[name]["first_ms"] = round(records[0].elapsed / 1e6, 3)
         self._records.clear()
         return result
 

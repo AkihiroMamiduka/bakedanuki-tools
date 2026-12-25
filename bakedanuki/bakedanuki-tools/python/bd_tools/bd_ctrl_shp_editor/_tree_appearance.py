@@ -126,7 +126,7 @@ class TreeAppearance(qt.QObject):
     ) -> None:
         """属性通知の中ではMayaの値を読まず、操作完了後に対象行だけを更新する。"""
         super().__init__(owner)
-        self._header = owner.header()
+        self._tree = owner
         self._apply = apply
         self._callbacks = MayaCallbackRegistry(self)
         self._targets: dict[object, _Target] = {}
@@ -140,18 +140,21 @@ class TreeAppearance(qt.QObject):
     @contextmanager
     def _batch_labels(self, count: int) -> Generator[None, None, None]:
         """複数の形状名を変える間だけ、行ごとの列幅の再計算を止める。"""
-        mode = qt.QHeaderView.ResizeMode
-        if (
-            count < 2
-            or self._header.sectionResizeMode(1) != mode.ResizeToContents
-        ):
+        if count < 2:
             yield
             return
-        self._header.setSectionResizeMode(1, mode.Fixed)
+
+        # ドック表示後に初期のヘッダーが無効になるため、更新ごとに取得する
+        header = self._tree.header()
+        mode = qt.QHeaderView.ResizeMode
+        if header.sectionResizeMode(1) != mode.ResizeToContents:
+            yield
+            return
+        header.setSectionResizeMode(1, mode.Fixed)
         try:
             yield
         finally:
-            self._header.setSectionResizeMode(1, mode.ResizeToContents)
+            header.setSectionResizeMode(1, mode.ResizeToContents)
 
     def sync(
         self,

@@ -3,14 +3,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from typing import cast
 
 import pytest
 from maya import cmds
 
 from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, Editor, Group
-from bd_util.maya.ctrl_shp import ControllerSettings
+from bd_util.maya.ctrl_shp import ControllerSettings, _build
 from bd_util.ui import qt
 
 _scene = cast(Callable[..., str], cmds.file)
@@ -142,9 +143,9 @@ def _ui_edits(window: CtrlShpEditorWindow) -> Iterator[Callable[[], None]]:
     yield row.button.click
 
 
-def test_ui_matches_group_edits_and_history(rig: tuple[Editor, Group]) -> None:
-    """UIと単独のEditorで配線、設定、選択、各操作のUndo単位が揃う。"""
-    history = _api_history(*rig)
+@contextmanager
+def _window() -> Generator[CtrlShpEditorWindow, None, None]:
+    """2件の親を登録して選択し、試験後に選択監視とウィンドウを破棄する。"""
     window = CtrlShpEditorWindow()
     try:
         qt.QWidget.setVisible(window, True)
@@ -153,6 +154,17 @@ def test_ui_matches_group_edits_and_history(rig: tuple[Editor, Group]) -> None:
         window.refresh()
         cmds.select(*_PARENTS, replace=True)
         _events()
+        yield window
+    finally:
+        window.dock_closed.emit()
+        window.deleteLater()
+        _events()
+
+
+def test_ui_matches_group_edits_and_history(rig: tuple[Editor, Group]) -> None:
+    """UIと単独のEditorで配線、設定、選択、各操作のUndo単位が揃う。"""
+    history = _api_history(*rig)
+    with _window() as window:
         assert _capture(window.editor) == history[0]
         cmds.flushUndo()
 
@@ -172,10 +184,59 @@ def test_ui_matches_group_edits_and_history(rig: tuple[Editor, Group]) -> None:
             _events()
             assert _capture(window.editor) == expected
         assert cmds.undoInfo(query=True, redoQueueEmpty=True)
-    finally:
-        window.dock_closed.emit()
-        window.deleteLater()
+
+
+def test_restore_retry_after_reconnection_failure(
+    rig: tuple[Editor, Group], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """再接続後に失敗しても選択と退避情報を維持し、再試行だけが履歴に残る。"""
+    editor, group = rig
+    editor.set_deformable(group, role="focus", deformable=True)
+    editor.fit_focus(group)
+    editor.copy_deformation_to_focus(group)
+    before = _capture(editor)
+    with _window() as window:
+        cmds.flushUndo()
+        _choose(window.shape_combo, 0)
         _events()
+        empty = _capture(window.editor)
+        for pair in empty.values():
+            assert pair.main is None and pair.focus is None
+
+        # 実際に本体とフォーカスの配線を戻した直後に、一度だけ失敗させる
+        restored: list[_State] = []
+        reconnect = cast(Callable[..., object], _build.reconnect_shapes)
+
+        def fail(*args: object, **kwargs: object) -> None:
+            """再接続後の実体を記録し、コマンドの巻き戻しを発生させる。"""
+            reconnect(*args, **kwargs)
+            restored.append(_capture(window.editor))
+            raise RuntimeError("再接続後の復元失敗テスト")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(_build, "reconnect_shapes", fail)
+            _choose(window.shape_combo, 1)
+            _events()
+        assert restored == [before]
+        assert window.selected_controllers() == _PARENTS
+        assert window.shape_combo.currentText() == "None"
+        assert _capture(window.editor) == empty
+
+        # 選択をやり直さずに再試行し、削除と再作成の2操作だけを往復する
+        _choose(window.shape_combo, 1)
+        _events()
+        assert window.shape_combo.currentText() == "Cube"
+        assert _capture(window.editor) == before
+        for action in (cmds.undo, cmds.redo):
+            for expected in (empty, before):
+                action()
+                _events()
+                assert window.selected_controllers() == _PARENTS
+                assert _capture(window.editor) == expected
+            if action is cmds.undo:
+                assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+            else:
+                assert cmds.undoInfo(query=True, redoQueueEmpty=True)
 
 
 def test_connected_extra_attribute_keeps_shared_wiring(

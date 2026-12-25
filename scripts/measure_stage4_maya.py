@@ -799,7 +799,10 @@ def _run_editor(settings, result, meter, nodes, *, prepare=None):
         tool.dispose()
     _flush()
     assert panel.is_disposed
-    result["bdCtrlShpEditor"] = meter.report()
+    # 総合比較では、反復3回の前に行った同じ操作の初回も比較する
+    result["bdCtrlShpEditor"] = meter.report(
+        keep_first=settings.get("stage5") == "full"
+    )
 
 
 def _start(*, standalone: bool = False) -> None:

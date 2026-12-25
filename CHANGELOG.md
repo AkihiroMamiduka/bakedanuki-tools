@@ -388,6 +388,9 @@
 
 ### Fixed
 
+- `bdCtrlShpEditor` をドックに表示した後、複数行の登録や一括置換でツリーの更新が
+  止まる場合がありました。形状列の幅を調整するときに現在のヘッダーを取得するように
+  修正しました。既存のシーンや個人設定の移行は不要です。
 - `bdChannelBox` の[数値の直接入力](bakedanuki/bakedanuki-tools/docs/bd_channel_box.md#数値の直接入力)で、
   Tabを押すと行の選択だけが移り、Enterで確定すると値欄からフォーカスが外れる問題を修正しました。
   Tab／Shift＋Tabは移動先の1行、Enterは元の選択範囲へ続けて入力できます。

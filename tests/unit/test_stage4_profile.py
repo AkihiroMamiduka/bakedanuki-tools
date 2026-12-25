@@ -39,6 +39,26 @@ def test_measurement_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     assert meter.report() == {}
 
 
+def test_first_sample_is_separate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """初回は反復の中央値に含めず、1度だけの表示では二重に記録しない。"""
+    times = iter((0, 1, 1, 101, 101, 103, 103, 106, 106, 107))
+    monkeypatch.setattr(
+        profile, "perf_counter_ns", lambda: next(times) * 1_000_000
+    )
+    meter = profile.Recorder(lambda: None, samples=3, warmup=1)
+    meter.step("show", lambda: None)
+    for _ in meter.trials:
+        meter.step("select", lambda: None)
+    assert meter.report(keep_first=True) == {
+        "show": {"ms": [1.0], "median_ms": 1.0},
+        "select": {
+            "first_ms": 100.0,
+            "ms": [2.0, 3.0, 1.0],
+            "median_ms": 2.0,
+        },
+    }
+
+
 def test_incomplete_series() -> None:
     """操作の例外を伝え、失敗した試行を正常なサンプルに含めない。"""
     meter = profile.Recorder(lambda: None, samples=1)

@@ -87,14 +87,24 @@ def test_tabs_follow_representative_and_restore_previous_tab(
     assert tabs.currentIndex() == index
 
 
+@pytest.mark.parametrize("replace_header", (False, True))
 def test_batch_replacement_resizes_shape_column_after_each_change(
-    window: CtrlShpEditorWindow,
+    window: CtrlShpEditorWindow, replace_header: bool
 ) -> None:
-    """複数行を書き換えた後も、形状列の幅と選択が置換・Undo・Redoに追従する。"""
+    """ヘッダーの交換有無にかかわらず、列幅と選択が置換・Undo・Redoに追従する。"""
     window.resize(900, 600)
     _select("arm", "hand")
     window.tabs.setCurrentIndex(3)
     tree = window.controller_tree
+    if replace_header:
+        # ドック表示後に初期のヘッダーが無効になる状況を再現する
+        tree.setHeader(qt.QHeaderView(qt.Qt.Orientation.Horizontal, tree))
+        tree.header().setStretchLastSection(False)
+        mode = qt.QHeaderView.ResizeMode
+        tree.header().setSectionResizeMode(0, mode.Stretch)
+        tree.header().setSectionResizeMode(1, mode.ResizeToContents)
+        tree.setHeaderHidden(True)
+        _events()
     header = tree.header()
     initial = header.sectionSize(1)
 
