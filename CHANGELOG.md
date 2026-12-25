@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の [`Editor.capture_settings()`](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-2-全形状の定義と設定の照会)
+  で、全32形状の通常版・変形版を照会できます。工程6-2対応の `bakedanuki-util` と一緒にPythonを更新してください。
+  取得した本体の型は `ctrl_shp.CubeSettings` から `ctrl_shp.MainSettings` に変更しました。
+  型を直接参照する場合は新しい型名に変更し、形状は `main.shape_type` で確認してください。
+  既存のシーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` で本体やフォーカスの「変形可能にする」をOFFにした際、
   [一時保持した変形入力](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-17-シェイプ置換時の警告条件の整理)の警告を省きます。
   復元できない接続の警告は残ります。工程5-17対応の `bakedanuki-util` と一緒に

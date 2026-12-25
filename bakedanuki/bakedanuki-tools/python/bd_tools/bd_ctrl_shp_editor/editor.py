@@ -28,7 +28,7 @@ from ._shape_memory import ShapeMemory
 __all__ = ["ControllerEntry", "ControllerQuery", "Editor", "Group"]
 
 _EDIT_DEFINITIONS: dict[ctrl_shp.ShapeRole, ctrl_shp.ShapeDefinition] = {
-    "main": ctrl_shp.shape_definition("Cube"),
+    "main": ctrl_shp.shape_definition(ctrl_shp.names.CUBE),
     "focus": ctrl_shp.FOCUS_DEFINITION,
 }
 _COMMON_ATTRIBUTES = {
@@ -549,9 +549,10 @@ class Editor:
     ) -> dict[str, ctrl_shp.ControllerSettings]:
         """現在の本体とフォーカスの設定を登録短名ごとに取得する。
 
-        重複と欠損を除き、未作成の役割は `None` にする。未使用の変形タイプの
-        直接接続も含む。退避した設定や手動切断した候補は含めない。
-        対応していない本体や同じ役割の重複はエラーにする。
+        本体は全32形状の両版から `MainSettings` を取得する。登録の重複と
+        欠損を除き、未作成の役割は `None`、同じ役割の重複はエラーにする。
+        未使用の変形タイプの直接接続も含む。退避した設定や手動切断した
+        候補は含めない。
         """
         nodes = tuple(self._target_nodes(items))
         return {

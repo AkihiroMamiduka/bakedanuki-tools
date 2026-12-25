@@ -1142,7 +1142,7 @@ if isinstance(cube, bdu.node_types.BdCtrlShpCube):
 enumの項目を確認できます。
 
 `get_values(cube, *names)`は本体と末端属性のロングネームを受け取り、最初の指定順で
-重複を除いた現在値の辞書を返します。属性名を省略すると`CubeSettings`と同じ順で全77項目を
+重複を除いた現在値の辞書を返します。属性名を省略すると通常版Cubeの`MainSettings.values`と同じ順で全77項目を
 取得します。距離はcm、角度は度です。照会でシーン、選択、Undo履歴は変わりません。
 
 **工程4-1-2（実装済み）**　Cubeを持つ親を可変長引数で指定します。工程5-6から両版が対象です。
@@ -2977,6 +2977,35 @@ ColorCube、ColorCornerCube、ColorCrossLine3Axis、ColorSphereの変形版はSc
 形状タブのScale区画がないColorSphereでも、変形版は `deformScale` を接続できます。
 軸カラーを経由した置換とフォーカスへのコピーは[検証計画](testing.md#第6段階-形状の拡充の検証計画)に含めます。
 
+### 工程6-2 全形状の定義と設定の照会
+
+`ctrl_shp.names` から形状名の定数をドット補完で選べます。`ctrl_shp.ShapeName` は
+本体32形状の名前を列挙する `Literal` 型です。通常版と変形版で名前を共有します。
+文字列による指定も引き続き使えます。
+
+```python
+from bd_util.maya import ctrl_shp
+
+shape: ctrl_shp.ShapeName = ctrl_shp.names.COLOR_CORNER_CUBE
+for group in ctrl_shp.attribute_groups(shape, deformable=True):
+    print(group.name, [attr.name for attr in group.attributes])
+```
+
+登録済みの親にある本体は、全32形状の通常版・変形版とも `Editor.capture_settings()` で
+照会できます。`main` は形状名を持つ `ctrl_shp.MainSettings`、`focus` は従来どおり
+`ctrl_shp.FocusSettings` です。各シェイプがなければその役割は `None` になります。
+
+```python
+for name, item in editor.capture_settings("L_arm_ctrl", "R_arm_ctrl").items():
+    if item.main is not None:
+        print(name, item.main.shape_type, item.main.deformable)
+        print(dict(item.main.values))
+```
+
+この段階でEditorから作成・置換・属性編集できる本体は引き続きCubeです。
+`editor.set_shape("L_arm_ctrl", shape_type=ctrl_shp.names.CUBE)` で作成できます。
+一時保持した本体設定も `MainSettings` で扱い、シーンや個人設定の保存形式は変わりません。
+
 ### 形状タイプとアイコン一覧
 
 「形状」「描画」「カラー」「変形」「フォーカス」の5タブと、右側の幅340論理pxを維持します。
@@ -3019,9 +3048,8 @@ ComboBoxとアイコンは種類ごとに同じ順に並べます。以下は分
 
 ### 形状を変更するときの操作
 
-以下は第6段階の予定APIです。既存の文字列指定を維持し、IDEで補完できる
-`ctrl_shp.names` の定数と型注釈用の `ctrl_shp.ShapeName` を加えます。
-登録済みの親を指定する例です。
+以下は第6段階で各形状の作成・置換に対応した後の使用例です。
+[工程6-2の形状名定数](#工程6-2-全形状の定義と設定の照会)または文字列で形状を指定します。
 
 ```python
 from bd_util.maya import ctrl_shp

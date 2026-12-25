@@ -499,7 +499,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   通常版Cubeの形状・描画・カラーを対象に、[共通操作とUIの分担](architecture.md#第4段階の属性編集の分担)に
   沿って進める。各工程で[単独実行と操作感を検証する](testing.md#第4段階の検証計画)。
   - [x] **4-1-1. [属性とグループの定義・取得](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
-    `attribute_groups()`と`attribute_definition()`で`CubeSettings`と共有する77項目の定義を照会。
+    `attribute_groups()`と`attribute_definition()`で通常版Cubeの設定と共有する77項目の定義を照会。
     `get_values()`で通常版Cubeの本体から指定した属性または全項目の現在値を取得できる。
   - [x] **4-1-2. [一括編集と初期化](bd_ctrl_shp_editor.md#工程4-1-pythonからの属性編集)（util）**
     `attribute_editability()`で編集可否を確認。`set_values()`、`add_values()`、`reset_values()`で
@@ -624,7 +624,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   [共通処理とEditorの分担](architecture.md#第6段階の分担)に沿って、まずCubeとCircleの往復を確認する。
   [検証計画](testing.md#第6段階-形状の拡充の検証計画)に従い、全32形状の通常版・変形版へ広げる。
   - [x] **6-1（util）**　[全32形状の属性構成と互換性](bd_ctrl_shp_editor.md#工程6-1-全32形状の属性構成と互換性)を調査。Maya 3世代で両版を照合し、10通りの区画構成と軸カラーの変形入力の違いを整理した。
-  - [ ] **6-2（util）**　形状定義・属性定義・設定情報の共通化と、形状名定数・Literalの整備
+  - [x] **6-2（util）**　[全形状の定義と設定の照会](bd_ctrl_shp_editor.md#工程6-2-全形状の定義と設定の照会)に対応。形状名定数と `ShapeName` を公開し、本体の設定を `MainSettings` に共通化した。
   - [ ] **6-3（util）**　CubeとCircle間の作成・置換・削除
   - [ ] **6-4（tools・util）**　異なる形状間の設定の引き継ぎと一時保持
   - [ ] **6-5（tools・util）**　異なる形状の属性照会・一括編集

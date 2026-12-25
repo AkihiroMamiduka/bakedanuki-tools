@@ -31,7 +31,7 @@ class _DeletedCube:
     """None で消えた本体と、その時点で有効だったフォーカスを一組にする。"""
 
     original: om.MObjectHandle
-    cube: ctrl_shp.CubeSettings
+    cube: ctrl_shp.MainSettings
     dormant: ctrl_shp.DeformationSettings | None
     focus: _DeletedFocus | None
 
@@ -68,7 +68,7 @@ class _Pending:
     original: om.MObjectHandle | None = None
     deformation: ctrl_shp.DeformationSettings | None = None
     name: str = ""
-    cube: ctrl_shp.CubeSettings | None = None
+    cube: ctrl_shp.MainSettings | None = None
     focus: _DeletedFocus | None = None
 
 
@@ -250,7 +250,7 @@ class ShapeMemory:
             original = om.MObjectHandle(main.m_obj)
             cubes[parent] = _DeletedCube(
                 original,
-                ctrl_shp.capture_cube_settings(main),
+                ctrl_shp.capture_main_settings(main),
                 self._dormant.get((parent, original)),
                 saved,
             )
@@ -336,7 +336,7 @@ class ShapeMemory:
         deformable: bool | None,
     ) -> None:
         """置換時は現行の静的な値を優先し、再作成時だけ削除時の値を渡す。"""
-        cubes: dict[str, ctrl_shp.CubeSettings] = {}
+        cubes: dict[str, ctrl_shp.MainSettings] = {}
         boxes: dict[str, ctrl_shp.FocusSettings] = {}
         retained: dict[om.MObjectHandle, ctrl_shp.DeformationSettings] = {}
         for item in pending:
@@ -360,8 +360,11 @@ class ShapeMemory:
                         item.name, (), item.deformation
                     )
                 else:
-                    cubes[item.path] = ctrl_shp.CubeSettings(
-                        item.name, (), item.deformation
+                    cubes[item.path] = ctrl_shp.MainSettings(
+                        item.name,
+                        (),
+                        item.deformation,
+                        shape_type=ctrl_shp.names.CUBE,
                     )
         if role is None:
             paired = {
@@ -373,7 +376,7 @@ class ShapeMemory:
                 *targets,
                 shape_type=shape_type,
                 deformable=deformable,
-                cube_settings=cubes,
+                main_settings=cubes,
                 retained_inputs=retained,
                 focus_settings={
                     path: box.settings for path, box in paired.items()

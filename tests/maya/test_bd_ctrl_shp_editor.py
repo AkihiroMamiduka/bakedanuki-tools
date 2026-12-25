@@ -298,6 +298,27 @@ def test_editor_shape_states_follow_registered_targets() -> None:
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def test_editor_capture_settings_reads_existing_shapes() -> None:
+    """編集対象外の形状も登録名から個別の本体設定を取得できる。"""
+    cmds.loadPlugin("bdUtilNodes", quiet=True)
+    cmds.createNode("bdCtrlShp_Circle", parent="arm")
+    cmds.createNode("bdCtrlShp_DeformableColorSphere", parent="hand")
+    editor = Editor()
+    editor.add_controllers("arm", "hand")
+    cmds.flushUndo()
+
+    # 平面固有のオフセットと、変形タイプがない軸カラーの変形版を区別する
+    captured = editor.capture_settings("arm", "hand")
+    circle = captured["arm"].main
+    sphere = captured["hand"].main
+    assert circle is not None and circle.shape_type == ctrl_shp.names.CIRCLE
+    assert not circle.deformable and "offset2" in dict(circle.values)
+    assert sphere is not None
+    assert sphere.shape_type == ctrl_shp.names.COLOR_SPHERE
+    assert sphere.deformable and "offset2" not in dict(sphere.values)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_editor_shape_states_use_registered_namespace() -> None:
     """Mayaの現在の名前空間と相対名モードにかかわらず登録先を照会する。"""
     cmds.loadPlugin("bdUtilNodes", quiet=True)
@@ -620,7 +641,7 @@ def test_editor_warns_when_all_cubes_are_protected() -> None:
         preview = editor.preview_shape("arm", "hand", shape_type=None)
         assert not preview.errors and not preview.can_apply
         assert not preview.would_change and not warnings
-        with patch.object(ctrl_shp, "capture_cube_settings") as capture:
+        with patch.object(ctrl_shp, "capture_main_settings") as capture:
             editor.set_shape("arm", "hand", shape_type=None)
             capture.assert_not_called()
     finally:
@@ -644,10 +665,10 @@ def test_editor_keeps_saved_settings_for_protected_cube(
     editor.set_shape("arm", shape_type="Cube")
     _set_scalar(body + ".geoScaleX", 3.0)
     _set_scalar("handBDMainShape.geoScaleX", 4.0)
-    capture = ctrl_shp.capture_cube_settings
+    capture = ctrl_shp.capture_main_settings
     captured: list[str] = []
 
-    def capture_and_protect(shape: node_types.Shape) -> ctrl_shp.CubeSettings:
+    def capture_and_protect(shape: node_types.Shape) -> ctrl_shp.MainSettings:
         """事前確認後に追加属性が作られる状況も再現する。"""
         settings = capture(shape)
         captured.append(settings.name)
@@ -657,7 +678,7 @@ def test_editor_keeps_saved_settings_for_protected_cube(
 
     if not late:
         cmds.addAttr(body, longName="keepMe", attributeType="bool")
-    monkeypatch.setattr(ctrl_shp, "capture_cube_settings", capture_and_protect)
+    monkeypatch.setattr(ctrl_shp, "capture_main_settings", capture_and_protect)
     editor.set_shape("arm", "hand", shape_type=None)
     assert (body in captured) == late
     assert cmds.objExists(body + ".keepMe")
@@ -686,7 +707,7 @@ def test_editor_rejects_locked_focus_before_reading_cube_settings(
         """事前確認で止めるべき対象の属性にアクセスしたら失敗させる。"""
         pytest.fail(f"設定の取得が呼ばれました。{shape}")
 
-    monkeypatch.setattr(ctrl_shp, "capture_cube_settings", reject_capture)
+    monkeypatch.setattr(ctrl_shp, "capture_main_settings", reject_capture)
     with pytest.raises(ValueError, match="hand"):
         editor.set_shape("arm", "hand", shape_type=None)
     assert len(cmds.ls(type="bdCtrlShp_Cube")) == 2

@@ -76,7 +76,7 @@ assert_type(editor.controller_names(group, "arm"), tuple[str, ...])
 states = editor.shape_states("hand", group)
 assert_type(states, tuple[ctrl_shp.ShapeState, ...])
 assert_type(states[0].controller_name, str)
-assert_type(states[0].shape_type, str | None)
+assert_type(states[0].shape_type, ctrl_shp.ShapeName | None)
 assert_type(states[0].deformable, bool | None)
 assert_type(states[0].has_focus_bounding_box, bool)
 assert_type(states[0].focus_deformable, bool | None)
@@ -85,6 +85,10 @@ assert_type(
     editor.capture_settings(group, "arm"),
     dict[str, ctrl_shp.ControllerSettings],
 )
+main = editor.capture_settings("arm")["arm"].main
+assert_type(main, ctrl_shp.MainSettings | None)
+if main is not None:
+    assert_type(main.shape_type, ctrl_shp.ShapeName)
 assert_type(
     query.preview_shape("arm", shape_type="Cube", deformable=True),
     ctrl_shp.ShapePreview,
@@ -93,7 +97,10 @@ assert_type(
     editor.preview_shape(group, shape_type="Cube", deformable=False),
     ctrl_shp.ShapePreview,
 )
-assert_type(editor.set_shape(group, shape_type="Cube", deformable=True), None)
+assert_type(
+    editor.set_shape(group, shape_type=ctrl_shp.names.CUBE, deformable=True),
+    None,
+)
 assert_type(
     editor.preview_deformable("arm", group, role="focus", deformable=True),
     ctrl_shp.ShapePreview,

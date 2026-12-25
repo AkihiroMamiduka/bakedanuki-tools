@@ -584,7 +584,7 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 描画タブの[2グループ11項目](bd_ctrl_shp_editor.md#工程4-4-描画タブ)、
 カラータブの[1グループ7項目](bd_ctrl_shp_editor.md#工程4-5-カラータブ)で使います。
 
-- **`bd_util.maya.ctrl_shp`**　`CubeSettings`と編集で属性定義を共有します。
+- **`bd_util.maya.ctrl_shp`**　`MainSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
   型・単位・範囲・初期値・enum定義を取得します。`get_values()`は指定した本体の
   必要な属性だけを読み取ります。`attribute_editability()`で親と属性ごとの編集可否を調べ、
@@ -1087,8 +1087,9 @@ Editorは置換に成功した分だけを新しい実体に対応付けます�
 
 - **util**　`bd_util.maya.ctrl_shp` が形状名、通常版・変形版の対応、属性グループと
   互換性、作成・置換・削除、設定と接続の復元を担当します。変形前の境界の取得は
-  ネイティブコマンドも拡張します。形状名定数、`ShapeName`、アイコン画像とパスを
-  共通で提供し、EditorやQtの起動を必要としないPython APIを保ちます。
+  ネイティブコマンドも拡張します。[工程6-2](bd_ctrl_shp_editor.md#工程6-2-全形状の定義と設定の照会)で
+  形状名定数、`ShapeName`、全形状の属性定義と本体設定 `MainSettings` を提供しました。
+  アイコン画像とパスも今後util側で提供し、EditorやQtの起動を必要としないPython APIを保ちます。
 - **Editor**　親ごとに、置換先にない値と、互換性のないEnum項目の退避情報を管理します。
   自動的に補った値と明示的な編集を区別し、成功した変更のUndo／Redoに合わせて
   一時情報も戻します。スクリプトからも同じ編集インスタンスで繰り返し置換できます。
