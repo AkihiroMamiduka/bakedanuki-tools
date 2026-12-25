@@ -53,6 +53,11 @@ def _launch() -> int:
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
+        "--stage5",
+        choices=("reference", "full", "frame"),
+        help="通常版の選択、変形と一括置換の比較、またはMaya本体のFキーを検証する",
+    )
+    mode.add_argument(
         "--scene-idle",
         action="store_true",
         help="標準計測の前に新規シーンの遅延処理を済ませ、待ち時間を別に記録する",
@@ -114,6 +119,8 @@ def _launch() -> int:
         help="mayapyとoffscreenのQtで各処理の時間と回数を記録する",
     )
     options = parser.parse_args()
+    if options.stage5 == "frame" and options.standalone:
+        parser.error("フォーカス範囲の検証にはMaya本体が必要です")
     if options.selection_detail and not options.channel_selection:
         parser.error("--selection-detail には --channel-selection が必要です")
     if not options.editor_drag and (
@@ -183,6 +190,7 @@ def _launch() -> int:
         "selection_detail": options.selection_detail,
         "visibility": options.visibility,
         "tabs": options.tabs,
+        "stage5": options.stage5,
     }
     (output / "run.json").write_text(json.dumps(settings), encoding="utf-8")
     script = Path(__file__).resolve().as_posix()
@@ -222,7 +230,7 @@ def _launch() -> int:
             stderr=subprocess.STDOUT,
         )
         print(output, process.pid, flush=True)
-        deadline = time.monotonic() + 300
+        deadline = time.monotonic() + (900 if options.stage5 else 300)
         while (
             process.poll() is None
             and not path.exists()
@@ -421,6 +429,12 @@ def _run(settings, result, meter):
         ), module.__file__
     result["version"] = settings["version"]
     result["packages"] = settings["packages"]
+    if settings.get("stage5") == "frame":
+        from _stage5_editor import exercise_frame
+
+        exercise_frame(result, _flush)
+        return
+
     conditions = result["conditions"] = {
         "scenario": "4-9-7-1" if settings["visibility"] else "4-9-1",
         "version": settings["version"],
@@ -470,7 +484,7 @@ def _run(settings, result, meter):
         # 新規シーンのHumanIKなどのscriptJobをドラッグのUndo検査へ持ち越さない
         utils.processIdleEvents()
         conditions["scene_idle"] = "processIdleEvents"
-        if settings.get("scene_idle"):
+        if settings.get("scene_idle") or settings.get("stage5"):
             from _stage4_drag import drain_idle_events
 
             # HumanIKなどの遅延コマンドが残る環境では準備時間を分けて比較する
@@ -485,6 +499,14 @@ def _run(settings, result, meter):
     ]
     cmds.select(nodes[-1], replace=True)
     _flush()
+
+    if settings.get("stage5"):
+        conditions.pop("channel_attribute")
+        conditions.update(
+            scenario="5-15", mode=settings["stage5"], warmup=1, samples=3
+        )
+        _run_editor(settings, result, Recorder(_flush, 3, warmup=1), nodes)
+        return
 
     # 先行操作には標準計測の試行数を使い、ドラッグの集計に混ぜない
     editor_meter = meter
@@ -646,7 +668,11 @@ def _run_editor(settings, result, meter, nodes, *, prepare=None):
             for key, group in panel.shape_attributes.groups.items()
         },
     }
-    if settings["editor_drag"]:
+    if settings.get("stage5"):
+        from _stage5_editor import exercise_stage5
+
+        exercise_stage5(panel, nodes, meter, _flush, result)
+    elif settings["editor_drag"]:
         from _stage4_drag import exercise_drag_start
 
         if prepare is not None:
@@ -787,7 +813,12 @@ def _start(*, standalone: bool = False) -> None:
                 profile = meter.profile(editor=True, binding=True)
             elif detail and selection == "channel":
                 profile = meter.profile(editor=False)
-            elif standalone and not dedicated and not response:
+            elif (
+                standalone
+                and not dedicated
+                and not response
+                and not settings.get("stage5")
+            ):
                 profile = meter.profile(
                     editor=not settings["channel_only"],
                     tabs=bool(settings["tabs"]),
