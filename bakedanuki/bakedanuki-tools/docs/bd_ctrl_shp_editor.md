@@ -6,6 +6,8 @@
 
 Pythonの `Editor.set_shape()` で[CubeとCircleを往復](#工程6-4-異なる形状間の設定の引き継ぎと一時保持)すると、
 両形状の共通値と固有値を同じEditor内で引き継げます。画面の形状選択は現在Cubeと`None`です。
+[異なる形状の一括編集](#工程6-5-異なる形状の属性照会一括編集)はPythonから両形状の選択順に関係なく利用できます。
+画面では最後にCubeを選んだ場合に、選択中のCircleにも対応する属性の変更を反映します。
 
 通常版・変形版Cubeの[形状59項目](#工程4-3-形状タブの残り7区画)、
 [描画11項目](#工程4-4-描画タブ)、[カラー7項目](#工程4-5-カラータブ)の計77項目を編集できます。
@@ -284,7 +286,7 @@ editor.select_controllers(arm)
 | `fit_focus(*items, mode="shape")` | 各本体の[変形前の範囲](#変形前の範囲を取得する)を既存のフォーカスに反映。原点中心にも変換可能 |
 | `copy_deformation_to_focus(*items)` | 両方が変形版の親だけ、[本体の変形設定をフォーカスにコピー](#本体の変形設定をコピー) |
 | `deform_inputs(role="main")` | [変形入力の接続・切断・初期化・方式選択](#工程5-5-editorから変形を操作する)や[一括照会と変更](#工程5-10-変形入力の一括照会と変更)に使う `EditorDeformInputs` を取得 |
-| `get_values(*items, names=..., role="main")` | [登録短名ごとに現在値を取得](#工程4-1-3-editorからの照会と編集)。属性の省略時は本体77項目またはフォーカス9項目 |
+| `get_values(*items, names=..., role="main")` | [登録短名ごとに現在値を取得](#工程6-5-異なる形状の属性照会一括編集)。属性の省略時はCubeの77項目、Circleの67項目、またはフォーカスの9項目 |
 | `attribute_editability(*items, names=...)` | 各登録先の指定属性について編集可否と除外理由を取得 |
 | `set_values(*items, values=...)` | 指定値に揃える |
 | `add_values(*items, values=...)` | 各シェイプの現在値に加算 |
@@ -1209,7 +1211,7 @@ editor.reset_values(arm, names="geoScaleX", groups="Draw")
   Mayaの選択にかかわらず何も編集しません。別リグの名前や`Group`、未登録名を混ぜると、
   書き込み前に`ValueError`になります。
 - `get_values()`は`{"L_arm_ctrl": {"size": 1.0}, ...}`のように登録短名をキーにします。
-  `names`は文字列または名前の列で、省略時や空の列では本体の全77項目を読みます。
+  `names`は文字列または名前の列で、省略時や空の列では各本体の全静的属性を読みます。
   `role="focus"` では[フォーカスの9項目](#フォーカスの属性編集)です。
   いずれも通常版と変形版で同じ項目を扱います。変形タイプと接続は
   [`capture_settings()`](#工程5-5-editorから変形を操作する)で取得します。
@@ -2328,7 +2330,7 @@ Xが元から0.1でも、同じStepを入力し直して確定すれば他の行
 `bd_util.maya.ctrl_shp.capture_settings(*controllers)` で取得できます。親ごとに
 `main` と `focus` が分かれており、同名の軸やオフセット、変形タイプ、現在使っていない
 変形入力の配線も独立して参照できます。取得してもシーンやツリーの登録状態は変わりません。
-`Editor.get_values()` で両版のCubeの共通属性を、
+`Editor.get_values()` で両版のCubeとCircleの静的な属性を、
 [`Editor.get_values(..., role="focus")`](#フォーカスの属性編集)でフォーカスの共通属性を取得できます。
 
 工程5-2では、通常版Cubeの削除に[追加属性の保護](#削除前の確認と接続の保護)を導入しました。
@@ -3005,7 +3007,7 @@ for name, item in editor.capture_settings("L_arm_ctrl", "R_arm_ctrl").items():
         print(dict(item.main.values))
 ```
 
-この段階でEditorから作成・置換・属性編集できる本体は引き続きCubeです。
+工程6-2時点のEditorでは作成・置換・属性編集をCubeに限定しました。
 `editor.set_shape("L_arm_ctrl", shape_type=ctrl_shp.names.CUBE)` で作成できます。
 一時保持した本体設定も `MainSettings` で扱い、シーンや個人設定の保存形式は変わりません。
 
@@ -3055,7 +3057,52 @@ assert cmds.getAttr("armBDMainShape.offset2") == 5.0
   シーンにある設定だけです。
 - **画面の操作範囲**　形状選択欄の拡張は工程6-7です。Circleを含む選択では画面からの
   本体の置換・削除と版の切り替えを無効にし、理由をツールチップに表示します。
-  異なる形状をまとめた静的な属性の編集は工程6-5で扱います。
+  属性値の編集は[工程6-5](#工程6-5-異なる形状の属性照会一括編集)の対象です。
+
+### 工程6-5 異なる形状の属性照会・一括編集
+
+CubeとCircleの通常版・変形版を同じグループに入れたまま編集できます。
+次は作成済みの `arm` と `hand` に異なる形状を設定する例です。
+
+```python
+from bd_tools.bd_ctrl_shp_editor import Editor
+from bd_util.maya import ctrl_shp
+
+editor = Editor()
+group = editor.create_group("Arm")
+editor.add_controllers("arm", "hand", parent=group)
+editor.set_shape("arm", shape_type=ctrl_shp.names.CUBE)
+editor.set_shape("hand", shape_type=ctrl_shp.names.CIRCLE, deformable=True)
+
+result = editor.set_values(
+    group, values={"scale1P3": 0.75, "offset2P": 2.0, "offset2": 3.0}
+)
+print(editor.get_values(group, names=("scale1P3", "offset2P", "offset2")))
+# {"arm": {"scale1P3": 0.75, "offset2P": 2.0},
+#  "hand": {"scale1P3": 0.75, "offset2": 3.0}}
+editor.reset_values(group, groups="Offset")
+```
+
+| 操作 | Cube | Circle |
+| --- | --- | --- |
+| `get_values(group)` | 77項目 | 67項目 |
+| `scale1P3` の変更 | 複合属性の子を編集 | 同名の独立した属性を編集 |
+| `offset2P` の変更 | 変更 | 変更なし |
+| `offset2` の変更 | 変更なし | 変更 |
+| Offsetの見出しから初期化 | `offset2P`・`offset2N` を含む6項目 | `offset2` を含む5項目 |
+
+- **照会**　`names` を省略すると各形状の属性定義順に返します。指定時は、存在する項目だけを
+  最初の指定順で返します。該当項目のない親の値は `{}` です。`deformType` と変形接続は
+  `capture_settings()` で取得します。
+- **一括編集**　四則演算、正負の反転、加算・乗算ドラッグ、表示値への統一も各形状の定義を使います。
+  形状にない属性は `skipped` 内で `applies=False` となり、画面では警告しません。
+  同名の追加属性は変更しません。ロック、入力接続などの理由による除外は従来どおり通知します。
+  どの対応形状にも定義されていない属性名や区画名は `ValueError` で全体を中止します。
+- **初期化**　行のメニューでは指定した末端名だけが対象です。区画の見出しでは、代表にない属性も含めて
+  各形状の区画全体をその型の既定値に戻します。退避中の別形状の固有値は維持します。
+  変更分は親や形状の数にかかわらず1回のUndoで戻せます。
+- **画面で試すとき**　Circleを先に、最後にCubeを選びます。Cubeの属性行から両形状に
+  適用できます。Circleを代表にした属性行の表示は工程6-8で対応します。
 
 ### 形状タイプとアイコン一覧
 
@@ -3146,6 +3193,8 @@ Cubeにはこの項目がないため、利用可能な退避値または既定�
 シーン保存・JSON出力には含めません。Undo／Redoで戻した時点から編集をやり直せるようにします。
 
 ### 異なる形状の一括編集
+
+以下は全形状への展開後の仕様です。現在の操作範囲は[工程6-5](#工程6-5-異なる形状の属性照会一括編集)を参照してください。
 
 [選択末尾の代表](#工程4-2-属性行と複数選択)に合わせて属性行を表示します。
 形状タイプが `Mixed` でも代表に本体があれば編集でき、代表に本体がなければ属性欄は空です。

@@ -2763,6 +2763,51 @@ def test_shape_attributes_exclude_locked_plugs(
         om.MMessage.removeCallback(callback)
 
 
+def test_mixed_shape_scale_ignores_absent_leaf_but_warns_for_lock(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """親属性の異なる同名行を一括編集し、形状の違いとロックを区別する。"""
+    _select_cubes(window)
+    window.editor.set_shape("arm", shape_type="Circle", deformable=True)
+    _events()
+    assert not window.shape_combo.isEnabled()
+    panel = window.shape_attributes
+    assert panel.controller_names == ("arm", "hand")
+    _click_attribute(window, "scale1P2")
+    _click_attribute(window, "scale1P3", _CTRL)
+    field = panel.rows["scale1P2"].editor
+    assert isinstance(field, FloatValueStepSpinBox)
+    warnings: list[str] = []
+
+    def record(message: str, kind: int, _data: object) -> None:
+        """Editorが表示した警告だけを記録する。"""
+        if kind == om.MCommandMessage.kWarning and message.startswith(
+            "[bdCtrlShpEditor] "
+        ):
+            warnings.append(message)
+
+    callback = om.MCommandMessage.addCommandOutputCallback(record)
+    try:
+        field.spin_box.setValue(1.75)
+        _events()
+        assert not warnings
+        assert cmds.getAttr("armBDMainShape.scale1P3") == 1.75
+        assert cmds.getAttr("handBDMainShape.scale1P2") == 1.75
+        assert cmds.getAttr("handBDMainShape.scale1P3") == 1.75
+
+        # Circle に存在しない行は黙って除外し、ロックされた共通行だけを知らせる
+        cmds.setAttr("armBDMainShape.scale1P3", lock=True)
+        field.spin_box.setValue(2.25)
+        _events()
+        assert len(warnings) == 1
+        assert "arm.scale1P3" in warnings[0]
+        assert "arm.scale1P2" not in warnings[0]
+        assert cmds.getAttr("armBDMainShape.scale1P3") == 1.75
+        assert cmds.getAttr("handBDMainShape.scale1P3") == 2.25
+    finally:
+        om.MMessage.removeCallback(callback)
+
+
 def test_shape_attributes_reuse_and_dispose(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -2834,6 +2879,38 @@ def test_shape_group_reset_before_first_expansion(
     group.set_expanded(True)
     _events()
     assert _offset_editor(window).spin_box.value() == 3
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_mixed_shape_group_reset_includes_other_shapes_own_attributes(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """行の初期化は同名の末端だけ、見出しの初期化は各本体の区画全体に適用する。"""
+    _select_cubes(window)
+    window.editor.set_shape("arm", shape_type="Circle")
+    _set_scalar("armBDMainShape.offset2", 3.0)
+    _set_scalar("handBDMainShape.offset2P", 4.0)
+    _events()
+    panel = window.shape_attributes
+    menu = panel.create_row_menu("offset2P")
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    assert cmds.getAttr("armBDMainShape.offset2") == 3.0
+    assert cmds.getAttr("handBDMainShape.offset2P") == 0.5
+    cmds.undo()
+    _events()
+
+    # Cube の表示行に含まれない Circle 固有の offset2 も同じ履歴で戻す
+    menu = panel.groups["Offset"].create_context_menu()
+    cmds.flushUndo()
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    assert cmds.getAttr("armBDMainShape.offset2") == 0.0
+    assert cmds.getAttr("handBDMainShape.offset2P") == 0.5
+    cmds.undo()
+    _events()
+    assert cmds.getAttr("armBDMainShape.offset2") == 3.0
+    assert cmds.getAttr("handBDMainShape.offset2P") == 4.0
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
@@ -6488,11 +6565,13 @@ def test_color_arithmetic_rounds_each_index(
         assert cmds.getAttr("armBDMainShape.overrideRGBColors")
 
 
+@pytest.mark.parametrize("first_shape", ("Cube", "Circle"))
 def test_color_value_drag_uses_index_step_without_step_field(
-    window: CtrlShpEditorWindow,
+    window: CtrlShpEditorWindow, first_shape: str
 ) -> None:
     """Step欄のない色番号をホイールの刻み幅で動かし、各本体の端で止める。"""
     _select_cubes(window)
+    window.editor.set_shape("arm", shape_type=first_shape)
     window.editor.set_values("arm", values={"overrideColor": 30})
     window.editor.set_values("hand", values={"overrideColor": 3})
     _show_color_tab(window)
@@ -6515,9 +6594,11 @@ def test_color_value_drag_uses_index_step_without_step_field(
     assert cmds.getAttr("armBDMainShape.overrideColor") == 30 - 5 * step
     assert panel.colors.index_palette.current_index() == 0
     assert cmds.getAttr("handBDMainShape.overrideEnabled")
+    assert cmds.getAttr("armBDMainShape.overrideEnabled")
     cmds.undo()
     _events()
     assert not cmds.getAttr("handBDMainShape.overrideEnabled")
+    assert not cmds.getAttr("armBDMainShape.overrideEnabled")
     assert cmds.getAttr("armBDMainShape.overrideColor") == 30
     assert panel.colors.index_palette.current_index() == 3
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)

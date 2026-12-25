@@ -627,7 +627,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **6-2（util）**　[全形状の定義と設定の照会](bd_ctrl_shp_editor.md#工程6-2-全形状の定義と設定の照会)に対応。形状名定数と `ShapeName` を公開し、本体の設定を `MainSettings` に共通化した。
   - [x] **6-3（util）**　[CubeとCircleの形状間の置換](bd_ctrl_shp_editor.md#工程6-3-cubeとcircleの形状間の置換)と作成・削除に対応。
   - [x] **6-4（tools・util）**　[異なる形状間の設定の引き継ぎと一時保持](bd_ctrl_shp_editor.md#工程6-4-異なる形状間の設定の引き継ぎと一時保持)に対応。EditorのPython APIでCubeとCircleの直接置換、版の変更、`None` を経由した往復に対応。
-  - [ ] **6-5（tools・util）**　異なる形状の属性照会・一括編集
+  - [x] **6-5（tools・util）**　[異なる形状の属性照会・一括編集](bd_ctrl_shp_editor.md#工程6-5-異なる形状の属性照会一括編集)に対応。CubeとCircleをまとめて編集し、各形状の区画と既定値で初期化する。
   - [ ] **6-6（util・C++）**　全形状の変形前の範囲取得への対応
   - [ ] **6-7（tools・util）**　形状選択のComboBoxと変更可否判定の共通化・高速化
   - [ ] **6-8（tools）**　形状ごとの属性編集UIの切り替え

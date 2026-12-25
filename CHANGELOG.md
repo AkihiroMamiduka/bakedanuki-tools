@@ -9,6 +9,14 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の [属性照会・一括編集](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-5-異なる形状の属性照会一括編集)が
+  CubeとCircleの通常版・変形版に対応しました。画面ではCubeが代表のとき、選択中のCircleにも
+  互換属性の編集を反映します。従来どおりCubeだけに適用する場合は対象を絞ってください。
+  `Editor.get_values()` は属性名省略時の順序を両版とも各形状の定義順に統一しました。
+  順序を固定したい場合は `names` を指定してください。工程6-5対応の `bakedanuki-util` と一緒に
+  Pythonを更新し、旧コマンドをロード済みの場合は作業を保存してMayaを再起動してください。
+  シーンと個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の `Editor.set_shape()` で[CubeとCircleの固有値を一時保持](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-4-異なる形状間の設定の引き継ぎと一時保持)し、
   往復時は共通属性の最新値を優先します。Pythonからの置換・削除・版の切り替えは既存のCircleも対象です。
   Cubeだけを変更するスクリプトは `shape_states()` の `shape_type` で対象を絞ってください。

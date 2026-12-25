@@ -27,19 +27,6 @@ from ._shape_memory import ShapeMemory
 
 __all__ = ["ControllerEntry", "ControllerQuery", "Editor", "Group"]
 
-_EDIT_DEFINITIONS: dict[ctrl_shp.ShapeRole, ctrl_shp.ShapeDefinition] = {
-    "main": ctrl_shp.shape_definition(ctrl_shp.names.CUBE),
-    "focus": ctrl_shp.FOCUS_DEFINITION,
-}
-_COMMON_ATTRIBUTES = {
-    role: tuple(
-        attribute.name
-        for group in ctrl_shp.attribute_groups(definition.name)
-        for attribute in group.attributes
-    )
-    for role, definition in _EDIT_DEFINITIONS.items()
-}
-
 
 def _namespace_of(name: str) -> str:
     """ノードの絶対名から直接所属するネームスペースを取得する。"""
@@ -703,41 +690,20 @@ class Editor:
     ) -> dict[str, dict[str, ctrl_shp.AttributeValue]]:
         """登録短名ごとに本体（`main`）またはフォーカス（`focus`）の現在値を返す。
 
-        `names`には末端属性のロングネームを1つ、または列で指定する。
-        省略時や空の列では指定した役割の両版に共通する全項目を取得する。
+        `names` は末端属性名またはその列。指定したうち、その形状にある属性を
+        指定順で返す。省略時は通常版と変形版に共通する各形状の全静的属性を返す。
         距離はcm、角度は度で返す。ロック中の値も取得できる。
         変形タイプや接続の取得には `capture_settings()` を使用する。
-        `controller_names()`と同じ順で重複と欠損を除き、対象なし・対象の重複・
+        `controller_names()` と同じ順で重複と欠損を除き、対象なし・対象の重複・
         未対応の形状は登録短名を残して空の辞書にする。
         """
-        definition = _EDIT_DEFINITIONS.get(role)
-        if definition is None:
-            raise ValueError(f"未定義の役割です: {role!r}")
-        # ジェネレーターで指定された場合も全コントローラーで同じ属性を読む
-        keys = (names,) if isinstance(names, str) else tuple(names)
-        types = (definition.node_type, definition.deformable_node_type)
-        values: dict[str, dict[str, ctrl_shp.AttributeValue]] = {}
-        for state in self.shape_states(*items):
-            name = state.controller_name.rpartition(":")[2]
-            shapes = (
-                state.focus_bounding_boxes
-                if role == "focus"
-                else state.main_shapes
-            )
-            if len(shapes) != 1 or shapes[0].NODE_TYPE not in types:
-                values[name] = {}
-                continue
-            # 変形専用の属性は共通の編集APIへ渡す値に混ぜない
-            if "deformType" in keys:
-                raise ValueError(
-                    "変形タイプはcapture_settings()で取得してください"
-                )
-            deformable = shapes[0].NODE_TYPE == definition.deformable_node_type
-            attributes = (
-                _COMMON_ATTRIBUTES[role] if deformable and not keys else keys
-            )
-            values[name] = ctrl_shp.get_values(shapes[0], *attributes)
-        return values
+        values = ctrl_shp.get_controller_values(
+            *self._target_nodes(items), names=names, role=role
+        )
+        return {
+            path.rpartition("|")[2].rpartition(":")[2]: fields
+            for path, fields in values.items()
+        }
 
     def attribute_editability(
         self,
@@ -764,7 +730,8 @@ class Editor:
         """登録名やグループから本体（`main`）またはフォーカス（`focus`）の値を揃える。
 
         `values`に末端属性名と値を指定する。重複と欠損を除き、ロックや入力接続などの
-        除外理由は結果の`skipped`から取得できる。編集可能な項目のうち
+        除外理由は結果の`skipped`から取得できる。形状に存在しない属性は
+        `applies=False` になる。編集可能な項目のうち
         1件でも範囲外なら全体を中止する。変更分は1回のUndoで戻せる。
         `linked_values`は同じシェイプに同時に設定する別の属性と絶対値。
         この値に揃えられない対象は除外する。省略時は指定した属性だけを変更する。
@@ -904,7 +871,8 @@ class Editor:
 
         `items`の`Group`は対象のコントローラーをまとめたもの。
         `names`は末端属性名、`groups`は`Axis`などの属性グループ名で、
-        それぞれ文字列か列を受け取る。両方を省略した場合は何も変更しない。
+        それぞれ文字列か列を受け取る。各形状にある属性をその形状の既定値に戻す。
+        両方を省略した場合は何も変更しない。
         """
         return ctrl_shp.reset_values(
             *self._target_nodes(items), names=names, groups=groups, role=role

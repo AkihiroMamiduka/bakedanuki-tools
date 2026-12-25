@@ -50,7 +50,7 @@ from ._preferences import (
     save_preference,
 )
 from ._search import SearchTarget
-from ._shape_attributes import ArithmeticEdit, ShapeAttributes
+from ._shape_attributes import ArithmeticEdit, GroupReset, ShapeAttributes
 from ._shape_combo import ShapeComboBox, cube_deformable
 from .controller_tree import ControllerTree
 from .editor import ControllerQuery, Editor, Group
@@ -911,13 +911,16 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         *,
         slider: bool = False,
     ) -> None:
-        """編集できない親・属性の組をまとめ、ドラッグ中の重複通知を避ける。"""
+        """形状固有の属性がない場合を除き、編集できない理由をまとめて通知する。"""
         if not skipped:
             return
         details = "\n".join(
             f"{item.controller_name}.{item.name}  {item.reason}"
             for item in skipped
+            if item.applies
         )
+        if not details:
+            return
         if not slider or details != self._slider_warning:
             om.MGlobal.displayWarning(
                 f"[bdCtrlShpEditor] 編集対象から除外しました。\n{details}"
@@ -1042,6 +1045,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         edit: (
             MayaAttributeEdit
             | ArithmeticEdit
+            | GroupReset
             | Literal["align", "reset", "negate"]
             | dict[str, ctrl_shp.AttributeValue]
         ),
@@ -1058,7 +1062,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             # 色の入力時だけ連動する。初期化や指定行を揃える操作は対象を広げない
             linked = (
                 None
-                if isinstance(edit, str)
+                if isinstance(edit, (str, GroupReset))
                 else panel.color_settings(attributes[0])
             )
             if isinstance(edit, dict):
@@ -1090,6 +1094,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             elif edit == "negate":
                 result = self.editor.negate_values(
                     *names, names=attributes, role=panel.role
+                )
+            elif isinstance(edit, GroupReset):
+                result = self.editor.reset_values(
+                    *names, groups=edit.name, role=panel.role
                 )
             elif edit == "reset":
                 result = self.editor.reset_values(

@@ -298,7 +298,9 @@ class Recorder:
                 )
                 watch(inspection, "_inspect")
                 # 4-9-6以降は属性編集専用の本体解決を形状表示の照会と区別する
-                if hasattr(attribute_edit, "_resolve_cube"):
+                if hasattr(attribute_edit, "_resolve_shape"):
+                    watch(attribute_edit, "_resolve_shape")
+                elif hasattr(attribute_edit, "_resolve_cube"):
                     watch(attribute_edit, "_resolve_cube")
                 watch(facade, "prepare_edits")
                 watch(mpx_command, "apply_edits")

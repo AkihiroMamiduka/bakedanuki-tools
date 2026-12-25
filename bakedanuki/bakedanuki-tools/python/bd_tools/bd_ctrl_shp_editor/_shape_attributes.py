@@ -58,7 +58,7 @@ from bd_util.ui import (
 from ._color_controls import RGB_NAMES, ColorControls
 from ._shape_combo import cube_deformable
 
-__all__ = ["ArithmeticEdit", "ShapeAttributes", "ShapeGroup"]
+__all__ = ["ArithmeticEdit", "GroupReset", "ShapeAttributes", "ShapeGroup"]
 
 _GROUP_TITLES = {
     "GuideLine": "Guide Line",
@@ -91,6 +91,13 @@ class ArithmeticEdit:
 
     operator: ArithmeticOperator
     operand: int | float
+
+
+@dataclass(frozen=True, slots=True)
+class GroupReset:
+    """形状ごとの所属属性を初期化するために、見出しのグループ名を渡す。"""
+
+    name: str
 
 
 def _fit_shape_row(row: MayaAttributeRow) -> None:
@@ -923,6 +930,7 @@ class ShapeAttributes(qt.QScrollArea):
         """グループ全体の初期化と、カラータブでのハイライト操作を追加する。"""
         self._close_menu()
         self._menu = menu
+        # 代表の属性名は表示更新に使い、初期化する属性は本体ごとに解決する
         names = tuple(
             name
             for name, attr in self._attributes.items()
@@ -932,7 +940,7 @@ class ShapeAttributes(qt.QScrollArea):
         self._add_action(
             menu,
             "初期値に戻す",
-            partial(self.edit_requested.emit, names, "reset"),
+            partial(self.edit_requested.emit, names, GroupReset(group)),
         )
         if self._category == "color":
             add_selection_highlighting_menu(menu)

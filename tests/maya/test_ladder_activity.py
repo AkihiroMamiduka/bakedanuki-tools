@@ -71,7 +71,7 @@ def _observe(monkeypatch: pytest.MonkeyPatch, channel: bool) -> Counter[str]:
         value = getattr(plugs_drag_edit, "_Value")
         watch(value, "write", "preview")
     else:
-        watch(attribute_edit, "_resolve_cube", "resolve")
+        watch(attribute_edit, "_resolve_shape", "resolve")
         watch(getattr(window, "_StepLadder"), "applied_delta", "delta")
         watch(_value_edit, "read_value", "read")
         value = getattr(_value_edit, "_Value")

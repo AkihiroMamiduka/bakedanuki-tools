@@ -81,7 +81,7 @@ def test_editor_drag_profile() -> None:
             "CtrlShpEditorWindow._begin_value_drag": begin,
             # 移動時にも外部変更を確認し、確定時は仮反映を戻す前にも読む
             "_value_edit.read_value": 1 + commit,
-            "attribute_edit._resolve_cube": begin + commit,
+            "attribute_edit._resolve_shape": begin + commit,
             "ValueEdit.commit": commit,
         }
         for label, calls in expected.items():
