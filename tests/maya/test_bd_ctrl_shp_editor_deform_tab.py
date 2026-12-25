@@ -9,9 +9,11 @@ from unittest.mock import patch
 
 import pytest
 from maya import cmds
+from maya.api import OpenMaya as om
 
 from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
 from bd_util.maya import ctrl_shp
+from bd_util.maya.ctrl_shp import _connections
 from bd_util.ui import (
     BoolCheckBox,
     FloatValueStepSpinBox,
@@ -249,6 +251,120 @@ def test_preview_only_on_deform_tab(window: CtrlShpEditorWindow) -> None:
         preview.assert_called_once()
     assert cmds.getAttr("armBDMainShape.deformScaleX") == 3.5
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_selection_shares_connections_with_visible_panel(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択更新ごとに各シェイプの配線を一度だけ列挙し、表示分だけ詳細を読む。"""
+    editor = window.editor
+    names = ("arm", "hand")
+    editor.set_deformable(*names, deformable=True)
+    editor.set_focus(*names, enabled=True)
+    editor.set_deformable(*names, role="focus", deformable=True)
+    bodies = tuple(name + "BDMainShape" for name in names)
+    boxes = tuple(name + "BDFocusBBShape" for name in names)
+    for shape in bodies + boxes:
+        cmds.connectAttr("driver.matrix", shape + ".deformMatrix")
+
+    details: list[str] = []
+    read = ctrl_shp.DeformInputs.states_for_query
+
+    def inspect(
+        inputs: ctrl_shp.DeformInputs, query: ctrl_shp.ShapeQuery
+    ) -> tuple[ctrl_shp.DeformInputState, ...]:
+        """選択順を含めて、詳細照会した役割と実体を記録する。"""
+        states = read(inputs, query)
+        details.extend(om.MFnDependencyNode(s.shape).name() for s in states)
+        return states
+
+    # 切り替え時の照会は計測に含めず、選択変更1回の範囲で比較する
+    for index, expanded, expected in (
+        (0, True, ()),
+        (3, True, bodies),
+        (4, True, boxes),
+        (4, False, ()),
+    ):
+        _select("arm")
+        window.tabs.setCurrentIndex(index)
+        window.focus_tab.deform_group.set_expanded(expanded)
+        _events()
+        details.clear()
+        with (
+            patch.object(
+                _connections,
+                "_direct_connections",
+                wraps=getattr(_connections, "_direct_connections"),
+            ) as direct,
+            patch.object(ctrl_shp.DeformInputs, "states_for_query", inspect),
+        ):
+            _select(*names)
+        shapes = [
+            om.MFnDependencyNode(call.args[0].object()).name()
+            for call in direct.call_args_list
+        ]
+        assert sorted(shapes) == sorted(bodies + boxes)
+        assert tuple(details) == expected
+
+
+def test_unreadable_inputs_leave_focus_controls_available(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """変形入力だけが照会できない場合も、枠の編集や通常版への切替を残す。"""
+    window.editor.set_focus("arm", enabled=True)
+    window.editor.set_deformable("arm", role="focus", deformable=True)
+    _select("arm")
+    tab = window.focus_tab
+    tab.deform_group.set_expanded(True)
+    with patch.object(
+        ctrl_shp.DeformInputs,
+        "states_for_query",
+        side_effect=ValueError("変形入力を照会できません"),
+    ) as read:
+        window.tabs.setCurrentIndex(4)
+        _events()
+        assert read.called
+    assert tab.deform_panel.isHidden()
+    assert tab.check.isEnabled() and tab.show_check.isEnabled()
+    assert tab.deformable_check.isEnabled()
+
+
+def test_protected_focus_keeps_live_inputs_with_empty_parent(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """本体のない親を除き、削除から保護した枠の接続も代表表示に使う。"""
+    editor = window.editor
+    editor.set_focus("arm", "hand", enabled=True)
+    editor.set_deformable("arm", "hand", role="focus", deformable=True)
+    shape = "handBDFocusBBShape"
+    cmds.addAttr(shape, longName="keepMe", attributeType="bool")
+    destination = shape + ".deformMatrix"
+    cmds.connectAttr("driver.matrix", destination)
+    _select("arm")
+    window.tabs.setCurrentIndex(4)
+    with patch.object(
+        _connections,
+        "_direct_connections",
+        wraps=getattr(_connections, "_direct_connections"),
+    ) as scan:
+        _select("empty", "arm", "hand")
+    # 本体のない親を除いた後も、先に取得した配線を読み直さない
+    scanned = [call.args[0] for call in scan.call_args_list]
+    assert len(set(scanned)) == len(scanned) == 3
+    tab = window.focus_tab
+    assert tab.names == ("arm", "hand")
+    assert "keepMe" in tab.deformable_check.toolTip()
+    row = tab.deform_panel.rows["deformMatrix"]
+    assert row.node_picker.node_name == "driver"
+    assert row.unconnected == ("arm",)
+
+    # 選択を変えなくても、外部操作の後は接続を読み直す
+    cmds.disconnectAttr("driver.matrix", destination)
+    _events()
+    assert row.unconnected == ("arm", "hand")
+    cmds.connectAttr("driver.matrix", "armBDFocusBBShape.deformMatrix")
+    _events()
+    assert row.unconnected == ("hand",)
 
 
 def test_get_values_returns_shared_settings(

@@ -61,6 +61,10 @@ assert_type(
 assert_type(query.shape_states("arm"), tuple[ctrl_shp.ShapeState, ...])
 assert_type(query.shape_summaries("arm"), tuple[ctrl_shp.ShapeSummary, ...])
 assert_type(query.shape_summaries("arm")[0].focus_is_first, bool | None)
+assert_type(
+    query.deform_states("arm", role="focus"),
+    tuple[ctrl_shp.DeformInputState, ...],
+)
 assert_type(query.preview_shape("arm", shape_type=None), ctrl_shp.ShapePreview)
 assert_type(
     query.preview_deformable("arm", deformable=True), ctrl_shp.ShapePreview

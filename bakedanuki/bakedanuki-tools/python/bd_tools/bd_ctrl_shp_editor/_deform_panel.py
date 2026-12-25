@@ -25,6 +25,7 @@ _MODES: tuple[Literal["compound", "components"], ...] = (
     "components",
 )
 _ERRORS = (RuntimeError, ValueError, TypeError)
+_ReadStates = Callable[[], tuple[ctrl_shp.DeformInputState, ...]]
 
 
 class _Choice(qt.QComboBox):
@@ -110,8 +111,14 @@ class DeformPanel(qt.QWidget):
                 policy.WheelFocus if enabled else policy.StrongFocus
             )
 
-    def sync(self, inputs: EditorDeformInputs, names: tuple[str, ...]) -> None:
-        """役割ごとの編集先と、変形版を持つ親だけを選択順で受け取る。"""
+    def sync(
+        self,
+        inputs: EditorDeformInputs,
+        names: tuple[str, ...],
+        *,
+        read_states: _ReadStates | None = None,
+    ) -> None:
+        """変形版の親と、今回の選択更新に限って共有できる変形設定を受け取る。"""
         if self._callbacks.is_disposed:
             return
         if names != self._names:
@@ -119,15 +126,20 @@ class DeformPanel(qt.QWidget):
                 row.node_picker.cancel_pick()
         self._names = names
         self._inputs = inputs
-        self._refresh()
+        self._refresh(read_states)
 
-    def _refresh(self) -> None:
-        """表示の同期からは一切接続せず、新しい表示に必要な監視だけを残す。"""
+    def _refresh(self, read_states: _ReadStates | None = None) -> None:
+        """編集や外部変更の通知では、親と配線をシーンから改めて取得する。"""
         self._timer.stop()
         if self._inputs is None:
             return
         try:
-            states = self._inputs.states(*self._names)
+            # 共有した照会が失敗しても、変形パネル以外の編集欄は残す
+            states = (
+                read_states()
+                if read_states is not None
+                else self._inputs.states(*self._names)
+            )
             if not states or len(states) != len(self._names):
                 self.clear()
                 return

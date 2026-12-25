@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import cast
 
 from maya.api import OpenMaya as om
@@ -82,6 +81,7 @@ class ControllerQuery:
     ]
     selected_keys: Callable[[], tuple[object, ...]]
     _shapes: Callable[[tuple[str, ...]], ctrl_shp.ShapeQuery]
+    _inputs: Callable[[ctrl_shp.ShapeRole], ctrl_shp.DeformInputs]
 
     def shape_states(self, *names: str) -> tuple[ctrl_shp.ShapeState, ...]:
         """同じ照会で取得したシェイプを操作オブジェクト付きで返す。"""
@@ -92,6 +92,12 @@ class ControllerQuery:
     ) -> tuple[ctrl_shp.ShapeSummary, ...]:
         """形状表示と候補判定で共有する親と子の実体、型を返す。"""
         return self._shapes(names).summaries
+
+    def deform_states(
+        self, *names: str, role: ctrl_shp.ShapeRole = "main"
+    ) -> tuple[ctrl_shp.DeformInputState, ...]:
+        """表示中の役割の変形設定を、保護判定と同じ配線から取得する。"""
+        return self._inputs(role).states_for_query(self._shapes(names))
 
     def preview_shape(
         self,
@@ -232,17 +238,26 @@ class Editor:
     def controller_query(self) -> ControllerQuery:
         """ツリー・選択・形状の照会を1回の登録照合にまとめる。"""
         current = self._registered()
+        previous: ctrl_shp.ShapeQuery | None = None
+        previous_names: tuple[str, ...] = ()
 
-        @lru_cache(maxsize=1)
         def shapes(names: tuple[str, ...]) -> ctrl_shp.ShapeQuery:
-            """同じ順の対象を表示する間だけ、形状と各候補で親直下の照会を共有する。"""
-            return ctrl_shp.ShapeQuery(*self._target_nodes(names, current))
+            """本体のない親などを除いた後も、この表示更新内の直接接続は再利用する。"""
+            nonlocal previous, previous_names
+            if previous is None or names != previous_names:
+                previous = ctrl_shp.ShapeQuery(
+                    *self._target_nodes(names, current),
+                    share_connections_with=previous,
+                )
+                previous_names = names
+            return previous
 
         return ControllerQuery(
             self._tree.revision,
             lambda: tuple(self._iter_rows(None, current)),
             lambda: tuple(row.key for row in self._selected(current)),
             shapes,
+            self._shapes.inputs,
         )
 
     def _snapshot(self, entry: Registration) -> ControllerEntry:

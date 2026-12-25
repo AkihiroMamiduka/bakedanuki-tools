@@ -233,7 +233,11 @@ class FocusTab(qt.QWidget):
             targets = self.deformable_check.sync(query, self.names, states)
             if targets:
                 self.deform_panel.sync(
-                    editor.deform_inputs(role="focus"), targets
+                    editor.deform_inputs(role="focus"),
+                    targets,
+                    read_states=partial(
+                        query.deform_states, *targets, role="focus"
+                    ),
                 )
                 return
         self.deform_panel.clear()

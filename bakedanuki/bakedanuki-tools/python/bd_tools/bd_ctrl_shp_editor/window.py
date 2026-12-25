@@ -821,7 +821,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 targets = self.deformable_check.sync(query, names, states)
                 if targets:
                     self.deform_panel.sync(
-                        self.editor.deform_inputs(), targets
+                        self.editor.deform_inputs(),
+                        targets,
+                        read_states=partial(query.deform_states, *targets),
                     )
                 else:
                     self.deform_panel.clear()

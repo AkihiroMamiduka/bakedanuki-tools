@@ -54,8 +54,8 @@ def _launch() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--stage5",
-        choices=("reference", "full", "frame"),
-        help="通常版の選択、変形と一括置換の比較、またはMaya本体のFキーを検証する",
+        choices=("reference", "full", "connections", "frame"),
+        help="通常版の選択、変形と一括置換、接続照会、Maya本体のFキーを検証する",
     )
     mode.add_argument(
         "--scene-idle",
@@ -502,8 +502,9 @@ def _run(settings, result, meter):
 
     if settings.get("stage5"):
         conditions.pop("channel_attribute")
+        scenario = "5-16-2" if settings["stage5"] == "connections" else "5-15"
         conditions.update(
-            scenario="5-15", mode=settings["stage5"], warmup=1, samples=3
+            scenario=scenario, mode=settings["stage5"], warmup=1, samples=3
         )
         _run_editor(settings, result, Recorder(_flush, 3, warmup=1), nodes)
         return

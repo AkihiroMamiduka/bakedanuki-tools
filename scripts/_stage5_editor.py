@@ -1,8 +1,9 @@
 # coding: utf-8
-"""工程5-15の選択と一括置換を測り、別試行で配線照会と監視の範囲を調べる。"""
+"""選択と一括置換を測り、別試行で配線照会と監視の範囲を調べる。"""
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from functools import partial
 from unittest.mock import patch
 
@@ -47,29 +48,61 @@ def _bindings(window):
 
 def _inspect(window, nodes, flush, count, tab):
     """表示に使う変形設定と、削除・置換の保護に使う直接接続を別々に集計する。"""
-    from bd_util.maya.ctrl_shp import deform_inputs, operation
+    from bd_util.maya.ctrl_shp import _connections, deform_inputs, operation
     from maya import cmds
 
-    summary = {"deformations": 0, "previews": []}
+    summary = {"deformations": 0, "previews": [], "scans": 0, "links": 0}
     capture = deform_inputs.capture_deformation_settings
     inspect = operation.shape_connections
 
     def read(shape):
         """変形方式・配線を一式読み出した件数を数える。"""
+        summary["scans"] += 1
         summary["deformations"] += 1
-        return capture(shape)
+        settings = capture(shape)
+        summary["links"] += len(settings.connections)
+        return settings
 
     def preview(shapes):
         """事前確認ごとの対象数と実際の配線本数を残す。"""
         targets = tuple(shapes)
         links = inspect(targets)
         summary["previews"].append([len(targets), len(links)])
+        summary["scans"] += len(targets)
+        summary["links"] += len(links)
         return links
 
+    # 旧版は操作候補ごとに列挙し、新版は初めて参照するシェイプだけを列挙する
     with (
+        ExitStack() as stack,
         patch.object(deform_inputs, "capture_deformation_settings", read),
         patch.object(operation, "shape_connections", preview),
     ):
+        if hasattr(_connections, "_direct_connections"):
+            direct = _connections._direct_connections
+            states = deform_inputs.DeformInputs.states_for_query
+
+            def scan(handle):
+                """同じ接続の再利用を除き、実際に列挙した件数を数える。"""
+                links = direct(handle)
+                summary["scans"] += 1
+                summary["links"] += len(links)
+                return links
+
+            def details(inputs, query):
+                """共有済みの配線から作成した変形設定の件数を数える。"""
+                result = states(inputs, query)
+                summary["deformations"] += len(result)
+                return result
+
+            stack.enter_context(
+                patch.object(_connections, "_direct_connections", scan)
+            )
+            stack.enter_context(
+                patch.object(
+                    deform_inputs.DeformInputs, "states_for_query", details
+                )
+            )
         cmds.select(nodes[:count], replace=True)
         flush()
     assert window.selected_controllers() == tuple(nodes[:count])
@@ -79,8 +112,11 @@ def _inspect(window, nodes, flush, count, tab):
         assert main == 0
     if tab != 4:
         assert boxes == focus == summary["bindings"][3] == 0
-    if tab < 3 or not window.focus_tab.deform_group.is_expanded() and tab == 4:
-        assert summary["deformations"] == 0
+    expanded = tab == 4 and window.focus_tab.deform_group.is_expanded()
+    assert summary["deformations"] == (count if tab == 3 or expanded else 0)
+    if hasattr(_connections, "_direct_connections"):
+        # 全件の本体とフォーカスに、外部から行列を1本ずつ接続した条件
+        assert summary["scans"] == summary["links"] == count * 2
     return summary
 
 
@@ -167,7 +203,13 @@ def exercise_stage5(window, nodes, meter, flush, result):
         flush()
         assert window.tabs.currentIndex() == index
         _select(window, nodes, meter, flush, counts, label)
-        audit[label] = _inspect(window, nodes, flush, max(counts), index)
+        if conditions["mode"] == "connections":
+            for count in counts:
+                audit[f"{label}_{count}"] = _inspect(
+                    window, nodes, flush, count, index
+                )
+        else:
+            audit[label] = _inspect(window, nodes, flush, max(counts), index)
 
     # 同じ代表での再利用と、代表変更後の非表示タブの解除を区別する
     group.set_expanded(True)
@@ -179,7 +221,8 @@ def exercise_stage5(window, nodes, meter, flush, result):
     window.tabs.setCurrentIndex(0)
     flush()
     audit["return"] = _bindings(window)
-    _replace(window, nodes, meter, flush, counts)
+    if conditions["mode"] == "full":
+        _replace(window, nodes, meter, flush, counts)
 
 
 def exercise_frame(result, flush):

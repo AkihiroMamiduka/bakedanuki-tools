@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[変形・フォーカスタブの接続照会](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-16-2-変形とフォーカスの接続照会)を1回の表示更新内で共有します。
+  `ControllerQuery.deform_states()` を追加しました。`ControllerQuery` を直接生成していた場合は
+  `Editor.controller_query()` から取得してください。工程5-16-2対応の `bakedanuki-util` と
+  一緒にPythonを更新してください。既存のシーン、個人設定、プラグインの変更は不要です。
+
 - `bdCtrlShpEditor` の形状欄と `Editor.set_shape(..., shape_type=None)` で、
   [通常版・変形版Cubeとフォーカスを一括削除](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-14-noneとoffを経由した復元)できるようになりました。
   同じ `Editor` で再作成すると各親の設定と変形入力が戻ります。管理外の配線は警告して切断し、
