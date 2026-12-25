@@ -18,6 +18,7 @@ from .editor import ControllerQuery
 __all__ = [
     "ShapeComboBox",
     "cube_deformable",
+    "main_edit_error",
     "preview_reasons",
     "shape_label",
 ]
@@ -39,6 +40,18 @@ def cube_deformable(state: ShapeSummary) -> bool | None:
         if node_type == _CUBE.deformable_node_type:
             return True
     return None
+
+
+def main_edit_error(states: tuple[ShapeSummary, ...]) -> str:
+    """Pythonから置換可能でも、画面が未対応の本体を含む場合は理由を返す。"""
+    for state in states:
+        if len(state.main_shapes) == 1 and cube_deformable(state) is None:
+            node_type = state.main_shapes[0].node_type
+            return (
+                f"{state.controller_name}  "
+                f"画面からの {node_type} の変更は未対応です。"
+            )
+    return ""
 
 
 def shape_label(state: ShapeSummary, *, show_version: bool = True) -> str:
@@ -127,8 +140,16 @@ class ShapeComboBox(qt.QComboBox):
         self.setPlaceholderText(label if current < 0 else "")
         self.setCurrentIndex(current)
 
-        # 混在時は、作成と削除の片方だけを実行できる場合がある
+        # 未対応の形状名や混在表示を残し、候補からの置換・削除を止める
         model = cast(qt.QStandardItemModel, self.model())
+        if reason := main_edit_error(states):
+            for index in range(len(_SHAPES)):
+                model.item(index).setEnabled(False)
+            self.setEnabled(False)
+            self.setToolTip(reason)
+            return
+
+        # 混在時は、作成と削除の片方だけを実行できる場合がある
         enabled = False
         reasons: list[str] = []
         for index, shape in enumerate(_SHAPES):

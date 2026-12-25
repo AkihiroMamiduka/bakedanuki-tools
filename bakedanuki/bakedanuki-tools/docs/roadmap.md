@@ -625,8 +625,8 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   [検証計画](testing.md#第6段階-形状の拡充の検証計画)に従い、全32形状の通常版・変形版へ広げる。
   - [x] **6-1（util）**　[全32形状の属性構成と互換性](bd_ctrl_shp_editor.md#工程6-1-全32形状の属性構成と互換性)を調査。Maya 3世代で両版を照合し、10通りの区画構成と軸カラーの変形入力の違いを整理した。
   - [x] **6-2（util）**　[全形状の定義と設定の照会](bd_ctrl_shp_editor.md#工程6-2-全形状の定義と設定の照会)に対応。形状名定数と `ShapeName` を公開し、本体の設定を `MainSettings` に共通化した。
-  - [x] **6-3（util）**　[CubeとCircleの形状間の置換](bd_ctrl_shp_editor.md#工程6-3-cubeとcircleの形状間の置換)と作成・削除に対応。Editorでは一時保持に未対応の本体を保護する。
-  - [ ] **6-4（tools・util）**　異なる形状間の設定の引き継ぎと一時保持
+  - [x] **6-3（util）**　[CubeとCircleの形状間の置換](bd_ctrl_shp_editor.md#工程6-3-cubeとcircleの形状間の置換)と作成・削除に対応。
+  - [x] **6-4（tools・util）**　[異なる形状間の設定の引き継ぎと一時保持](bd_ctrl_shp_editor.md#工程6-4-異なる形状間の設定の引き継ぎと一時保持)に対応。EditorのPython APIでCubeとCircleの直接置換、版の変更、`None` を経由した往復に対応。
   - [ ] **6-5（tools・util）**　異なる形状の属性照会・一括編集
   - [ ] **6-6（util・C++）**　全形状の変形前の範囲取得への対応
   - [ ] **6-7（tools・util）**　形状選択のComboBoxと変更可否判定の共通化・高速化

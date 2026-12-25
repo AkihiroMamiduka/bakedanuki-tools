@@ -15,7 +15,7 @@ from bd_util.maya.ctrl_shp import (
 )
 from bd_util.ui import qt
 
-from ._shape_combo import cube_deformable, preview_reasons
+from ._shape_combo import cube_deformable, main_edit_error, preview_reasons
 from .editor import ControllerQuery
 
 __all__ = ["DeformableCheck", "TargetCheck"]
@@ -102,6 +102,13 @@ class DeformableCheck(TargetCheck):
                 )
             elif (version := cube_deformable(state)) is not None:
                 versions[name] = version
+
+        # 代表以外に画面未対応の本体があっても、まとめて置換しない
+        if self._role == "main" and (reason := main_edit_error(states)):
+            self.display(set(versions.values()), target=False)
+            self.setEnabled(False)
+            self.setToolTip(reason)
+            return ()
 
         label = "フォーカス" if self._role == "focus" else "本体"
         self.sync_target(

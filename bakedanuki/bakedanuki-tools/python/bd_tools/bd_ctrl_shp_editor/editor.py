@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import cast
 
 from maya.api import OpenMaya as om
@@ -69,49 +69,6 @@ def _selected_transforms() -> Iterator[om.MObject]:
     for path in inspect_node_selection().dag_paths:
         if path is not None and path.hasFn(om.MFn.kTransform):
             yield path.node()
-
-
-class _EditorShapeQuery(ctrl_shp.ShapeQuery):
-    """Editorで設定を退避・復元できる本体だけに変更を限定する。"""
-
-    def _check_main(
-        self, preview: ctrl_shp.ShapePreview, shape_type: str | None
-    ) -> ctrl_shp.ShapePreview:
-        """表示と実行直前の照会で、同じ親の情報から変更元と変更先を確認する。"""
-        main = _EDIT_DEFINITIONS["main"]
-        allowed = (main.node_type, main.deformable_node_type)
-        changes = list(preview.changes)
-        for index, state in enumerate(self.summaries):
-            change = changes[index]
-            if change.reason or change.action == "unchanged":
-                continue
-            current = state.main_shapes
-            if current and current[0].node_type not in allowed:
-                unsupported = current[0].node_type
-            elif shape_type is not None and shape_type != main.name:
-                unsupported = shape_type
-            else:
-                continue
-            changes[index] = replace(
-                change, reason=f"Editorでは {unsupported} の変更は未対応です。"
-            )
-        return ctrl_shp.ShapePreview(tuple(changes))
-
-    def preview_shape(
-        self, *, shape_type: str | None, deformable: bool | None = None
-    ) -> ctrl_shp.ShapePreview:
-        """一時保持に未対応の本体を削除・置換しない。"""
-        preview = super().preview_shape(
-            shape_type=shape_type, deformable=deformable
-        )
-        return self._check_main(preview, shape_type)
-
-    def preview_deformable(
-        self, *, deformable: bool, role: ctrl_shp.ShapeRole = "main"
-    ) -> ctrl_shp.ShapePreview:
-        """本体の版だけ変える場合にも、形状変更と同じ制限を適用する。"""
-        preview = super().preview_deformable(deformable=deformable, role=role)
-        return self._check_main(preview, None) if role == "main" else preview
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,7 +245,7 @@ class Editor:
             """本体のない親などを除いた後も、この表示更新内の直接接続は再利用する。"""
             nonlocal previous, previous_names
             if previous is None or names != previous_names:
-                previous = _EditorShapeQuery(
+                previous = ctrl_shp.ShapeQuery(
                     *self._target_nodes(names, current),
                     share_connections_with=previous,
                 )
@@ -624,7 +581,7 @@ class Editor:
         role: ctrl_shp.ShapeRole = "main",
     ) -> ctrl_shp.ShapePreview:
         """既存の本体またはフォーカスの切り替え可否をシーン変更なしで返す。"""
-        return _EditorShapeQuery(
+        return ctrl_shp.ShapeQuery(
             *self._target_nodes(items)
         ).preview_deformable(deformable=deformable, role=role)
 
@@ -642,7 +599,7 @@ class Editor:
         追加属性のある置換対象は警告して除き、成功分を1回でUndoできる。
         """
         nodes = tuple(self._target_nodes(items))
-        preview = _EditorShapeQuery(*nodes).preview_deformable(
+        preview = ctrl_shp.ShapeQuery(*nodes).preview_deformable(
             deformable=deformable, role=role
         )
         self._shapes.apply(nodes, preview, deformable, role=role)
@@ -708,7 +665,7 @@ class Editor:
         Mayaの選択、Undo履歴を変更しない。追加属性で保護される親は
         `skipped`、操作全体を中止する理由がある親は`errors`に含まれる。
         """
-        return _EditorShapeQuery(*self._target_nodes(items)).preview_shape(
+        return ctrl_shp.ShapeQuery(*self._target_nodes(items)).preview_shape(
             shape_type=shape_type,
             deformable=deformable,
         )
@@ -719,11 +676,12 @@ class Editor:
         shape_type: str | None,
         deformable: bool | None = None,
     ) -> None:
-        """登録名やグループを指定し、Cubeの作成・置換・削除をまとめて行う。
+        """登録名やグループを指定し、CubeとCircleの作成・置換・削除をまとめて行う。
 
         `deformable` を省略すると既存の版を維持し、初回は通常版を作る。
         `True` は変形版、`False` は通常版に揃える。`set_deformable()` と同じ
         変形設定を使い、既存の名前や色、形状、描画設定を優先する。
+        形状固有の値は同じEditor内で親ごとに退避し、対応する形状に戻すと復元する。
 
         `shape_type=None` は両版の本体とフォーカスをまとめて削除し、
         同じEditorでの再作成時に版、設定、変形入力を親ごとに復元する。
@@ -732,7 +690,7 @@ class Editor:
         追加属性を保護する親は警告して除き、ロックなどでは全件を中止する。
         """
         nodes = tuple(self._target_nodes(items))
-        preview = _EditorShapeQuery(*nodes).preview_shape(
+        preview = ctrl_shp.ShapeQuery(*nodes).preview_shape(
             shape_type=shape_type, deformable=deformable
         )
         self._shapes.apply(nodes, preview, deformable, shape_type=shape_type)

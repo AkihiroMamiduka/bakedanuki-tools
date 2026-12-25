@@ -32,23 +32,25 @@ def rig() -> Iterator[tuple[Editor, Group]]:
         scene(new=True, force=True)
 
 
-def test_circle_is_read_only_until_editor_can_restore_its_settings(
+def test_circle_preview_matches_group_and_shared_query(
     rig: tuple[Editor, Group],
 ) -> None:
-    """utilの作成対応後も、Editorでは未対応の本体を他の親と一緒に変更しない。"""
+    """形状と版の変更を、登録グループと表示用の照会で同じ条件で判定する。"""
     editor, group = rig
     ctrl_shp.set_shape("arm", shape_type=ctrl_shp.names.CIRCLE)
     editor.set_shape("hand", shape_type="Cube")
     before = editor.capture_settings(group)
     cmds.flushUndo()
 
+    query = editor.controller_query()
+    parents = tuple(before)
     for name in (None, "Cube", "Circle"):
-        assert not editor.preview_shape(group, shape_type=name).can_apply
-        with pytest.raises(ValueError, match="Circle"):
-            editor.set_shape(group, shape_type=name)
-    assert not editor.preview_deformable(group, deformable=True).can_apply
-    with pytest.raises(ValueError, match="Circle"):
-        editor.set_deformable(group, deformable=True)
+        preview = editor.preview_shape(group, shape_type=name)
+        assert preview.can_apply and preview.would_change
+        assert preview == query.preview_shape(*parents, shape_type=name)
+    change = editor.preview_deformable(group, deformable=True)
+    assert change.can_apply and change.would_change
+    assert change == query.preview_deformable(*parents, deformable=True)
     assert editor.capture_settings(group) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 

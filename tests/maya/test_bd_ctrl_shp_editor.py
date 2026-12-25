@@ -2179,7 +2179,9 @@ def test_selection_refresh_after_undo_before_shape_commit(
     assert cmds.objExists("armBDMainShape")
 
 
-@pytest.mark.parametrize("shape", ("Sphere", "DeformableCube"))
+@pytest.mark.parametrize(
+    "shape", ("Sphere", "Circle", "DeformableCircle", "DeformableCube")
+)
 def test_shape_combo_preserves_existing_shape(
     window: CtrlShpEditorWindow, shape: str
 ) -> None:
@@ -2199,7 +2201,8 @@ def test_shape_combo_preserves_existing_shape(
         assert combo.currentText() == "Cube"
     else:
         assert combo.currentIndex() == -1
-        assert combo.placeholderText() == shape
+        assert combo.placeholderText() == shape.removeprefix("Deformable")
+        assert shape in combo.toolTip()
 
     # 本体のない親だけを表示すればどちらの組み合わせでも作成できる
     cmds.select("arm", "hand", replace=True)

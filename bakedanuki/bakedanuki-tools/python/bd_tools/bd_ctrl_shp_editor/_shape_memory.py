@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import cast
 from weakref import ref
 
 from maya.api import OpenMaya as om
@@ -27,13 +28,14 @@ def _remap(
 
 
 @dataclass(frozen=True, slots=True)
-class _DeletedCube:
+class _DeletedMain:
     """None で消えた本体と、その時点で有効だったフォーカスを一組にする。"""
 
     original: om.MObjectHandle
-    cube: ctrl_shp.MainSettings
+    main: ctrl_shp.MainSettings
     dormant: ctrl_shp.DeformationSettings | None
     focus: _DeletedFocus | None
+    values: ctrl_shp.MainValueMemory | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,8 +70,11 @@ class _Pending:
     original: om.MObjectHandle | None = None
     deformation: ctrl_shp.DeformationSettings | None = None
     name: str = ""
-    cube: ctrl_shp.MainSettings | None = None
+    main: ctrl_shp.MainSettings | None = None
     focus: _DeletedFocus | None = None
+    shape_type: ctrl_shp.ShapeName | None = None
+    values: ctrl_shp.MainValueMemory | None = None
+    switching: bool = False
 
 
 class ShapeMemory:
@@ -81,8 +86,12 @@ class ShapeMemory:
             "main": ctrl_shp.DeformInputs(),
             "focus": ctrl_shp.DeformInputs(role="focus"),
         }
-        self._deleted: dict[om.MObjectHandle, _DeletedCube] = {}
+        self._deleted: dict[om.MObjectHandle, _DeletedMain] = {}
         self._deleted_focus: dict[om.MObjectHandle, _DeletedFocus] = {}
+        self._values: dict[
+            tuple[om.MObjectHandle, om.MObjectHandle],
+            ctrl_shp.MainValueMemory,
+        ] = {}
         self._dormant: dict[
             tuple[om.MObjectHandle, om.MObjectHandle],
             ctrl_shp.DeformationSettings,
@@ -109,12 +118,18 @@ class ShapeMemory:
             for key, saved in self._dormant.items()
             if key[0].isAlive() and key[1].isAlive()
         }
+        self._values = {
+            key: saved
+            for key, saved in self._values.items()
+            if key[0].isAlive() and key[1].isAlive()
+        }
 
     def _prepare(
         self,
         node: om.MObject,
         change: ctrl_shp.ShapeChange,
         focus: bool,
+        shape_type: ctrl_shp.ShapeName | None,
     ) -> _Pending:
         """今回の変更で失う情報だけを読み、既存の退避内容はまだ更新しない。"""
         parent = om.MObjectHandle(node)
@@ -123,13 +138,22 @@ class ShapeMemory:
             saved = self._deleted.get(parent)
             if saved is None:
                 return _Pending(node, path)
+            # None を挟んだ置換にも、直接置換と同じ優先順位を適用する
+            main = saved.main
+            values = saved.values
+            if shape_type is not None and main.shape_type != shape_type:
+                current, values = (
+                    values or ctrl_shp.MainValueMemory()
+                ).transfer_values(main, shape_type=shape_type)
+                main = replace(
+                    main, shape_type=shape_type, values=tuple(current.items())
+                )
             # 有効だった変形と通常版に退避していた変形を区別する
-            cube = saved.cube
-            deformation = cube.deformation or saved.dormant
+            deformation = main.deformation or saved.dormant
             if deformation is not None:
                 deformation = _remap(deformation)
-                if cube.deformable:
-                    cube = replace(cube, deformation=deformation)
+                if main.deformable:
+                    main = replace(main, deformation=deformation)
             paired = saved.focus
             if (
                 paired is not None
@@ -141,8 +165,9 @@ class ShapeMemory:
                 path,
                 original=saved.original,
                 deformation=deformation,
-                cube=cube,
+                main=main,
                 focus=paired.remap() if paired else None,
+                values=values,
             )
 
         state = ctrl_shp.shape_state(node)
@@ -163,6 +188,10 @@ class ShapeMemory:
             original,
             deformation,
             shape.name.rpartition(":")[2],
+            shape_type=shape_type or state.shape_type if not focus else None,
+            values=self._values.get((parent, original)) if not focus else None,
+            switching=shape_type is not None
+            and shape_type != state.shape_type,
         )
 
     def _changes(
@@ -226,7 +255,7 @@ class ShapeMemory:
         self, targets: tuple[om.MObject, ...], *, focus_only: bool
     ) -> None:
         """全接続の切断前に、明示的な OFF と None の退避内容を分けて取得する。"""
-        cubes: dict[om.MObjectHandle, _DeletedCube] = {}
+        mains: dict[om.MObjectHandle, _DeletedMain] = {}
         boxes: dict[om.MObjectHandle, _DeletedFocus] = {}
         for node in targets:
             parent = om.MObjectHandle(node)
@@ -248,16 +277,17 @@ class ShapeMemory:
             if main is None:
                 raise ValueError(f"本体がありません: {state.controller_path}")
             original = om.MObjectHandle(main.m_obj)
-            cubes[parent] = _DeletedCube(
+            mains[parent] = _DeletedMain(
                 original,
                 ctrl_shp.capture_main_settings(main),
                 self._dormant.get((parent, original)),
                 saved,
+                self._values.get((parent, original)),
             )
 
         # Undo履歴からEditorを保持せず、実行直前に保護された親も変更しない
         owner = ref(self)
-        before_cubes = {key: self._deleted.get(key) for key in cubes}
+        before_mains = {key: self._deleted.get(key) for key in mains}
         before_boxes = {key: self._deleted_focus.get(key) for key in boxes}
 
         def update(forward: bool) -> None:
@@ -265,11 +295,11 @@ class ShapeMemory:
             memory = owner()
             if memory is None:
                 return
-            for parent, cube in cubes.items():
+            for parent, main in mains.items():
                 if forward:
-                    if not cube.original.isValid():
-                        memory._deleted[parent] = cube
-                elif (previous := before_cubes[parent]) is not None:
+                    if not main.original.isValid():
+                        memory._deleted[parent] = main
+                elif (previous := before_mains[parent]) is not None:
                     memory._deleted[parent] = previous
                 else:
                     memory._deleted.pop(parent, None)
@@ -305,13 +335,21 @@ class ShapeMemory:
             self._delete(targets, focus_only=False)
             return
 
+        # 事前確認を通過した本体名だけを形状ごとの設定に使用する
+        target = cast(ctrl_shp.ShapeName | None, shape_type)
         pending = [
-            self._prepare(node, change, role == "focus")
+            self._prepare(node, change, role == "focus", target)
             for node, change in changes
         ]
-        self._build(pending, targets, shape_type, role, deformable)
+        # 実体を渡す前後だけフルパスで対応付け、置換中の設定取得を重複させない
+        transfer = {
+            item.path: item.values or ctrl_shp.MainValueMemory()
+            for item in pending
+            if item.switching
+        }
+        self._build(pending, targets, shape_type, role, deformable, transfer)
         # 両役の実体が揃ってから退避中の配線や切断候補も追従させる
-        replacements = self._remember(pending, role or "main")
+        replacements = self._remember(pending, role or "main", transfer)
         paired = [
             _Pending(
                 item.parent,
@@ -334,17 +372,18 @@ class ShapeMemory:
         shape_type: str | None,
         role: ctrl_shp.ShapeRole | None,
         deformable: bool | None,
+        transfer: dict[str, ctrl_shp.MainValueMemory],
     ) -> None:
         """置換時は現行の静的な値を優先し、再作成時だけ削除時の値を渡す。"""
-        cubes: dict[str, ctrl_shp.MainSettings] = {}
+        mains: dict[str, ctrl_shp.MainSettings] = {}
         boxes: dict[str, ctrl_shp.FocusSettings] = {}
         retained: dict[om.MObjectHandle, ctrl_shp.DeformationSettings] = {}
         for item in pending:
-            if item.cube is not None:
-                cubes[item.path] = (
-                    replace(item.cube, deformation=item.deformation)
+            if item.main is not None:
+                mains[item.path] = (
+                    replace(item.main, deformation=item.deformation)
                     if deformable
-                    else item.cube
+                    else item.main
                 )
             elif (
                 deformable is False
@@ -360,11 +399,12 @@ class ShapeMemory:
                         item.name, (), item.deformation
                     )
                 else:
-                    cubes[item.path] = ctrl_shp.MainSettings(
+                    assert item.shape_type is not None
+                    mains[item.path] = ctrl_shp.MainSettings(
                         item.name,
                         (),
                         item.deformation,
-                        shape_type=ctrl_shp.names.CUBE,
+                        shape_type=item.shape_type,
                     )
         if role is None:
             paired = {
@@ -376,7 +416,8 @@ class ShapeMemory:
                 *targets,
                 shape_type=shape_type,
                 deformable=deformable,
-                main_settings=cubes,
+                main_settings=mains,
+                value_memory=transfer or None,
                 retained_inputs=retained,
                 focus_settings={
                     path: box.settings for path, box in paired.items()
@@ -384,7 +425,7 @@ class ShapeMemory:
                 originals={
                     item.path: item.original
                     for item in pending
-                    if item.cube is not None and item.original is not None
+                    if item.main is not None and item.original is not None
                 },
                 focus_originals={
                     path: box.original for path, box in paired.items()
@@ -396,7 +437,7 @@ class ShapeMemory:
                 *targets,
                 role=role,
                 deformable=deformable,
-                settings=boxes if role == "focus" else cubes,
+                settings=boxes if role == "focus" else mains,
                 retained_inputs=retained,
             )
 
@@ -404,14 +445,24 @@ class ShapeMemory:
         self,
         pending: list[_Pending],
         role: ctrl_shp.ShapeRole,
+        transfer: dict[str, ctrl_shp.MainValueMemory] | None = None,
     ) -> dict[om.MObjectHandle, om.MObjectHandle]:
-        """通常版の実体ごとに設定を分け、Undoで戻った古い版にも対応する。"""
+        """置換後の実体ごとに設定を分け、Undoで戻った形状や版の記録も残す。"""
         restored: dict[str, ctrl_shp.DeformationSettings] = {}
         replacements: dict[om.MObjectHandle, om.MObjectHandle] = {}
         for item in pending:
             if item.original is not None and item.original.isValid():
                 continue
-            if item.original is None and item.deformation is None:
+            values = (
+                transfer.get(item.path, item.values)
+                if transfer
+                else item.values
+            )
+            if (
+                item.original is None
+                and item.deformation is None
+                and values is None
+            ):
                 continue
             state = ctrl_shp.shape_state(item.parent)
             shape = (
@@ -425,6 +476,8 @@ class ShapeMemory:
             if item.original is not None and item.original.isAlive():
                 replacements[item.original] = handle
 
+            if values is not None:
+                self._values[om.MObjectHandle(item.parent), handle] = values
             if item.deformation is None:
                 continue
             # 再作成では通常版と変形版が混在するため、結果を親ごとに調べる
@@ -453,14 +506,14 @@ class ShapeMemory:
         for parent, deleted in self._deleted.items():
             if deleted.original in replacements:
                 continue
-            cube = deleted.cube
-            if cube.deformation is not None:
-                cube = replace(
-                    cube, deformation=_remap(cube.deformation, replacements)
+            main = deleted.main
+            if main.deformation is not None:
+                main = replace(
+                    main, deformation=_remap(main.deformation, replacements)
                 )
             self._deleted[parent] = replace(
                 deleted,
-                cube=cube,
+                main=main,
                 dormant=(
                     _remap(deleted.dormant, replacements)
                     if deleted.dormant

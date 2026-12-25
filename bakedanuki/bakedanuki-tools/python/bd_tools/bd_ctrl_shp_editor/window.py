@@ -1132,10 +1132,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
 
     def _apply_shape(self, index: int) -> None:
         """利用者の確定時だけ選択分を編集し、失敗した場合も実際の形状を示す。"""
-        # 直前のMaya選択や登録先の改名・削除を、対象の確定より先に反映する
-        if self._tree_pending or self._selection_pending:
-            self._flush_updates()
-        if self.is_disposed or not self.shape_combo.isEnabled():
+        if self.is_disposed:
+            return
+        # 直前の選択変更や外部からの本体の差し替えを、操作可否の判定前に反映する
+        self._flush_updates()
+        if not self.shape_combo.isEnabled():
             return
         try:
             self.editor.set_shape(

@@ -167,6 +167,39 @@ def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
     assert window.selected_controllers() == names
 
 
+@pytest.mark.parametrize("deformable", (False, True))
+def test_toggle_rechecks_circle_before_changing_version(
+    window: CtrlShpEditorWindow, deformable: bool
+) -> None:
+    """代表以外をCircleに差し替えた直後の変形切替では両方の本体を保つ。"""
+    if deformable:
+        window.editor.set_deformable("arm", "hand", deformable=True)
+    _select("arm", "hand")
+    window.tabs.setCurrentIndex(3)
+    check = window.deformable_check
+    assert check.isEnabled() and check.isChecked() == deformable
+
+    # 本体の差し替え通知を処理するより先に、以前の表示のままクリックする
+    window.editor.set_shape("arm", shape_type="Circle")
+    bodies = ("armBDMainShape", "handBDMainShape")
+    before = cmds.ls(*bodies, uuid=True)
+    cmds.flushUndo()
+    check.click()
+    _events()
+    assert cmds.ls(*bodies, uuid=True) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert not check.isEnabled() and "Circle" in check.toolTip()
+    assert check.isChecked() == deformable
+    assert window.shape_combo.placeholderText() == "Mixed"
+    assert not window.shape_combo.isEnabled()
+
+    # 同じ選択のまま対応する本体に戻せば操作を再開できる
+    window.editor.set_shape("arm", shape_type="Cube")
+    _events()
+    assert check.isEnabled() and check.isChecked() == deformable
+    assert window.shape_combo.isEnabled()
+
+
 def test_toggle_rechecks_protection_and_locks(
     window: CtrlShpEditorWindow,
 ) -> None:

@@ -4,6 +4,9 @@
 リガーがビューポートで形状を試しながら調整し、その設定を別のリグや派生キャラクターにも
 適用できるようにします。
 
+Pythonの `Editor.set_shape()` で[CubeとCircleを往復](#工程6-4-異なる形状間の設定の引き継ぎと一時保持)すると、
+両形状の共通値と固有値を同じEditor内で引き継げます。画面の形状選択は現在Cubeと`None`です。
+
 通常版・変形版Cubeの[形状59項目](#工程4-3-形状タブの残り7区画)、
 [描画11項目](#工程4-4-描画タブ)、[カラー7項目](#工程4-5-カラータブ)の計77項目を編集できます。
 [複数の属性行への一括入力](#工程4-2-4-属性行の複数選択と右クリックメニュー)、
@@ -270,8 +273,8 @@ editor.select_controllers(arm)
 | `shape_states(*items)` | `controller_names()`と同じ対象・順序で[現在のシェイプを照会](#工程3-1-1と3-1-2-既存のシェイプの認識) |
 | `capture_settings(*items)` | 登録短名ごとに本体とフォーカスの実際の設定・変形接続を取得 |
 | `preview_shape(*items, shape_type=..., deformable=None)` | [作成・置換・削除の予定と実行できない理由を確認](#工程3-2と3-3-作成と削除) |
-| `set_shape(*items, shape_type="Cube", deformable=None)` | 本体を作成し、削除時に有効だったフォーカスも復元。変形状態を明示すると既存のCubeを含め本体だけを指定の版に揃える |
-| `set_shape(*items, shape_type=None)` | 親と登録を維持して通常版・変形版Cubeとフォーカスを一括削除 |
+| `set_shape(*items, shape_type="Cube", deformable=None)` | `"Cube"` または `"Circle"` を作成・置換。形状を戻すと固有の値も復元。変形状態を明示すると本体だけを指定の版に揃える |
+| `set_shape(*items, shape_type=None)` | 親と登録を維持してCube・Circleの通常版・変形版とフォーカスを一括削除 |
 | `preview_deformable(*items, deformable=..., role="main")` | 本体またはフォーカスの切り替え予定と除外・中止理由を取得 |
 | `set_deformable(*items, deformable=..., role="main")` | 既存の役割だけを通常版・変形版に切り替え、退避した設定を復元 |
 | `preview_focus(*items, enabled=...)` | フォーカスの作成・削除の予定と除外・中止理由を取得 |
@@ -3015,11 +3018,44 @@ for name, item in editor.capture_settings("L_arm_ctrl", "R_arm_ctrl").items():
 戻す形状と一致する本体設定を `main_settings=` に渡します。
 使用例はbakedanuki-utilの `docs/maya/ctrl_shp.md`「工程6-3」にあります。
 
-**Editorでの本体変更は引き続きCubeに限ります。** Circle固有の値を保持できるようになるまで、
-既存のCircleをEditorから削除・置換したり、版を変更したりする操作を防ぎます。
-表示時と実行直前に同じ条件で確認するため、表示後にシーン側でCubeをCircleに差し替えた場合も
-未対応の本体を変更しません。全形状の設定照会とフォーカス単独の操作は従来どおりです。
-[形状間の設定と一時保持](#形状間の設定と一時保持)は工程6-4、形状選択欄の拡張は工程6-7で扱います。
+### 工程6-4 異なる形状間の設定の引き継ぎと一時保持
+
+Pythonの `Editor` では、同じインスタンスで形状を選び直すだけで
+[共通属性の最新値と固有属性の退避値](#形状間の設定と一時保持)を引き継げます。
+次はルート名前空間にある本体なしの `arm` を使った例です。
+
+```python
+from maya import cmds
+
+from bd_tools.bd_ctrl_shp_editor import Editor
+from bd_util.maya import ctrl_shp
+
+editor = Editor()
+editor.add_controllers("arm")
+editor.set_shape("arm", shape_type=ctrl_shp.names.CUBE)
+cmds.setAttr("armBDMainShape.scale1P2", 0.75)
+editor.set_shape("arm", shape_type=ctrl_shp.names.CIRCLE)
+cmds.setAttr("armBDMainShape.geoScaleX", 3.0)
+cmds.setAttr("armBDMainShape.offset2", 5.0)
+
+editor.set_shape("arm", shape_type=ctrl_shp.names.CUBE)
+assert cmds.getAttr("armBDMainShape.scale1P2") == 0.75
+assert cmds.getAttr("armBDMainShape.geoScaleX") == 3.0
+editor.set_shape("arm", shape_type=None)
+editor.set_shape("arm", shape_type=ctrl_shp.names.CIRCLE)
+assert cmds.getAttr("armBDMainShape.offset2") == 5.0
+```
+
+- `deformable` を省略した場合は親ごとの版を保ちます。通常版を経由しても、
+  退避中の変形入力、接続方式、手動で切断した候補を維持します。
+  `None` から別の形状を再作成した場合も、削除時に有効だったフォーカスを復元します。
+- 親と本体の実体で記録を分けます。親を改名しても引き継ぎ、同名の別ノードや
+  別のEditorには渡しません。追加属性で除外された親や失敗した操作の記録は更新しません。
+  Undo／Redo後はその時点の本体の記録を使います。`capture_settings()` が返すのは
+  シーンにある設定だけです。
+- **画面の操作範囲**　形状選択欄の拡張は工程6-7です。Circleを含む選択では画面からの
+  本体の置換・削除と版の切り替えを無効にし、理由をツールチップに表示します。
+  異なる形状をまとめた静的な属性の編集は工程6-5で扱います。
 
 ### 形状タイプとアイコン一覧
 
@@ -3102,6 +3138,9 @@ Cubeにはこの項目がないため、利用可能な退避値または既定�
 
 - Cubeで自動的に補われた `AtEnd` をそのままにすると、ArcRadialに戻したときは `AtApex` を復元します。
 - Cubeで `AtEnds` に変更した場合は、ArcRadialにもその最新の指定を反映します。
+
+設定の変換では置換時の値と補完時の値を比較します。補完された値を選び直した場合も
+同じ値なら元の項目を維持します。円弧の実際の置換は工程6-10で扱います。
 
 一時保持は同じEditorの編集中だけ有効です。シーン切り替えやEditorの破棄で消去し、
 シーン保存・JSON出力には含めません。Undo／Redoで戻した時点から編集をやり直せるようにします。
