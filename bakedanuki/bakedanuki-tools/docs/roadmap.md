@@ -631,7 +631,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **6-6（util・C++）**　[全形状の変形前の範囲取得](bd_ctrl_shp_editor.md#工程6-6-全形状の変形前の範囲取得)に対応。`Editor.fit_focus()` で各親の既存の枠を一括更新する。
   - [x] **6-7（tools・util）**　[形状タイプの検索と変更可否の一括判定](bd_ctrl_shp_editor.md#工程6-7-形状タイプの検索と変更可否の一括判定)に対応。画面からCubeとCircleを相互に置換できる。
   - [x] **6-8（tools）**　[形状ごとの属性編集UIの切り替え](bd_ctrl_shp_editor.md#工程6-8-形状ごとの属性編集uiの切り替え)に対応。CubeとCircleのどちらが代表でも5タブを利用できる。
-  - [ ] **6-9（tools・util）**　Cube・CircleでのUI総合確認
+  - [x] **6-9（tools・util）**　[Cube・CircleでのUI総合確認](testing.md#工程6-9-cubecircleでのui総合確認)。選択順と編集結果、接続の復元と再試行を照合し、置換時のスクロール移動を修正した。
   - [ ] **6-10（tools・util）**　残り30形状への段階的な展開
   - [ ] **6-11（util）**　実際のノードからのアイコン生成・配布とパス取得APIの整備
   - [ ] **6-12（tools）**　折りたためるアイコン一覧とComboBoxの連動

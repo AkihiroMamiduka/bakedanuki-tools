@@ -12,7 +12,7 @@ from maya import cmds
 
 from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, Editor, Group
 from bd_util.maya.ctrl_shp import ControllerSettings, _build
-from bd_util.ui import qt
+from bd_util.ui import FloatValueStepSpinBox, qt
 
 _scene = cast(Callable[..., str], cmds.file)
 _PARENTS = ("arm", "hand")
@@ -70,7 +70,9 @@ def _capture(editor: Editor) -> _State:
     return state
 
 
-def _api_history(editor: Editor, group: Group) -> list[_State]:
+def _api_history(
+    editor: Editor, group: Group, shape_type: str
+) -> list[_State]:
     """グループへの一括操作ごとに結果を記録し、Undoで初期状態へ戻す。"""
     main = editor.deform_inputs()
     focus = editor.deform_inputs(role="focus")
@@ -83,7 +85,7 @@ def _api_history(editor: Editor, group: Group) -> list[_State]:
         lambda: editor.copy_deformation_to_focus(group),
         lambda: editor.set_focus(group, enabled=False),
         lambda: editor.set_shape(group, shape_type=None),
-        lambda: editor.set_shape(group, shape_type="Cube"),
+        lambda: editor.set_shape(group, shape_type=shape_type),
         lambda: editor.set_focus(group, enabled=True),
         lambda: focus.reconnect(group, destination=_Y),
     ):
@@ -114,7 +116,9 @@ def _choose(combo: qt.QComboBox, index: int) -> None:
     combo.activated.emit(index)
 
 
-def _ui_edits(window: CtrlShpEditorWindow) -> Iterator[Callable[[], None]]:
+def _ui_edits(
+    window: CtrlShpEditorWindow, shape_type: str
+) -> Iterator[Callable[[], None]]:
     """同じ手順を、タブ切り替え後の各ウィジェットから順に実行できるようにする。"""
     window.tabs.setCurrentIndex(3)
     _events()
@@ -134,7 +138,8 @@ def _ui_edits(window: CtrlShpEditorWindow) -> Iterator[Callable[[], None]]:
     window.tabs.setCurrentIndex(0)
     _events()
     yield lambda: _choose(window.shape_combo, 0)
-    yield lambda: _choose(window.shape_combo, 1)
+    combo = window.shape_combo
+    yield lambda: _choose(combo, combo.findText(shape_type))
     window.tabs.setCurrentIndex(4)
     _events()
     yield tab.check.click
@@ -161,15 +166,22 @@ def _window() -> Generator[CtrlShpEditorWindow, None, None]:
         _events()
 
 
-def test_ui_matches_group_edits_and_history(rig: tuple[Editor, Group]) -> None:
+@pytest.mark.parametrize("shape_type", ("Cube", "Circle"))
+def test_ui_matches_group_edits_and_history(
+    rig: tuple[Editor, Group], shape_type: str
+) -> None:
     """UIと単独のEditorで配線、設定、選択、各操作のUndo単位が揃う。"""
-    history = _api_history(*rig)
+    editor, group = rig
+    editor.set_shape(group, shape_type=shape_type)
+    cmds.flushUndo()
+    history = _api_history(editor, group, shape_type)
     with _window() as window:
         assert _capture(window.editor) == history[0]
         cmds.flushUndo()
 
         # UI独自の編集や表示同期による余分なUndo履歴も検出する
-        for edit, expected in zip(_ui_edits(window), history[1:], strict=True):
+        edits = _ui_edits(window, shape_type)
+        for edit, expected in zip(edits, history[1:], strict=True):
             edit()
             _events()
             assert window.selected_controllers() == _PARENTS
@@ -186,11 +198,13 @@ def test_ui_matches_group_edits_and_history(rig: tuple[Editor, Group]) -> None:
         assert cmds.undoInfo(query=True, redoQueueEmpty=True)
 
 
+@pytest.mark.parametrize("shape_type", ("Cube", "Circle"))
 def test_restore_retry_after_reconnection_failure(
-    rig: tuple[Editor, Group], monkeypatch: pytest.MonkeyPatch
+    rig: tuple[Editor, Group], monkeypatch: pytest.MonkeyPatch, shape_type: str
 ) -> None:
     """再接続後に失敗しても選択と退避情報を維持し、再試行だけが履歴に残る。"""
     editor, group = rig
+    editor.set_shape(group, shape_type=shape_type)
     editor.set_deformable(group, role="focus", deformable=True)
     editor.fit_focus(group)
     editor.copy_deformation_to_focus(group)
@@ -215,7 +229,8 @@ def test_restore_retry_after_reconnection_failure(
 
         with monkeypatch.context() as patch:
             patch.setattr(_build, "reconnect_shapes", fail)
-            _choose(window.shape_combo, 1)
+            index = window.shape_combo.findText(shape_type)
+            _choose(window.shape_combo, index)
             _events()
         assert restored == [before]
         assert window.selected_controllers() == _PARENTS
@@ -223,9 +238,9 @@ def test_restore_retry_after_reconnection_failure(
         assert _capture(window.editor) == empty
 
         # 選択をやり直さずに再試行し、削除と再作成の2操作だけを往復する
-        _choose(window.shape_combo, 1)
+        _choose(window.shape_combo, index)
         _events()
-        assert window.shape_combo.currentText() == "Cube"
+        assert window.shape_combo.currentText() == shape_type
         assert _capture(window.editor) == before
         for action in (cmds.undo, cmds.redo):
             for expected in (empty, before):
@@ -237,6 +252,71 @@ def test_restore_retry_after_reconnection_failure(
                 assert cmds.undoInfo(query=True, undoQueueEmpty=True)
             else:
                 assert cmds.undoInfo(query=True, redoQueueEmpty=True)
+
+
+def test_partial_replacement_can_retry_and_edit_after_rollback(
+    rig: tuple[Editor, Group], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """保護対象を含む置換に失敗しても代表の行と接続を戻し、再試行できる。"""
+    editor, group = rig
+    editor.set_shape(group, shape_type="Circle")
+    editor.set_values(group, values={"offset2": 3.5})
+    cmds.addAttr("armBDMainShape", longName="keep", attributeType="bool")
+    before = _capture(editor)
+    reconnect = cast(Callable[..., object], _build.reconnect_shapes)
+    replaced: list[str] = []
+
+    def fail(*args: object, **kwargs: object) -> None:
+        """代表を置換して入力を接続した後、操作を中止する。"""
+        reconnect(*args, **kwargs)
+        node_type = cmds.nodeType("handBDMainShape")
+        assert isinstance(node_type, str)
+        replaced.append(node_type)
+        raise RuntimeError("部分置換の巻き戻しテスト")
+
+    with _window() as window:
+        combo = window.shape_combo
+        panel = window.shape_attributes
+        index = combo.findText("Cube")
+        cmds.flushUndo()
+        with monkeypatch.context() as patch:
+            patch.setattr(_build, "reconnect_shapes", fail)
+            _choose(combo, index)
+            _events()
+        assert replaced == ["bdCtrlShp_DeformableCube"]
+        assert _capture(window.editor) == before
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        assert combo.currentText() == "Circle"
+        assert panel.controller_names == _PARENTS
+        assert "offset2P" not in panel.rows
+        field = panel.rows["offset2"].editor
+        assert isinstance(field, FloatValueStepSpinBox)
+        assert field.spin_box.value() == 3.5
+
+        # 選択はそのままで代表だけを置換し、Undo／Redo後の共通欄から編集する
+        _choose(combo, index)
+        _events()
+        updated = _capture(window.editor)
+        assert cmds.objExists("armBDMainShape.keep")
+        assert updated["arm"] == before["arm"]
+        assert combo.placeholderText() == "Mixed"
+        assert "offset2P" in panel.rows and "offset2" not in panel.rows
+        cmds.undo()
+        _events()
+        assert _capture(window.editor) == before
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        cmds.redo()
+        _events()
+        assert _capture(window.editor) == updated
+        field = panel.rows["offset1P"].editor
+        assert isinstance(field, FloatValueStepSpinBox)
+        field.spin_box.stepBy(1)
+        _events()
+        assert cmds.getAttr("armBDMainShape.offset1P") == 4.0
+        assert cmds.getAttr("handBDMainShape.offset1P") == 6.0
+        cmds.undo()
+        _events()
+        assert _capture(window.editor) == updated
 
 
 def test_connected_extra_attribute_keeps_shared_wiring(

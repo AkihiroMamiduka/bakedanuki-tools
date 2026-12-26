@@ -2808,6 +2808,41 @@ def test_shape_attributes_switch_layout_on_circle_undo_redo(
     assert panel.rows["partSize"].isVisible()
 
 
+@pytest.mark.parametrize("via_none", (False, True))
+def test_focused_shape_replacement_keeps_scroll_position(
+    window: CtrlShpEditorWindow, via_none: bool
+) -> None:
+    """値欄から形状を切り替えても旧シェイプの末尾へフォーカスを送らない。"""
+    _select_cubes(window)
+    window.resize(640, 480)
+    window.activateWindow()
+    combo = window.shape_combo
+    panel = window.shape_attributes
+    first = _offset_editor(window).spin_box
+    first.setFocus()
+    _events()
+    panel.verticalScrollBar().setValue(24)
+    assert first.hasFocus() and panel.verticalScrollBar().value() == 24
+
+    # 検索欄を閉じると、置換の直前に元の数値欄へフォーカスが戻る
+    for shape in (("None", "Circle") if via_none else ("Circle",)):
+        combo.showPopup()
+        combo.search_edit.setText(shape)
+        _press(combo.search_edit, qt.Qt.Key.Key_Return)
+        assert combo.currentText() == shape
+    assert panel.verticalScrollBar().value() == 24
+
+    # 切り替え後も利用者が押したTabでは次の入力欄へ進む
+    window.activateWindow()
+    first.setFocus()
+    _events()
+    assert first.hasFocus()
+    _press(first, qt.Qt.Key.Key_Tab)
+    second = panel.rows["offset1N"].editor
+    assert isinstance(second, FloatValueStepSpinBox)
+    assert second.spin_box.hasFocus()
+
+
 def test_tab_follows_group_order_after_expanding_offset(
     window: CtrlShpEditorWindow,
 ) -> None:
