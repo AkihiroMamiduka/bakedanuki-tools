@@ -152,6 +152,15 @@ def test_mixed_focus_and_versions(window: CtrlShpEditorWindow) -> None:
     assert tab.check.checkState() == _STATE.PartiallyChecked
     assert not tab.show_check.isVisible()
     assert not tab.deform_panel.rows
+
+    # 両方の本体を削除できても、枠だけの削除では枠のないhandを残す
+    query = window.editor.controller_query()
+    names = window.selected_controllers()
+    deletion = query.preview_shapes(*names)[None]
+    assert [c.action for c in deletion.changes] == ["delete", "delete"]
+    frames = query.preview_focus(*names, enabled=False)
+    assert [c.action for c in frames.changes] == ["delete", "unchanged"]
+
     _click(tab.check)
     assert tab.check.checkState() == _STATE.Checked
     deform = tab.deformable_check

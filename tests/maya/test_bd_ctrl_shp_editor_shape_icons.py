@@ -147,6 +147,51 @@ def test_icons_follow_external_selection_and_protection(
     _check(window, "None")
 
 
+@pytest.mark.parametrize("tab", (3, 4), ids=("deform", "focus"))
+def test_hidden_shape_choices_follow_selection_and_protection(
+    window: CtrlShpEditorWindow, tab: int
+) -> None:
+    """変形・フォーカスの表示中も選択と保護理由を追い、形状に戻って照合する。"""
+    editor = window.editor
+    editor.set_shape("arm", shape_type="Cube")
+    editor.set_shape("hand", shape_type="Circle", deformable=True)
+    editor.set_focus("arm", "hand", enabled=True)
+    cmds.select("hand", replace=True)
+    _check(window, "Circle")
+    window.tabs.setCurrentIndex(tab)
+    combo = window.shape_combo
+
+    # 代表を変えずにarmを加え、ロックされた本体を残せる候補だけを許可する
+    cmds.lockNode("armBDMainShape", lock=True)
+    try:
+        cmds.select("arm", "hand", replace=True)
+        _check(window, "Mixed")
+        assert window.tabs.currentIndex() == tab and not combo.isVisible()
+        assert [
+            combo.itemText(i)
+            for i in range(combo.count())
+            if combo.is_selectable(i)
+        ] == ["Cube"]
+        assert "ロック" in combo.toolTip()
+    finally:
+        cmds.lockNode("armBDMainShape", lock=False)
+
+    # 追加属性ならarmだけを除外し、handの削除と別形状への置換を許可する
+    cmds.addAttr("armBDMainShape", longName="keep", attributeType="bool")
+    _check(window, "Mixed")
+    assert window.tabs.currentIndex() == tab and not combo.isVisible()
+    assert combo.is_selectable(0)
+    assert combo.is_selectable(combo.findText("Gear"))
+    assert not combo.is_selectable(combo.findText("Circle"))
+    assert "keep" in combo.toolTip() and "ロック" not in combo.toolTip()
+
+    window.tabs.setCurrentIndex(0)
+    _check(window, "Mixed")
+    assert combo.isVisible() and combo.is_selectable(0)
+    assert not window.shape_icons.buttons["Circle"].isEnabled()
+    assert window.shape_icons.buttons["Gear"].isEnabled()
+
+
 def test_icons_follow_combo_when_collapsed(
     window: CtrlShpEditorWindow,
 ) -> None:

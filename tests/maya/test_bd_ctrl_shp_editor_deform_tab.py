@@ -13,7 +13,7 @@ from maya.api import OpenMaya as om
 
 from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
 from bd_util.maya import ctrl_shp
-from bd_util.maya.ctrl_shp import _connections
+from bd_util.maya.ctrl_shp import _connections, operation
 from bd_util.ui import (
     BoolCheckBox,
     FloatValueStepSpinBox,
@@ -441,7 +441,7 @@ def test_preview_only_on_deform_tab(window: CtrlShpEditorWindow) -> None:
 def test_selection_shares_connections_with_visible_panel(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """選択更新ごとに各シェイプの配線を一度だけ列挙し、表示分だけ詳細を読む。"""
+    """形状欄と表示タブで保護と配線の確認を共有し、表示分だけ詳細を読む。"""
     editor = window.editor
     names = ("arm", "hand")
     editor.set_shape("hand", shape_type="Circle")
@@ -478,6 +478,11 @@ def test_selection_shares_connections_with_visible_panel(
         details.clear()
         with (
             patch.object(
+                operation,
+                "user_attributes",
+                wraps=getattr(operation, "user_attributes"),
+            ) as protection,
+            patch.object(
                 _connections,
                 "_direct_connections",
                 wraps=getattr(_connections, "_direct_connections"),
@@ -490,6 +495,7 @@ def test_selection_shares_connections_with_visible_panel(
             for call in direct.call_args_list
         ]
         assert sorted(shapes) == sorted(bodies + boxes)
+        assert protection.call_count == len(bodies + boxes)
         assert tuple(details) == expected
 
 
