@@ -73,7 +73,7 @@ def test_icon_grid_and_both_shape_versions(
     """未選択から作成し、通常版と変形版を維持して全形状を確定する。"""
     group = window.shape_icons
     buttons = group.buttons
-    assert group.is_expanded() and group.isVisible()
+    assert group.is_expanded() and not group.isVisible()
     assert tuple(buttons) == ctrl_shp.editable_shape_names()
     assert len(buttons) == 32
     _check(window, "")
@@ -82,6 +82,7 @@ def test_icon_grid_and_both_shape_versions(
     # 属性欄を表示しても全ボタンが8列4行で収まる
     cmds.select("arm", "hand", replace=True)
     _check(window, "None")
+    assert group.isVisible()
     buttons["Cube"].click()
     window.editor.set_deformable("hand", deformable=True)
     _check(window, "Cube")

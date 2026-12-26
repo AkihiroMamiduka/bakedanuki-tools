@@ -202,6 +202,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.search_edit = qt.QLineEdit(self.filter_group)
         self.tabs = qt.QTabWidget(self)
         self.tabs.setFixedWidth(STANDARD_ATTRIBUTE_EDITOR_WIDTH)
+        # 未選択で設定パネルを隠してもリストの幅を変えない
+        policy = self.tabs.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.tabs.setSizePolicy(policy)
         shape_tab = qt.QWidget()
         draw_tab = qt.QWidget()
         color_tab = qt.QWidget()
@@ -791,6 +795,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._timer.stop()
         try:
             names = self.selected_controllers()
+            # 本体のない親も作成対象に含め、未選択でも後続の同期で監視を解除する
+            self.tabs.setVisible(bool(names))
             if query is None:
                 query = self.editor.controller_query()
                 # クリック中のQt行を破棄せず、Pythonからの階層編集も操作後に反映する

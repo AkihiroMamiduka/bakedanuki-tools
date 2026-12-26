@@ -1540,6 +1540,37 @@ def test_fixed_attribute_editor_width(window: CtrlShpEditorWindow) -> None:
     assert left.width() == left.minimumSizeHint().width()
 
 
+def test_settings_panel_follows_filtered_targets(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """検索で編集対象を失うと監視を解除し、解除後は元のタブと幅に戻す。"""
+    tree = window.controller_tree
+    width = tree.width()
+    assert not window.tabs.isVisible()
+    _select_cubes(window)
+    window.tabs.setCurrentIndex(1)
+    _events()
+    draw = window.draw_attributes
+    watched = _watched_names(draw.rows)
+    assert watched and window.tabs.isVisible()
+    assert tree.width() == width
+
+    # 検索に一致する選択がなくなっても左側を広げない
+    window.search_edit.setText("no_match")
+    _events()
+    assert not window.selected_controllers()
+    assert not window.tabs.isVisible()
+    assert not _watched_names(draw.rows)
+    assert tree.width() == width
+
+    window.search_edit.clear()
+    _events()
+    assert window.selected_controllers() == ("arm", "hand")
+    assert window.tabs.isVisible() and window.tabs.currentIndex() == 1
+    assert _watched_names(draw.rows) == watched
+    assert tree.width() == width
+
+
 @pytest.mark.parametrize("close_from_qt", (False, True))
 def test_shape_tab_layout_and_preferences(
     window: CtrlShpEditorWindow, close_from_qt: bool
@@ -1792,8 +1823,9 @@ def test_selection_refresh_survives_tab_change(
 def test_shape_combo_follows_registered_selection(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """未選択と空グループでは空欄にし、登録済みの本体を選択に応じて示す。"""
+    """未選択と空グループでは設定を隠し、本体のない親には作成欄を示す。"""
     combo = window.shape_combo
+    assert not window.tabs.isVisible()
     assert combo.count() == 33
     assert tuple(combo.itemText(i) for i in range(combo.count())) == (
         "None",
@@ -1830,8 +1862,17 @@ def test_shape_combo_follows_registered_selection(
     assert combo.currentText() == "Cube"
     _click_row(tree, tree.topLevelItem(2))
     assert not window.selected_controllers()
+    assert not window.tabs.isVisible()
     assert not combo.isEnabled() and combo.currentIndex() == -1
     assert not combo.placeholderText()
+
+    # 未選択と本体のない親を行き来しても、作成欄の表示を切り替える
+    _click_row(tree, tree.topLevelItem(1))
+    assert combo.isVisible() and combo.isEnabled()
+    assert combo.currentText() == "None"
+    tree.clearSelection()
+    _events()
+    assert not window.tabs.isVisible()
 
 
 @pytest.mark.parametrize("click", (False, True))
@@ -9850,6 +9891,7 @@ def test_tree_hidden_controllers_follow_search(
     window.show_controllers_check.click()
     _click_row(tree, root)
     _assert_synced(window, "hand", "arm")
+    assert window.shape_combo.isVisible()
 
     # 親の再選択もMayaからの個別選択も、絞り込んだ子だけを対象にする
     window.search_target_combo.setCurrentIndex(1)

@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` で編集対象がない間は、右側の[設定パネル](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#編集対象と設定パネル)を隠し、
+  リストの幅を維持します。本体がないコントローラーを選ぶと「形状」タブから作成できます。
+  シーンや設定の移行は不要です。
 - `bdCtrlShpEditor` で[複数のシェイプを一括置換](bakedanuki/bakedanuki-tools/docs/testing.md#工程6-14-5-一括置換の前後の照会)するときに、
   設定の退避と変形入力の復元にかかる時間を短縮しました。
   工程6-14-5の `bakedanuki-util` のPythonが必要です。シーンや設定の移行は不要です。
