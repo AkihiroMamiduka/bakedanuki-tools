@@ -132,3 +132,113 @@ def exercise_shapes(
         "methods": methods,
         "alternate": True,
     }
+
+
+def exercise_outliner(
+    nodes: Sequence[str], meter: Recorder, flush: Callable[[], None]
+) -> None:
+    """専用の Maya 本体で、アウトライナの UFE 項目表示だけを変更して比べる。"""
+    from maya import cmds
+
+    from bd_tools import bd_ctrl_shp_editor as tool
+
+    assert len(nodes) == 1001 and not cmds.about(batch=True)
+    assert cmds.workspaceControl("Outliner", query=True, visible=True)
+    editor = cmds.outlinerPanel(
+        "outlinerPanel1", query=True, outlinerEditor=True
+    )
+    initial = cmds.outlinerEditor(editor, query=True, showUfeItems=True)
+    assert isinstance(initial, (bool, int))
+    targets = tuple(nodes[:2])
+
+    def compare(label: str, change: Callable[[int], None]) -> None:
+        """同じシーンで表示を往復し、毎回同じ親2件だけを置換する。"""
+        for suffix, enabled in (("on", True), ("off", False), ("back", True)):
+            cmds.outlinerEditor(editor, edit=True, showUfeItems=enabled)
+            cmds.select(*targets, replace=True)
+            cmds.refresh(force=True)
+            flush()
+            assert cmds.workspaceControl("Outliner", query=True, visible=True)
+            assert (
+                cmds.outlinerEditor(editor, query=True, showUfeItems=True)
+                == enabled
+            )
+            cmds.flushUndo()
+            for i in meter.trials:
+                meter.step(f"{label}_{suffix}", partial(change, i))
+                assert tuple(cmds.ls(selection=True)) == targets
+                if label == "icon":
+                    check("Circle" if i % 2 == 0 else "Cube")
+
+    def replace_locators(_: int) -> None:
+        """標準コマンドの削除と同名再作成だけを実行する。"""
+        for parent in targets:
+            shape = parent + "Shape"
+            cmds.delete(shape)
+            cmds.createNode(
+                "locator", name=shape, parent=parent, skipSelect=True
+            )
+
+    def replace_bodies(i: int) -> None:
+        """同じ2件を選択したままアイコンで異なる形状に変更する。"""
+        name = "Circle" if i % 2 == 0 else "Cube"
+        window.shape_icons.buttons[name].click()
+
+    def check(name: str) -> None:
+        """実体とフォーカスの位置、入力接続、選択表示を確認する。"""
+        assert cmds.nodeType(normal) == "bdCtrlShp_" + name
+        assert cmds.nodeType(deform) == "bdCtrlShp_Deformable" + name
+        assert cmds.listRelatives(target, shapes=True) == [focus, deform]
+        for shape in (deform, focus):
+            assert cmds.isConnected("driver.matrix", shape + ".deformMatrix")
+        assert cmds.isConnected("driver.scale", deform + ".deformScale")
+        assert window.selected_controllers() == targets
+        assert window.shape_combo.currentText() == name
+        assert window.shape_icons.buttons[name].isChecked()
+
+    try:
+        # 比較用の標準ノードでは残り999件を空の親のままにする
+        for parent in targets:
+            cmds.createNode(
+                "locator",
+                name=parent + "Shape",
+                parent=parent,
+                skipSelect=True,
+            )
+        compare("locator", replace_locators)
+        cmds.delete([parent + "Shape" for parent in targets])
+
+        # 本体1,001件のうち、登録するのは通常版と変形版の1件ずつ
+        cmds.loadPlugin("bdUtilNodes.mll", quiet=True)
+        for parent in nodes:
+            cmds.createNode(
+                "bdCtrlShp_Cube",
+                name=parent + "BDMainShape",
+                parent=parent,
+                skipSelect=True,
+            )
+        cmds.createNode("transform", name="driver", skipSelect=True)
+        normal, deform = (p + "BDMainShape" for p in targets)
+        target = targets[1]
+        focus = target + "BDFocusBBShape"
+        window = tool.show()
+        window.editor.add_controllers(*targets)
+        window.editor.set_deformable(target, deformable=True)
+        window.editor.set_focus(target, enabled=True)
+        window.editor.set_deformable(target, role="focus", deformable=True)
+        for shape in (deform, focus):
+            cmds.connectAttr("driver.matrix", shape + ".deformMatrix")
+        cmds.connectAttr("driver.scale", deform + ".deformScale")
+        window.refresh()
+        flush()
+        assert window.isVisible()
+        compare("icon", replace_bodies)
+        cmds.undo()
+        flush()
+        check("Circle")
+        cmds.redo()
+        flush()
+        check("Cube")
+    finally:
+        cmds.outlinerEditor(editor, edit=True, showUfeItems=initial)
+        tool.dispose()

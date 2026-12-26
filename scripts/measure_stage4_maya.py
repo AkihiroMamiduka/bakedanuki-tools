@@ -56,10 +56,10 @@ def _launch() -> int:
         "--stage6",
         nargs="?",
         const="icon",
-        choices=("icon", "combo", "pair"),
+        choices=("icon", "combo", "pair", "outliner"),
         help=(
             "形状一覧と連続置換を測る。icon／combo は1,001件で先に使う欄を指定し、"
-            "pair は2件だけ登録してアイコンから始める"
+            "pair は2件のみ。outliner は Maya 本体で UFE 項目の表示を比較する"
         ),
     )
     mode.add_argument(
@@ -138,6 +138,8 @@ def _launch() -> int:
         help="mayapyとoffscreenのQtで各処理の時間と回数を記録する",
     )
     options = parser.parse_args()
+    if options.stage6 == "outliner" and options.standalone:
+        parser.error("アウトライナの比較には Maya 本体が必要です")
     if options.stage5 == "frame" and options.standalone:
         parser.error("フォーカス範囲の検証にはMaya本体が必要です")
     if options.selection_detail and not options.channel_selection:
@@ -524,6 +526,22 @@ def _run(settings, result, meter):
     cmds.select(nodes[-1], replace=True)
     _flush()
 
+    if settings.get("stage6") == "outliner":
+        from _stage6_editor import exercise_outliner
+
+        conditions.pop("channel_attribute")
+        conditions.update(
+            scenario="6-13",
+            mode="outliner",
+            selection=nodes[:2],
+            warmup=2,
+            samples=6,
+        )
+        # 操作本体と直後のイベント処理に分け、条件変更と照合は含めない
+        measure = Recorder(_flush, 6, warmup=2, split_drag=True)
+        exercise_outliner(nodes, measure, _flush)
+        result["outliner"] = measure.report()
+        return
     if settings.get("stage6"):
         conditions.pop("channel_attribute")
         conditions.update(
