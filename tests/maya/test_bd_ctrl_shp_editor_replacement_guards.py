@@ -5,12 +5,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from typing import cast
+from unittest.mock import patch
 
 import pytest
 from maya import cmds
 
 from bd_tools.bd_ctrl_shp_editor import Editor, Group
 from bd_util.maya import ctrl_shp
+from bd_util.maya.ctrl_shp import _connections, inspection
 
 
 @pytest.fixture
@@ -102,6 +104,118 @@ def test_explicit_shape_build_creates_and_replaces_in_one_undo(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     cmds.redo()
     assert editor.capture_settings(group) == after
+
+
+@pytest.mark.parametrize("recreate", (False, True))
+def test_shape_queries_before_and_after_replacement(
+    rig: tuple[Editor, Group], recreate: bool
+) -> None:
+    """置換前は事前確認、置換後は同名の新しい本体と枠の照会を共有する。"""
+    editor, group = rig
+    editor.set_shape(group, shape_type="Cube", deformable=True)
+    editor.set_focus(group, enabled=True)
+    editor.set_deformable(group, role="focus", deformable=True)
+    for name in ("arm", "hand", "wrist", "empty"):
+        for suffix in ("BDMainShape", "BDFocusBBShape"):
+            cmds.connectAttr("Rig:arm.matrix", name + suffix + ".deformMatrix")
+    if recreate:
+        editor.set_shape(group, shape_type=None)
+
+    # util自身の再検証を計測から分け、Editorが事前確認と退避で使った分を数える
+    execute = cast(Callable[..., None], ctrl_shp.set_shape)
+    with (
+        patch.object(
+            inspection, "_inspect", wraps=getattr(inspection, "_inspect")
+        ) as parents,
+        patch.object(
+            _connections,
+            "_direct_connections",
+            wraps=getattr(_connections, "_direct_connections"),
+        ) as links,
+    ):
+
+        def build(*args: object, **kwargs: object) -> None:
+            """実行直前の保護確認を含むコマンドの前後で計器を分ける。"""
+            assert parents.call_count == 4
+            assert links.call_count == (0 if recreate else 4)
+            execute(*args, **kwargs)
+            parents.reset_mock()
+
+        with patch.object(ctrl_shp, "set_shape", side_effect=build) as run:
+            editor.set_shape(group, shape_type="Circle")
+            run.assert_called_once()
+        # 本体と枠をともに再作成しても、新しい実体の取得は各親で1回
+        assert parents.call_count == 4
+    for state in editor.shape_states(group):
+        assert state.shape_type == "Circle"
+        assert state.deformable and state.focus_deformable
+        for shape in (state.main_shape, state.focus_bounding_box):
+            assert shape is not None
+            assert cmds.isConnected(
+                "Rig:arm.matrix", shape.name + ".deformMatrix"
+            )
+
+
+def test_recreated_pair_tracks_sources_through_mixed_replacement(
+    rig: tuple[Editor, Group],
+) -> None:
+    """同名で再作成した枠の接続と切断候補が、履歴ごとの本体を参照する。"""
+    editor, group = rig
+    editor.set_shape(
+        "arm", "hand", "empty", shape_type="Cube", deformable=True
+    )
+    editor.set_shape("wrist", shape_type="Circle")
+    cmds.addAttr("handBDMainShape", longName="keep", attributeType="bool")
+    editor.set_focus("empty", enabled=True)
+    editor.set_deformable("empty", role="focus", deformable=True)
+    editor.set_values("empty", values={"scale1P2": 0.25})
+    editor.set_values("empty", role="focus", values={"offset1P": 2.5})
+
+    # 本体から枠へのX入力を残し、Y入力だけを再接続の候補にする
+    body, frame = "emptyBDMainShape", "emptyBDFocusBBShape"
+    source, target = body + ".geoScale", frame + ".deformScale"
+    for axis in "XY":
+        cmds.connectAttr(source + axis, target + axis)
+    inputs = editor.deform_inputs(role="focus")
+    inputs.disconnect("empty", destination="deformScaleY")
+
+    def check_pair() -> None:
+        """同じ名前の旧本体がUndo履歴にあっても現在の実体だけを使う。"""
+        assert cmds.getAttr(frame + ".offset1P") == 2.5
+        assert cmds.isConnected(source + "X", target + "X")
+        assert not cmds.connectionInfo(target + "Y", isDestination=True)
+        candidate = inputs.candidate("empty", destination="deformScaleY")
+        main = editor.shape_states("empty")[0].main_shape
+        assert candidate is not None and main is not None
+        assert candidate.source_node.object() == main.m_obj
+
+    # armは置換、handは保護、wristは同型維持、emptyは本体と枠を同時に復元する
+    kept = cmds.ls("handBDMainShape", "wristBDMainShape", uuid=True)
+    old = cmds.ls(body, frame, uuid=True)
+    cmds.flushUndo()
+    editor.set_shape("empty", shape_type=None)
+    editor.set_shape(group, shape_type="Circle")
+    restored = cmds.ls(body, frame, uuid=True)
+    assert set(old).isdisjoint(restored)
+    assert cmds.nodeType(body) == "bdCtrlShp_DeformableCircle"
+    assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_DeformableCircle"
+    assert cmds.ls("handBDMainShape", "wristBDMainShape", uuid=True) == kept
+    check_pair()
+
+    # 2回の操作を往復してから手動で再接続し、Cube固有の値も取り戻す
+    cmds.undo()
+    assert not cmds.objExists(body) and not cmds.objExists(frame)
+    cmds.undo()
+    assert cmds.ls(body, frame, uuid=True) == old
+    check_pair()
+    cmds.redo()
+    cmds.redo()
+    assert cmds.ls(body, frame, uuid=True) == restored
+    check_pair()
+    inputs.reconnect("empty", destination="deformScaleY")
+    assert cmds.isConnected(source + "Y", target + "Y")
+    editor.set_shape("empty", shape_type="Cube")
+    assert cmds.getAttr(body + ".scale1P2") == 0.25
 
 
 @pytest.mark.parametrize("role", ("main", "focus"))

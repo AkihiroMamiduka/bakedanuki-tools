@@ -591,11 +591,9 @@ class Editor:
         退避した入力は警告せず、失われる配線や復元時の接続元の消失は警告する。
         追加属性のある置換対象は警告して除き、成功分を1回でUndoできる。
         """
-        nodes = tuple(self._target_nodes(items))
-        preview = ctrl_shp.ShapeQuery(*nodes).preview_deformable(
-            deformable=deformable, role=role
-        )
-        self._shapes.apply(nodes, preview, deformable, role=role)
+        query = ctrl_shp.ShapeQuery(*self._target_nodes(items))
+        preview = query.preview_deformable(deformable=deformable, role=role)
+        self._shapes.apply(query, preview, deformable, role=role)
 
     def preview_focus(
         self, *items: str | Group, enabled: bool
@@ -616,9 +614,9 @@ class Editor:
         既存のフォーカスの順序は変更しない。先頭に移すには
         `move_focus_first()` を使用する。
         """
-        nodes = tuple(self._target_nodes(items))
-        preview = ctrl_shp.preview_focus(*nodes, enabled=enabled)
-        self._shapes.apply_focus(nodes, preview, enabled)
+        query = ctrl_shp.ShapeQuery(*self._target_nodes(items))
+        preview = query.preview_focus(enabled=enabled)
+        self._shapes.apply_focus(query, preview, enabled)
 
     def preview_move_focus_first(
         self, *items: str | Group
@@ -682,11 +680,11 @@ class Editor:
         変形入力以外の接続は警告し、削除のUndo時だけ復旧する。
         追加属性を保護する親は警告して除き、ロックなどでは全件を中止する。
         """
-        nodes = tuple(self._target_nodes(items))
-        preview = ctrl_shp.ShapeQuery(*nodes).preview_shape(
+        query = ctrl_shp.ShapeQuery(*self._target_nodes(items))
+        preview = query.preview_shape(
             shape_type=shape_type, deformable=deformable
         )
-        self._shapes.apply(nodes, preview, deformable, shape_type=shape_type)
+        self._shapes.apply(query, preview, deformable, shape_type=shape_type)
 
     def get_values(
         self,

@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` で[複数のシェイプを一括置換](bakedanuki/bakedanuki-tools/docs/testing.md#工程6-14-5-一括置換の前後の照会)するときに、
+  設定の退避と変形入力の復元にかかる時間を短縮しました。
+  工程6-14-5の `bakedanuki-util` のPythonが必要です。シーンや設定の移行は不要です。
 - `bdCtrlShpEditor` の[フォーカスタブの表示更新](bakedanuki/bakedanuki-tools/docs/testing.md#工程6-14-4-フォーカスの調整枠の表示更新)で、
   調整枠の表示と編集可否の確認に同じ親と枠の情報を使うようにしました。
   工程6-14-4の `bakedanuki-util` のPythonが必要です。シーンや設定の移行は不要です。

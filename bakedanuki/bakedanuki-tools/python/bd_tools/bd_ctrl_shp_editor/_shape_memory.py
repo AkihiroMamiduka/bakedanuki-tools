@@ -141,12 +141,14 @@ class ShapeMemory:
 
     def _prepare(
         self,
-        node: om.MObject,
+        query: ctrl_shp.ShapeQuery,
+        summary: ctrl_shp.ShapeSummary,
         change: ctrl_shp.ShapeChange,
-        focus: bool,
+        role: ctrl_shp.ShapeRole,
         shape_type: ctrl_shp.ShapeName | None,
     ) -> _Pending:
         """今回の変更で失う情報だけを読み、既存の退避内容はまだ更新しない。"""
+        node = summary.controller
         parent = om.MObjectHandle(node)
         path = change.controller_path
         if change.action == "create":
@@ -181,10 +183,7 @@ class ShapeMemory:
                     main, deformation=_for_target(deformation, main.shape_type)
                 )
             paired = saved.focus
-            if (
-                paired is not None
-                and ctrl_shp.shape_summary(node).focus_bounding_boxes
-            ):
+            if paired is not None and summary.focus_bounding_boxes:
                 paired = None
             return _Pending(
                 node,
@@ -197,70 +196,76 @@ class ShapeMemory:
                 values=values,
             )
 
-        state = ctrl_shp.shape_state(node)
-        shape = state.focus_bounding_box if focus else state.main_shape
+        # 変更可否を確認した親と直接接続を、置換前の設定退避まで共有する
+        shape = summary.shape_for_role(role)
         if shape is None:
             raise ValueError(f"変更対象のシェイプがありません: {path}")
         original = om.MObjectHandle(shape.m_obj)
-        deformable = state.focus_deformable if focus else state.deformable
+        current_type = shape.shape_type
+        live = query.deformation_for(shape)
         # 変形版で退避分があるのはScaleだけを持つ形状。現行のScaleと合成する
         deformation = self._dormant.get((parent, original))
         if deformation is not None:
             deformation = _remap(deformation)
-        restore_full = bool(deformable and deformation is not None)
-        if deformable:
-            live = ctrl_shp.capture_deformation_settings(shape)
+        restore_full = live is not None and deformation is not None
+        if live is not None:
             deformation = (
                 deformation.with_scale_from(live) if deformation else live
             )
+        name = om.MFnDependencyNode(shape.m_obj).absoluteName()
         return _Pending(
             node,
             path,
             original,
             deformation,
-            shape.name.rpartition(":")[2],
-            shape_type=shape_type or state.shape_type if not focus else None,
-            values=self._values.get((parent, original)) if not focus else None,
-            switching=shape_type is not None
-            and shape_type != state.shape_type,
+            name.rpartition(":")[2],
+            shape_type=shape_type or current_type,
+            values=(
+                self._values.get((parent, original))
+                if role == "main"
+                else None
+            ),
+            switching=shape_type is not None and shape_type != current_type,
             restore_full=restore_full,
         )
 
     def _changes(
         self,
-        nodes: tuple[om.MObject, ...],
+        query: ctrl_shp.ShapeQuery,
         preview: ctrl_shp.ShapePreview,
-    ) -> tuple[tuple[om.MObject, ctrl_shp.ShapeChange], ...]:
+    ) -> tuple[tuple[ctrl_shp.ShapeSummary, ctrl_shp.ShapeChange], ...]:
         """全件を事前確認し、保護する親を設定の取得と実行の両方から除外する。"""
         self._prune()
         preview.warn_skipped()
         preview.raise_for_errors()
         return tuple(
-            (node, change)
-            for node, change in zip(nodes, preview.changes, strict=True)
+            (summary, change)
+            for summary, change in zip(
+                query.summaries, preview.changes, strict=True
+            )
             if not change.skipped and change.action != "unchanged"
         )
 
     def apply_focus(
         self,
-        nodes: tuple[om.MObject, ...],
+        query: ctrl_shp.ShapeQuery,
         preview: ctrl_shp.ShapePreview,
         enabled: bool,
     ) -> None:
         """初回は既定のフォーカスを作成し、再作成時だけ各親の設定を戻す。"""
-        changes = self._changes(nodes, preview)
+        changes = self._changes(query, preview)
         if not changes:
             return
-        targets = tuple(node for node, _ in changes)
         if not enabled:
-            self._delete(targets, focus_only=True)
+            self._delete(tuple(s for s, _ in changes), focus_only=True)
             return
 
         # 退避中の改名や親子付けを考慮し、今回の親のフルパスで設定を渡す
         settings: dict[str, ctrl_shp.FocusSettings] = {}
         originals: dict[str, om.MObjectHandle] = {}
         pending: list[_Pending] = []
-        for node, change in changes:
+        for summary, change in changes:
+            node = summary.controller
             deleted = self._deleted_focus.get(om.MObjectHandle(node))
             if deleted is None:
                 continue
@@ -277,21 +282,24 @@ class ShapeMemory:
                 )
             )
         ctrl_shp.set_focus(
-            *targets, enabled=True, settings=settings, originals=originals
+            *(s.controller for s, _ in changes),
+            enabled=True,
+            settings=settings,
+            originals=originals,
         )
-        replacements = self._remember(pending, "focus")
+        replacements = self._remember(pending, "focus", {})
         if replacements:
             self._remap_sources(replacements)
 
     def _delete(
-        self, targets: tuple[om.MObject, ...], *, focus_only: bool
+        self, summaries: tuple[ctrl_shp.ShapeSummary, ...], *, focus_only: bool
     ) -> None:
         """全接続の切断前に、明示的な OFF と None の退避内容を分けて取得する。"""
         mains: dict[om.MObjectHandle, _DeletedMain] = {}
         boxes: dict[om.MObjectHandle, _DeletedFocus] = {}
-        for node in targets:
-            parent = om.MObjectHandle(node)
-            state = ctrl_shp.shape_state(node)
+        for summary in summaries:
+            parent = om.MObjectHandle(summary.controller)
+            state = summary.to_state()
             box = state.focus_bounding_box
             saved = None
             if box is not None:
@@ -344,6 +352,7 @@ class ShapeMemory:
                 else:
                     memory._deleted_focus.pop(parent, None)
 
+        targets = tuple(summary.controller for summary in summaries)
         if focus_only:
             ctrl_shp.set_focus(*targets, enabled=False, on_deleted=update)
         else:
@@ -351,7 +360,7 @@ class ShapeMemory:
 
     def apply(
         self,
-        nodes: tuple[om.MObject, ...],
+        query: ctrl_shp.ShapeQuery,
         preview: ctrl_shp.ShapePreview,
         deformable: bool | None,
         *,
@@ -359,19 +368,18 @@ class ShapeMemory:
         shape_type: str | None = None,
     ) -> None:
         """作成も許す形状指定と、既存の役割だけの変更を分ける。"""
-        changes = self._changes(nodes, preview)
+        changes = self._changes(query, preview)
         if not changes:
             return
-        targets = tuple(node for node, _ in changes)
         if role is None and shape_type is None:
-            self._delete(targets, focus_only=False)
+            self._delete(tuple(s for s, _ in changes), focus_only=False)
             return
 
         # 事前確認を通過した本体名だけを形状ごとの設定に使用する
         target = cast(ctrl_shp.ShapeName | None, shape_type)
         pending = [
-            self._prepare(node, change, role == "focus", target)
-            for node, change in changes
+            self._prepare(query, summary, change, role or "main", target)
+            for summary, change in changes
         ]
         # 実体を渡す前後だけフルパスで対応付け、置換中の設定取得を重複させない
         transfer = {
@@ -379,9 +387,11 @@ class ShapeMemory:
             for item in pending
             if item.switching
         }
+        targets = tuple(item.parent for item in pending)
         self._build(pending, targets, shape_type, role, deformable, transfer)
         # 両役の実体が揃ってから退避中の配線や切断候補も追従させる
-        replacements = self._remember(pending, role or "main", transfer)
+        after: dict[om.MObjectHandle, ctrl_shp.ShapeSummary] = {}
+        replacements = self._remember(pending, role or "main", after, transfer)
         paired = [
             _Pending(
                 item.parent,
@@ -393,7 +403,7 @@ class ShapeMemory:
             if (box := item.focus) is not None
         ]
         if paired:
-            replacements.update(self._remember(paired, "focus"))
+            replacements.update(self._remember(paired, "focus", after))
         if replacements:
             self._remap_sources(replacements)
 
@@ -482,9 +492,11 @@ class ShapeMemory:
         self,
         pending: list[_Pending],
         role: ctrl_shp.ShapeRole,
+        after: dict[om.MObjectHandle, ctrl_shp.ShapeSummary],
         transfer: dict[str, ctrl_shp.MainValueMemory] | None = None,
     ) -> dict[om.MObjectHandle, om.MObjectHandle]:
         """置換後の実体ごとに設定を分け、Undoで戻った形状や版の記録も残す。"""
+        restored_shapes: list[ctrl_shp.ShapeSummary] = []
         restored: dict[str, ctrl_shp.DeformationSettings] = {}
         replacements: dict[om.MObjectHandle, om.MObjectHandle] = {}
         for item in pending:
@@ -501,12 +513,13 @@ class ShapeMemory:
                 and values is None
             ):
                 continue
-            state = ctrl_shp.shape_state(item.parent)
-            shape = (
-                state.focus_bounding_box
-                if role == "focus"
-                else state.main_shape
-            )
+            # 置換前と同名でも必ず実体を取り直し、同時に復元した枠と共有する
+            parent = om.MObjectHandle(item.parent)
+            summary = after.get(parent)
+            if summary is None:
+                summary = ctrl_shp.shape_summary(item.parent)
+                after[parent] = summary
+            shape = summary.shape_for_role(role)
             if shape is None:
                 continue
             handle = om.MObjectHandle(shape.m_obj)
@@ -514,23 +527,23 @@ class ShapeMemory:
                 replacements[item.original] = handle
 
             if values is not None:
-                self._values[om.MObjectHandle(item.parent), handle] = values
+                self._values[parent, handle] = values
             if item.deformation is None:
                 continue
             # 再作成では通常版と変形版が混在するため、結果を親ごとに調べる
-            deformable = (
-                state.focus_deformable if role == "focus" else state.deformable
-            )
+            deformable = shape.deformable
             active = _for_target(item.deformation, item.shape_type)
             if deformable and active is not None:
-                restored[item.path] = active
+                restored_shapes.append(summary)
+                restored[summary.controller_path] = active
             if not deformable or active != item.deformation:
-                key = om.MObjectHandle(item.parent), handle
-                self._dormant[key] = item.deformation
+                self._dormant[parent, handle] = item.deformation
 
         # 復元できなかった入力の候補だけを残し、接続操作や履歴を増やさない
         if restored:
-            self.inputs(role).remember_restored(*restored, settings=restored)
+            self.inputs(role).remember_restored_for_summaries(
+                *restored_shapes, settings=restored
+            )
         return replacements
 
     def _remap_sources(
