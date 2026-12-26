@@ -74,8 +74,16 @@ def test_icon_grid_and_both_shape_versions(
     group = window.shape_icons
     buttons = group.buttons
     assert group.is_expanded() and not group.isVisible()
-    assert tuple(buttons) == ctrl_shp.editable_shape_names()
-    assert len(buttons) == 32
+
+    # カテゴリ順の32形状だけを並べ、削除用のNoneは形状タイプの先頭だけに置く
+    names = ctrl_shp.editable_shape_names()
+    combo = window.shape_combo
+    assert len(names) == 32 and names[0] == "Line" and names[-1] == "Gear"
+    assert tuple(buttons) == names
+    assert tuple(combo.shape_at(i) for i in range(combo.count())) == (
+        None,
+        *names,
+    )
     _check(window, "")
     assert not any(button.isEnabled() for button in buttons.values())
 

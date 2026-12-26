@@ -173,7 +173,11 @@ def exercise_batch(
 
     combo = window.shape_combo
     combo.set_wheel_editing_without_focus(True)
-    assert combo.itemText(combo.findText("Cube") + 1) == "Sphere"
+    # 表示順の変更で往復する形状が変わるため、計測結果に両方の名前を残す
+    cube_index = combo.findText("Cube")
+    assert 0 < cube_index < combo.count() - 1
+    next_shape = combo.itemText(cube_index + 1)
+    records["wheel_shapes"] = ("Cube", next_shape)
 
     def icon(i: int) -> None:
         """アイコンでCubeとCircleを往復する。"""
@@ -181,7 +185,7 @@ def exercise_batch(
         assert combo.currentText() == ("Circle" if i % 2 == 0 else "Cube")
 
     def wheel(i: int) -> None:
-        """隣接するCubeとSphereをホイール1ノッチずつで往復する。"""
+        """Cubeと次の候補をホイール1ノッチずつで往復する。"""
         point = combo.rect().center()
         delta = -120 if i % 2 == 0 else 120
         event = qt.QtGui.QWheelEvent(
@@ -196,7 +200,7 @@ def exercise_batch(
         )
         qt.QApplication.sendEvent(combo, event)
         assert event.isAccepted()
-        assert combo.currentText() == ("Sphere" if delta < 0 else "Cube")
+        assert combo.currentText() == (next_shape if delta < 0 else "Cube")
 
     _series(panel, trials, "icon", icon, verify, rows)
     _series(panel, trials, "wheel", wheel, verify, rows)

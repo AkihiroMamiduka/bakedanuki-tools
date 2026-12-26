@@ -30,7 +30,7 @@ def exercise_shapes(
     icons = window.shape_icons
     combo = window.shape_combo
     names = ctrl_shp.editable_shape_names()
-    assert names[0] == "Cube" and len(set(names)) == len(names) == 32
+    assert len(set(names)) == len(names) == 32
     assert tuple(icons.buttons) == names
     assert [combo.itemText(i) for i in range(1, combo.count())] == list(names)
 
@@ -99,8 +99,9 @@ def exercise_shapes(
         combo.setCurrentIndex(index)
         combo.activated.emit(index)
 
-    # 毎周Cubeから開始し、直前と異なる形状だけを測る
-    order = names[1:] + names[:1]
+    # 表示順をCubeの次から一周し、毎回異なる形状に置換してCubeへ戻る
+    start = names.index("Cube") + 1
+    order = names[start:] + names[:start]
     check("Cube")
     for trial in meter.trials:
         sequence = methods if trial % 2 == 0 else reversed(methods)
