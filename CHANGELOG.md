@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の形状タイプ直下に[折りたためる形状一覧](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状タイプとアイコン一覧)を追加しました。
+  32形状をアイコンから選べます。形状タイプ欄と変更可否・選択表示を共有し、一覧の開閉状態を個人設定に保存します。
+  工程6-11の `bakedanuki-util` のPythonと同梱PNGが必要です。シーンと既存の設定の移行は不要です。
 - `bdCtrlShpEditor` の形状タイプと `Editor.set_shape()` から
   [全32形状の通常版・変形版](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-10-全32形状の編集)を選べます。
   形状固有の属性や変形入力を一時保持し、軸カラーで編集した Scale も引き継ぎます。

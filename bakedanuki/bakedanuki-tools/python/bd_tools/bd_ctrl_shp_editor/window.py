@@ -51,7 +51,7 @@ from ._preferences import (
 )
 from ._search import SearchTarget
 from ._shape_attributes import ArithmeticEdit, GroupReset, ShapeAttributes
-from ._shape_combo import ShapeComboBox, editable_main
+from ._shape_combo import ShapeComboBox, ShapeIcons, editable_main
 from .controller_tree import ControllerTree
 from .editor import ControllerQuery, Editor, Group
 from .move_dialog import choose_move_conflict, save_move_conflict
@@ -212,6 +212,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._deform_index = self.tabs.addTab(deform_tab, "変形")
         self._return_tab = 0
         self.shape_combo = ShapeComboBox(shape_tab)
+        self.shape_icons = ShapeIcons(shape_tab)
         self.deformable_check = DeformableCheck(deform_tab)
         self.deform_panel = DeformPanel(
             deform_tab, partial(self._can_edit_inputs, self._deform_index)
@@ -290,6 +291,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         shape_layout = qt.QVBoxLayout(shape_tab)
         shape_layout.setContentsMargins(6, 6, 6, 6)
         shape_layout.addLayout(shape_row)
+        shape_layout.addWidget(self.shape_icons)
         shape_layout.addWidget(self.shape_attributes, 1)
         shape_layout.setAlignment(qt.Qt.AlignmentFlag.AlignTop)
         for tab, panel in (
@@ -339,6 +341,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             drag.cancelled.connect(partial(self._end_value_drag, panel, False))
         self.tabs.currentChanged.connect(self._sync_shape)
         self.shape_combo.activated.connect(self._apply_shape)
+        self.shape_combo.choices_synced.connect(self.shape_icons.sync)
+        self.shape_icons.activated.connect(self._apply_shape)
         self.deformable_check.clicked.connect(self._apply_deformable)
         self.namespace_combo.opening.connect(self.refresh)
         self.namespace_combo.currentIndexChanged.connect(
@@ -377,6 +381,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.ui_state.register_float_step_profile("attribute_steps", steps)
             self.ui_state.register_float_step_profile(
                 "focus_steps", self.focus_tab.attributes.step_profile
+            )
+            self.ui_state.register_checkable_action(
+                "shape_icons_expanded", self.shape_icons.toggle_action
             )
             self.ui_state.register_checkable_action(
                 "focus_deform_expanded",

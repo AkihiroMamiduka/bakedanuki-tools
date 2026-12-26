@@ -1430,8 +1430,11 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
 
     assert combo.currentText() == "Cube"
     assert cmds.ls(type="bdCtrlShp_Cube") == ["armBDMainShape"]
+    assert window.shape_icons.buttons["Cube"].isChecked()
     _wheel(combo, -120)
     assert combo.currentText() == "Sphere"
+    assert window.shape_icons.buttons["Sphere"].isChecked()
+    assert not window.shape_icons.buttons["Cube"].isChecked()
     assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_Sphere"
     _wheel(combo, 120)
     assert combo.currentText() == "Cube"
@@ -1842,10 +1845,15 @@ def test_shape_combo_search_applies_only_on_commit(
     tree = window.controller_tree
 
     def check(label: str) -> None:
-        """各親の版を区別したまま選択欄とツリーが実体に追従することを確認する。"""
+        """検索中も選択欄、アイコン、ツリーが実際の本体を示すことを確認する。"""
         _events()
         _assert_synced(window, "arm", "hand")
         assert combo.currentText() == label
+        assert [
+            name
+            for name, button in window.shape_icons.buttons.items()
+            if button.isChecked()
+        ] == [label]
         for i, name in enumerate(("arm", "hand")):
             expected = "Deformable" + label if i == 0 else label
             assert tree.topLevelItem(i).text(1) == expected
@@ -1895,6 +1903,11 @@ def test_shape_combo_search_respects_per_shape_lock(
     enabled = qt.Qt.ItemFlag.ItemIsEnabled
     assert not combo.model().index(0, 0).flags() & enabled
     assert combo.model().index(1, 0).flags() & enabled
+    assert [
+        name
+        for name, button in window.shape_icons.buttons.items()
+        if button.isEnabled()
+    ] == ["Cube"]
     assert all(
         not combo.model().index(index, 0).flags() & enabled
         for index in range(2, combo.count())
