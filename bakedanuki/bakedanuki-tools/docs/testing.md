@@ -4221,6 +4221,50 @@ CrossLine、ColorCube、調整枠を表示した FocusBoundingBox を各200個�
 `maya2027-zokieiwp` です。他の7回は結果保存後60秒以内に終了せず、ランチャーが
 検証用プロセスを停止しました。画像比較の結果と、プロセス終了の成否は別に記録しました。
 
+#### 工程6-10-4 連続置換と削除直後の Undo
+
+[変形版の表示復元](bd_ctrl_shp_editor.md#工程6-10-4-連続置換と-undo-の表示復元)を
+Maya 本体の実際の形状タイプ欄で確認します。
+[検証スクリプト](../../../scripts/ctrl_shp_undo_probe.py)はシーンと Undo 履歴を使うため、
+作業用とは別の Maya で実行してください。空の新規シーンで Editor を閉じ、選択を解除し、
+選択ツールと原点を映す VP2 を使います。グリッド、HUD、選択ハイライトを OFF にして、
+次のコードをスクリプトエディタで実行します。結果が出るまでパネルや Editor を操作しません。
+
+```python
+import runpy
+
+path = r"D:/develop/bakedanuki_dev/bakedanuki-tools/scripts/ctrl_shp_undo_probe.py"
+runpy.run_path(path)["run"]("modelPanel4", immediate=True)
+```
+
+`immediate=True` は最後のホイール入力直後に Undo します。別の試行で `False` を指定し、
+最後の Gear の描画完了を待ってから Undo する経路も確認します。各版で、単独で表示した
+変形版32形状の基準画像を収集し、Cube から Gear へ31回連続で切り替えました。
+試験側では途中の再描画を要求しません。各 Undo／Redo 後に描画完了を待ち、画像全体、
+子の数・型・UUID、親の選択、形状タイプを照合します。最後に `None` で削除した直後にも
+Undo し、同じ Gear と画像が戻ることを調べます。
+
+| Maya | 直後の Undo／Redo | 描画後の Undo／Redo | 削除直後の Undo | 連続置換中の描画回数（各試行） |
+| --- | --- | --- | ---: | ---: |
+| 2025.3.3 | 31/31・31/31 | 31/31・31/31 | 2/2 | 30 |
+| 2026.3.3 | 31/31・31/31 | 31/31・31/31 | 2/2 | 30 |
+| 2027.2 | 31/31・31/31 | 31/31・31/31 | 2/2 | 30 |
+
+**検証環境**　VP2、OpenGL 4.6、Parallel、Undo 有効、単一の親 transform。
+`build/ctrl6103_host/` にバージョン順に `maya2025-ygqyyv7n`、`maya2026-3fxxxaia`、
+`maya2027-dg3ju1mj` として保存しました。3回とも画像照合と監視解除を確認し、
+結果保存後60秒以内に終了しなかったためランチャーが検証用プロセスを停止しました。
+同期の条件、複数選択、フォーカス、更新停止、負荷測定は util の
+`docs/maya/node_operator/testing.md` 工程6-10-4 を参照してください。
+
+**自動テスト**　`check.cmd` の Black、Pyright、unit 343件は成功しました。
+Maya 2025 の全件実行は1,481件成功、既存の `test_bd_channel_box_export.py` で
+OS クリップボードからパスを取得する19件が空文字列で失敗しました。コピー関連20件の
+単独実行でも19件が同じ結果でした。`QT_QPA_PLATFORM=offscreen` でクリップボードを
+プロセスごとに分離し、この20件と Editor の Undo・形状タイプ・変形版に関わる66件を
+再検証すると Maya 2025・2026・2027 で各86件が成功しました。
+OS クリップボードでの失敗原因は未特定です。
+
 ### 工程2-5の検証計画
 
 工程2-5-1の[検索用Python API](bd_ctrl_shp_editor.md#2-5-1-検索条件とpython-api)は
