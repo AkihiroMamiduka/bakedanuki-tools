@@ -139,9 +139,10 @@ def exercise_outliner(
     meter: Recorder,
     flush: Callable[[], None],
     *,
-    cycles: dict[str, object] | None = None,
+    mode: str,
+    records: dict[str, object],
 ) -> None:
-    """専用の Maya 本体で、同じ2件を使ってアウトライナの影響を調べる。"""
+    """専用の Maya 本体で、標準ノードと形状置換に対するアウトライナの影響を調べる。"""
     from maya import cmds
 
     from bd_tools import bd_ctrl_shp_editor as tool
@@ -156,14 +157,40 @@ def exercise_outliner(
     targets = tuple(nodes[:2])
 
     def compare(label: str, change: Callable[[int], None]) -> None:
-        """同じシーンで表示を往復し、毎回同じ親2件だけを置換する。"""
-        if cycles is not None:
-            from _stage6_outliner import measure_cycles
-
+        """同じ初期選択から、表示の切り替えや操作方法を変えて比較する。"""
+        if mode != "outliner":
             cmds.select(*targets, replace=True)
             cmds.refresh(force=True)
             flush()
             cmds.flushUndo()
+        if mode in ("outliner-batch", "outliner-state"):
+            from _stage6_outliner import _Panel
+
+            panel = _Panel(editor, flush)
+            try:
+                panel.settle()
+                if mode == "outliner-state":
+                    from _stage6_outliner_state import exercise_state
+
+                    exercise_state(panel, targets, change, check, records)
+                else:
+                    from _stage6_outliner_batch import exercise_batch
+
+                    exercise_batch(
+                        panel,
+                        nodes,
+                        meter.trials,
+                        records,
+                        change,
+                        window if label == "icon" else None,
+                        check if label == "icon" else None,
+                    )
+            finally:
+                panel.widget.removeEventFilter(panel)
+            return
+        if mode == "outliner-cycle":
+            from _stage6_outliner import measure_cycles
+
             measure_cycles(
                 editor,
                 targets,
@@ -171,7 +198,7 @@ def exercise_outliner(
                 change,
                 check if label == "icon" else None,
                 flush,
-                cycles,
+                records,
                 label,
             )
             return
@@ -227,7 +254,8 @@ def exercise_outliner(
                 parent=parent,
                 skipSelect=True,
             )
-        compare("locator", replace_locators)
+        if mode != "outliner-state":
+            compare("locator", replace_locators)
         cmds.delete([parent + "Shape" for parent in targets])
 
         # 本体1,001件のうち、登録するのは通常版と変形版の1件ずつ
@@ -255,6 +283,8 @@ def exercise_outliner(
         flush()
         assert window.isVisible()
         compare("icon", replace_bodies)
+        if mode in ("outliner-batch", "outliner-state"):
+            return
         cmds.undo()
         flush()
         check("Circle")

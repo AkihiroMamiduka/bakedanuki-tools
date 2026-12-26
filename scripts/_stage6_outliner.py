@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from time import perf_counter
 
 from bd_util.ui import qt
@@ -50,6 +51,22 @@ class _Panel(qt.QObject):
             assert source == "worldList", source
         if mode == "keep":
             assert self.widget.isVisible()
+
+    def active(self, mode: str) -> bool:
+        """検証条件がすでに成立している場合は、設定を変更しない。"""
+        if mode == "hide":
+            return not cmds.workspaceControl(
+                "Outliner", query=True, visible=True
+            )
+        if mode == "ufe":
+            return not cmds.outlinerEditor(
+                self.editor, query=True, showUfeItems=True
+            )
+        if mode == "paint":
+            return not self.widget.updatesEnabled()
+        if mode == "keep":
+            return True
+        raise ValueError(mode)
 
     def switch(self, mode: str, restore: bool) -> None:
         """指定した1条件だけを変更または復元する。"""
@@ -119,6 +136,21 @@ class _Panel(qt.QObject):
         mark("total")
         self.check("keep")
         return result
+
+
+@contextmanager
+def temporary_mode(panel: _Panel, mode: str) -> Iterator[None]:
+    """計測用パネルだけを切り替え、自分で変更した設定を例外時も復元する。"""
+    changed = not panel.active(mode)
+    try:
+        if changed:
+            panel.switch(mode, False)
+        panel.settle()
+        yield
+    finally:
+        if changed:
+            panel.switch(mode, True)
+        panel.settle()
 
 
 def measure_cycles(
