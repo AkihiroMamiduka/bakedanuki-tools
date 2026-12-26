@@ -77,7 +77,7 @@ def test_tabs_follow_representative_and_restore_previous_tab(
     assert window.shape_combo.placeholderText() == "Mixed"
 
     # Maya側で本体を追加・削除しても、最後に自分で選んだタブを維持する
-    body = cmds.createNode("bdCtrlShp_Cube", parent="empty", skipSelect=True)
+    body = cmds.createNode("bdCtrlShp_Circle", parent="empty", skipSelect=True)
     _events()
     assert tabs.currentIndex() == index
     cmds.delete(body)
@@ -126,21 +126,25 @@ def test_batch_replacement_resizes_shape_column_after_each_change(
     assert check("DeformableCube") == expanded
 
 
+@pytest.mark.parametrize("shape", ("Cube", "Circle"))
 def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
-    window: CtrlShpEditorWindow,
+    window: CtrlShpEditorWindow, shape: str
 ) -> None:
     """混在の初回操作で既存の本体だけをONにし、ツリーと選択順を保つ。"""
-    window.editor.set_deformable("hand", deformable=True)
+    window.editor.set_shape("hand", shape_type=shape, deformable=True)
     original = cmds.ls("handBDMainShape", uuid=True)
     _select("arm", "hand")
-    assert window.shape_combo.currentText() == "Cube"
+    if shape == "Cube":
+        assert window.shape_combo.currentText() == "Cube"
+    else:
+        assert window.shape_combo.placeholderText() == "Mixed"
     window.tabs.setCurrentIndex(3)
     check = window.deformable_check
     assert check.isVisible() and check.text() == "変形可能にする"
     assert check.checkState() == _state.PartiallyChecked
     tree = window.controller_tree
     assert tree.topLevelItem(0).text(1) == "Cube"
-    assert tree.topLevelItem(1).text(1) == "DeformableCube"
+    assert tree.topLevelItem(1).text(1) == "Deformable" + shape
 
     names = ("empty", "arm", "hand")
     _select(*names)
@@ -150,6 +154,7 @@ def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
     assert check.checkState() == _state.Checked
     assert tree.topLevelItem(0).text(1) == "DeformableCube"
     assert cmds.ls("handBDMainShape", uuid=True) == original
+    assert set(window.deform_panel.rows) == {"deformMatrix"}
     assert not cmds.listRelatives("empty", shapes=True)
     assert window.selected_controllers() == names
     assert tuple(cmds.ls(selection=True)) == names
@@ -168,10 +173,10 @@ def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
 
 
 @pytest.mark.parametrize("deformable", (False, True))
-def test_toggle_rechecks_circle_before_changing_version(
+def test_toggle_rechecks_unsupported_body_before_changing_version(
     window: CtrlShpEditorWindow, deformable: bool
 ) -> None:
-    """代表以外をCircleに差し替えた直後の変形切替では両方の本体を保つ。"""
+    """代表以外を未対応型に差し替えた直後は、版の切り替えを中止する。"""
     if deformable:
         window.editor.set_deformable("arm", "hand", deformable=True)
     _select("arm", "hand")
@@ -180,7 +185,13 @@ def test_toggle_rechecks_circle_before_changing_version(
     assert check.isEnabled() and check.isChecked() == deformable
 
     # 本体の差し替え通知を処理するより先に、以前の表示のままクリックする
-    window.editor.set_shape("arm", shape_type="Circle")
+    cmds.delete("armBDMainShape")
+    cmds.createNode(
+        "bdCtrlShp_Sphere",
+        name="armBDMainShape",
+        parent="arm",
+        skipSelect=True,
+    )
     bodies = ("armBDMainShape", "handBDMainShape")
     before = cmds.ls(*bodies, uuid=True)
     cmds.flushUndo()
@@ -188,13 +199,15 @@ def test_toggle_rechecks_circle_before_changing_version(
     _events()
     assert cmds.ls(*bodies, uuid=True) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    assert not check.isEnabled() and "Circle" in check.toolTip()
+    assert not check.isEnabled() and "Sphere" in check.toolTip()
     assert check.isChecked() == deformable
     assert window.shape_combo.placeholderText() == "Mixed"
-    assert window.shape_combo.isEnabled()
+    assert not window.shape_combo.isEnabled()
+    assert not window.deform_panel.rows
 
     # 同じ選択のまま対応する本体に戻せば操作を再開できる
-    window.editor.set_shape("arm", shape_type="Cube")
+    cmds.delete("armBDMainShape")
+    window.editor.set_shape("arm", shape_type="Circle", deformable=deformable)
     _events()
     assert check.isEnabled() and check.isChecked() == deformable
     assert window.shape_combo.isEnabled()
@@ -242,11 +255,12 @@ def test_toggle_rechecks_protection_and_locks(
     assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_Cube"
 
 
+@pytest.mark.parametrize("shape", ("Cube", "Circle"))
 def test_toggle_restores_connections_and_preserves_focus(
-    window: CtrlShpEditorWindow,
+    window: CtrlShpEditorWindow, shape: str
 ) -> None:
     """変形タブから通常版を経由しても、本体の配線と独立したフォーカスを保つ。"""
-    window.editor.set_deformable("arm", deformable=True)
+    window.editor.set_shape("arm", shape_type=shape, deformable=True)
     cmds.createNode(
         "bdCtrlShp_FocusBoundingBox",
         name="frame",
@@ -262,19 +276,21 @@ def test_toggle_restores_connections_and_preserves_focus(
     check.click()
     _events()
     assert check.checkState() == _state.Unchecked
-    assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_Cube"
+    assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_" + shape
     check.click()
     _events()
     assert check.checkState() == _state.Checked
+    assert cmds.nodeType("armBDMainShape") == "bdCtrlShp_Deformable" + shape
     assert cmds.isConnected("driver.scale", "armBDMainShape.deformScale")
     assert cmds.ls("frame", uuid=True) == frame
 
 
-def test_static_tabs_edit_ordinary_and_deformable_cubes_together(
-    window: CtrlShpEditorWindow,
+@pytest.mark.parametrize("shape", ("Cube", "Circle"))
+def test_static_tabs_edit_ordinary_and_deformable_bodies_together(
+    window: CtrlShpEditorWindow, shape: str
 ) -> None:
     """代表が変形版でも3タブの共通属性を両方へ反映し、変形接続は維持する。"""
-    window.editor.set_deformable("hand", deformable=True)
+    window.editor.set_shape("hand", shape_type=shape, deformable=True)
     cmds.connectAttr("driver.scale", "handBDMainShape.deformScale")
     _select("arm", "hand")
     offset = window.shape_attributes.rows["offset1P"].editor
@@ -330,6 +346,7 @@ def test_selection_shares_connections_with_visible_panel(
     """選択更新ごとに各シェイプの配線を一度だけ列挙し、表示分だけ詳細を読む。"""
     editor = window.editor
     names = ("arm", "hand")
+    editor.set_shape("hand", shape_type="Circle")
     editor.set_deformable(*names, deformable=True)
     editor.set_focus(*names, enabled=True)
     editor.set_deformable(*names, role="focus", deformable=True)

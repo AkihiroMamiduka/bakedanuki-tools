@@ -51,7 +51,7 @@ from ._preferences import (
 )
 from ._search import SearchTarget
 from ._shape_attributes import ArithmeticEdit, GroupReset, ShapeAttributes
-from ._shape_combo import ShapeComboBox, cube_deformable
+from ._shape_combo import ShapeComboBox, editable_main
 from .controller_tree import ControllerTree
 from .editor import ControllerQuery, Editor, Group
 from .move_dialog import choose_move_conflict, save_move_conflict
@@ -794,7 +794,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self._sync_tabs(
                 bool(states)
                 and len(names) == len(states)
-                and cube_deformable(states[-1]) is not None
+                and editable_main(states[-1]) is not None
             )
         except (ValueError, RuntimeError, TypeError) as error:
             self.shape_combo.clear_selection(str(error))

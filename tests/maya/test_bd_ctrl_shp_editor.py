@@ -2615,7 +2615,7 @@ def _watched_names(rows: dict[str, MayaAttributeRow]) -> set[str]:
 def test_shape_attributes_follow_only_the_last_controller(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """末尾に通常版Cubeが一つある場合だけ、補助シェイプに関係なく表示する。"""
+    """末尾に対応する本体が一つある場合だけ、補助シェイプに関係なく表示する。"""
     panel = window.shape_attributes
     assert panel.isHidden()
     window.editor.add_controllers("arm", "hand")
@@ -2745,6 +2745,67 @@ def test_shape_attributes_layout_and_axis_edits(
     assert not swap.isChecked() and axis.currentIndex() == 4
     assert not cmds.getAttr("armBDMainShape.axisSwap")
     _assert_synced(window, "arm", "hand")
+
+
+def test_shape_attributes_switch_layout_on_circle_undo_redo(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """本体を往復しても、共通行を再利用し、各形状の順に有効な行だけを並べる。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    window.editor.set_values(
+        "hand", values={"fin": True, "part": True, "partType": 1, "wide": True}
+    )
+    _events()
+    offset = panel.rows["offset1P"]
+    scale = panel.rows["scale1P3"]
+    cube_bindings = [
+        panel.rows[n].binding for n in ("axisSwap", "offset2P", "scale1P2")
+    ]
+    _click_attribute(window, "offset2P")
+
+    def check(shape: str) -> None:
+        """全区画を展開した状態で、行の登録順と実際の配置・監視を照合する。"""
+        _events()
+        groups = tuple(
+            group
+            for group in ctrl_shp.attribute_groups(shape)
+            if group.category == "shape"
+        )
+        assert panel.rows["offset1P"] is offset
+        assert panel.rows["scale1P3"] is scale
+        assert tuple(panel.groups) == tuple(group.name for group in groups)
+        assert tuple(panel.rows) == tuple(
+            attr.name for group in groups for attr in group.attributes
+        )
+        assert _watched_names(panel.rows) == set(panel.rows)
+        for group in groups:
+            layout = panel.groups[group.name].content_widget.layout()
+            assert isinstance(layout, qt.QVBoxLayout)
+            for index, attr in enumerate(group.attributes):
+                row = panel.rows[attr.name]
+                assert row.isVisible() and layout.indexOf(row) == index
+
+    cmds.flushUndo()
+    _activate_shape(window, window.shape_combo.findText("Circle"))
+    check("Circle")
+    assert panel.selection.selected_names() == ()
+    assert all(binding.is_disposed for binding in cube_bindings)
+    circle_binding = panel.rows["offset2"].binding
+    cmds.undo()
+    check("Cube")
+    assert circle_binding.is_disposed
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    check("Circle")
+
+    # 復元した代表でもPartの方式変更に従い、両端の行だけを非表示にする
+    _set_scalar("handBDMainShape.partType", 0)
+    _events()
+    for name in ("partMainSize", "partSubSize"):
+        row = panel.rows[name]
+        assert row.isHidden() and row.binding.is_disposed
+    assert panel.rows["partSize"].isVisible()
 
 
 def test_tab_follows_group_order_after_expanding_offset(
@@ -2936,6 +2997,62 @@ def test_mixed_shape_scale_ignores_absent_leaf_but_warns_for_lock(
         assert cmds.getAttr("handBDMainShape.scale1P3") == 2.25
     finally:
         om.MMessage.removeCallback(callback)
+
+
+def test_mixed_shape_circle_representative_edits(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """変形版Circleを代表にして共通のScaleとCircle固有のOffsetを編集する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    editor = window.editor
+    editor.set_shape("hand", shape_type="Circle", deformable=True)
+    editor.set_values(
+        "arm",
+        values={"scale1P3": 0.5, "offset1N": 1, "offset3P": 2, "offset2P": 4},
+    )
+    editor.set_values(
+        "hand",
+        values={"scale1P3": 1.5, "offset1N": 2, "offset3P": 1, "offset2": 3},
+    )
+    _events()
+    assert window.shape_combo.placeholderText() == "Mixed"
+    assert panel.controller_names == ("arm", "hand")
+    scale = panel.rows["scale1P3"].editor
+    assert isinstance(scale, FloatValueStepSpinBox)
+    assert scale.spin_box.value() == 1.5
+
+    # 同じ末端名を持つCubeの子属性とCircleの独立属性を個別の元値から乗算する
+    _type_attribute(scale.spin_box, "*=2")
+    _press(scale.spin_box, qt.Qt.Key.Key_Return)
+    assert cmds.getAttr("armBDMainShape.scale1P3") == 1
+    assert cmds.getAttr("handBDMainShape.scale1P3") == 3
+
+    # 範囲選択した中央の固有行から横ドラッグし、Cubeでは共通行だけに加算する
+    names = ("offset1N", "offset2", "offset3P")
+    _click_attribute(window, names[0])
+    _click_attribute(window, names[-1], _SHIFT)
+    assert panel.selection.selected_names() == names
+    for name in names:
+        field = panel.rows[name].editor
+        assert isinstance(field, FloatValueStepSpinBox)
+        field.setSingleStep(0.25)
+    before = editor.get_values("arm", "hand", names=names)
+    label = panel.rows["offset2"].name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, 20)
+    _attribute_mouse(label, kind.MouseButtonRelease, 20)
+    assert editor.get_values("arm", "hand", names=names) == {
+        "arm": {"offset1N": 1.5, "offset3P": 2.5},
+        "hand": {"offset1N": 2.5, "offset2": 3.5, "offset3P": 1.5},
+    }
+    assert cmds.getAttr("armBDMainShape.offset2P") == 4
+    cmds.undo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 def test_shape_attributes_reuse_and_dispose(
@@ -3198,14 +3315,16 @@ def test_shape_attributes_switch_locked_representative(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+@pytest.mark.parametrize("other_shape", ("Cube", "Circle"))
 def test_shape_attributes_repeated_representative_changes(
-    window: CtrlShpEditorWindow,
+    window: CtrlShpEditorWindow, other_shape: str
 ) -> None:
     """2件選択の代表だけを往復し、監視が増えず入力が一度だけ届くことを調べる。"""
     cmds.createNode("transform", name="other", skipSelect=True)
     names = ("arm", "hand", "other")
     window.editor.add_controllers(*names)
-    window.editor.set_shape(*names, shape_type="Cube")
+    window.editor.set_shape("arm", "hand", shape_type="Cube")
+    window.editor.set_shape("other", shape_type=other_shape)
     shapes = om.MSelectionList()
     for index, name in enumerate(names):
         shapes.add(name + "BDMainShape")

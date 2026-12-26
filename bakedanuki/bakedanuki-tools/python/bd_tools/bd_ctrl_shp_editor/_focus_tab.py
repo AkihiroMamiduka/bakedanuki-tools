@@ -16,7 +16,7 @@ from bd_util.ui import FloatStepProfile, add_menu_section, qt
 from ._deform_check import DeformableCheck, TargetCheck
 from ._deform_panel import DeformPanel
 from ._shape_attributes import ShapeAttributes, ShapeGroup
-from ._shape_combo import cube_deformable, preview_reasons
+from ._shape_combo import main_deformable, preview_reasons
 from .editor import ControllerQuery, Editor
 
 __all__ = ["FocusTab"]
@@ -193,18 +193,18 @@ class FocusTab(qt.QWidget):
         names: tuple[str, ...],
         states: tuple[ctrl_shp.ShapeSummary, ...],
     ) -> None:
-        """本体のある親だけを対象に、フォーカスの有無と各版の混在を区別する。"""
-        pairs = [
-            (name, state)
+        """対応する本体がある親だけを対象に、枠の有無と各版の混在を区別する。"""
+        bodies = [
+            (name, state, version)
             for name, state in zip(names, states, strict=True)
-            if cube_deformable(state) is not None
+            if (version := main_deformable(state)) is not None
         ]
-        if not pairs:
+        if not bodies:
             self.clear()
             return
         self._editor = editor
-        self.names = tuple(name for name, _ in pairs)
-        states = tuple(state for _, state in pairs)
+        self.names = tuple(name for name, _, _ in bodies)
+        states = tuple(state for _, state, _ in bodies)
         present = {bool(state.focus_bounding_boxes) for state in states}
         self.check.sync_target(
             present,
@@ -227,7 +227,7 @@ class FocusTab(qt.QWidget):
                 "\n".join(preview_reasons("移動", order))
             )
         self._sync_frame(states)
-        self._has_deformable_main = any(cube_deformable(s) for s in states)
+        self._has_deformable_main = any(version for _, _, version in bodies)
         self.attributes.sync(self.names, states, active=True)
         if self.deform_group.is_expanded():
             targets = self.deformable_check.sync(query, self.names, states)

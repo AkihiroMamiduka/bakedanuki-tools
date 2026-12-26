@@ -11,7 +11,6 @@ from typing import Literal, cast
 from maya import cmds
 from maya.api import OpenMaya as om
 
-from bd_util import node_types
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import (
     MayaAttributeBinding,
@@ -56,7 +55,7 @@ from bd_util.ui import (
 )
 
 from ._color_controls import RGB_NAMES, ColorControls
-from ._shape_combo import cube_deformable
+from ._shape_combo import editable_main
 
 __all__ = ["ArithmeticEdit", "GroupReset", "ShapeAttributes", "ShapeGroup"]
 
@@ -205,9 +204,10 @@ class ShapeAttributes(qt.QScrollArea):
         self._wheel_editing = False
         self.groups: dict[str, CollapsibleGroup] = {}
         self.rows: dict[str, MayaAttributeRow] = {}
+        self._spare_rows: dict[str, MayaAttributeRow] = {}
         self.colors: ColorControls | None = None
         self._layouts: dict[str, qt.QVBoxLayout] = {}
-        self._attributes: dict[str, ctrl_shp.AttributeDefinition] = {}
+        self._step_paths: dict[str, str] = {}
         self._active_names: set[str] = set()
         self._default_steps: dict[tuple[str, FloatUnitKind], float] = {}
         self._menu: qt.QMenu | None = None
@@ -230,10 +230,13 @@ class ShapeAttributes(qt.QScrollArea):
         self.page_layout = qt.QVBoxLayout(page)
         self.page_layout.setContentsMargins(0, 0, 0, 0)
         self.page_layout.setSpacing(6)
-        shape_type = (
-            ctrl_shp.FOCUS_DEFINITION.name if category == "focus" else "Cube"
+        # 両形状で共通の見出しを先に登録し、行は展開したときだけ作る
+        self._shape_type = (
+            ctrl_shp.FOCUS_DEFINITION.name
+            if category == "focus"
+            else ctrl_shp.names.CUBE
         )
-        for group in ctrl_shp.attribute_groups(shape_type):
+        for group in ctrl_shp.attribute_groups(self._shape_type):
             # 調整枠の表示はフォーカスタブ専用のチェックボックスで操作する
             if group.category != category or (
                 category == "focus" and group.name == "Display"
@@ -251,16 +254,39 @@ class ShapeAttributes(qt.QScrollArea):
             rows.setContentsMargins(0, 4, 0, 0)
             rows.setSpacing(2)
             self._layouts[group.name] = rows
-            self._attributes.update((a.name, a) for a in group.attributes)
-
-        # 描画方式だけは手前のTemplateにも影響する。表示順は定義のまま保つ
-        self._binding_order = list(self._attributes.values())
-        if category == "draw":
-            style = self._attributes["drawStyle"]
-            self._binding_order.remove(style)
-            self._binding_order.insert(0, style)
+            # 既存のStep保存先は保ち、親パスの異なる同名属性からも参照する
+            self._step_paths.update(
+                (a.name, a.attr_path) for a in group.attributes
+            )
+        self._set_layout(self._shape_type)
         self.page_layout.addStretch(1)
         self.hide()
+
+    def _set_layout(self, shape_type: str) -> None:
+        """代表の定義に切り替え、使わない行は監視と配置を外して保管する。"""
+        attributes = {
+            attr.name: attr
+            for group in ctrl_shp.attribute_groups(shape_type)
+            if group.name in self.groups
+            for attr in group.attributes
+        }
+        for name in self.rows.keys() - attributes.keys():
+            row = self.rows[name]
+            if not row.binding.is_disposed:
+                row.discard_pending_input()
+                row.binding.dispose()
+            self._layouts[self._attributes[name].group_name].removeWidget(row)
+            row.hide()
+            self._spare_rows[name] = self.rows.pop(name)
+
+        self._shape_type = shape_type
+        self._attributes = attributes
+        # 描画方式だけは手前のTemplateにも影響する。表示順は定義のまま保つ
+        self._binding_order = list(attributes.values())
+        if self._category == "draw":
+            style = attributes["drawStyle"]
+            self._binding_order.remove(style)
+            self._binding_order.insert(0, style)
 
     def register_settings(self, manager: UiStateManager) -> None:
         """本体とフォーカスの同名グループをタブごとに分けて登録する。"""
@@ -327,11 +353,14 @@ class ShapeAttributes(qt.QScrollArea):
                 self.clear_selection()
                 return
             shape = states[-1].focus_bounding_boxes[0]
+            shape_type = ctrl_shp.FOCUS_DEFINITION.name
         else:
-            if cube_deformable(states[-1]) is None:
+            definition = editable_main(states[-1])
+            if definition is None:
                 self.clear_selection()
                 return
             shape = states[-1].main_shapes[0].m_obj
+            shape_type = definition.name
 
         # 同じ代表のまま対象が変わったときも、未確定入力は引き継がない
         same_shape = (
@@ -368,6 +397,10 @@ class ShapeAttributes(qt.QScrollArea):
         self._retyped = None
         self._close_menu()
         self.selection.clear()
+        if self._shape_type != shape_type:
+            self.slider_edit.finish()
+            self._active_names.clear()
+            self._set_layout(shape_type)
         path = om.MDagPath.getAPathTo(shape)
         self._sync_rows(names, new_path=cast(str, path.fullPathName()))
         self.show()
@@ -377,17 +410,11 @@ class ShapeAttributes(qt.QScrollArea):
         value = self.rows[driver].binding.view_model.value.value
         if self._category == "color":
             return ("overrideColor",) if value else _RGBA
+        # 形状ごとに項目数が異なるEnumは、代表の定義にある項目名で判定する
+        item = dict(self._attributes[driver].enum_items).get(int(value))
         if self._category == "draw":
-            return (
-                _LINE_ONLY
-                if value == node_types.BdCtrlShpCube.drawStyle.FILL
-                else ()
-            )
-        return (
-            ()
-            if value == node_types.BdCtrlShpCube.partType.ATENDS
-            else _PART_END_SIZES
-        )
+            return _LINE_ONLY if item == "Fill" else ()
+        return () if item == "AtEnds" else _PART_END_SIZES
 
     def _sync_rows(
         self, names: tuple[str, ...], *, new_path: str | None = None
@@ -496,6 +523,10 @@ class ShapeAttributes(qt.QScrollArea):
         """同じ入力形式なら行を残し、表示精度などが変わった行だけ作り直す。"""
         binding = _binding(path, attr, self)
         old = self.rows.get(attr.name)
+        if old is None and attr.name in self._spare_rows:
+            old = self._spare_rows.pop(attr.name)
+            self.rows[attr.name] = old
+            old.set_wheel_editing_without_focus(self._wheel_editing)
         previous = old.binding if old is not None else None
         try:
             if old is None or not old.try_set_binding(binding):
@@ -552,7 +583,9 @@ class ShapeAttributes(qt.QScrollArea):
             spin = row.editor.spin_box
             # 共通部品が単位別に設定した初期値を、個人設定の復元前に控える
             unit = spin.view_model.presentation.unit_kind
-            self._default_steps[attr.attr_path, unit] = row.editor.singleStep()
+            self._default_steps[self._step_key(attr.name, unit)] = (
+                row.editor.singleStep()
+            )
         if isinstance(row.editor, (FloatSliderSpinBox, IntSliderSpinBox)):
             # ドラッグやキーリピートの終了・中断を同じUndo区間へ結び付ける
             slider = row.editor.slider
@@ -578,8 +611,9 @@ class ShapeAttributes(qt.QScrollArea):
             row.editor.currentIndexChanged.connect(sync_input)
             row.editor.activated.connect(sync_input)
         if old is not None:
-            layout.insertWidget(layout.indexOf(old), row)
-            layout.removeWidget(old)
+            if (index := layout.indexOf(old)) >= 0:
+                layout.insertWidget(index, row)
+                layout.removeWidget(old)
             old.hide()
             old.deleteLater()
         self.rows[attr.name] = row
@@ -849,16 +883,22 @@ class ShapeAttributes(qt.QScrollArea):
                 name, MayaAttributeEdit("value", value, display)
             )
 
+    def _step_key(
+        self, name: str, unit: FloatUnitKind
+    ) -> tuple[str, FloatUnitKind]:
+        """保存済みの属性パスを優先し、新しい属性は末端名と単位で区別する。"""
+        return self._step_paths.get(name, name), unit
+
     def _step_keys(
         self, names: tuple[str, ...]
     ) -> set[tuple[str, FloatUnitKind]]:
-        """Step欄を持つ行の正式な属性パスと単位種別を取得する。"""
+        """選択行のうち、Step欄を持つ行の共通設定キーを取得する。"""
         keys: set[tuple[str, FloatUnitKind]] = set()
         for name in names:
             row = self.rows[name]
             if isinstance(row.editor, FloatValueStepSpinBox):
                 unit = row.editor.spin_box.view_model.presentation.unit_kind
-                keys.add((self._attributes[name].attr_path, unit))
+                keys.add(self._step_key(name, unit))
         return keys
 
     def _apply_step(self, source: str, value: float | None) -> None:
@@ -890,7 +930,7 @@ class ShapeAttributes(qt.QScrollArea):
             ):
                 continue
             unit = editor.spin_box.view_model.presentation.unit_kind
-            key = self._attributes[name].attr_path, unit
+            key = self._step_key(name, unit)
             value = self.step_profile.single_step(*key)
             step = value if value is not None else self._default_steps[key]
             if editor.singleStep() != step:

@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` で最後にCircleを選んだときも、[形状に応じた属性欄](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-8-形状ごとの属性編集uiの切り替え)と
+  5つのタブを使えるようになりました。CubeとCircleを一緒に選び、対応する属性をまとめて編集できます。
+  共通する属性のStepとグループの開閉状態を引き継ぎます。シーンと個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の[形状タイプ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-7-形状タイプの検索と変更可否の一括判定)から
   `None`・`Cube`・`Circle` を検索し、確定した形状へすぐ変更できます。既存のCircleも
   置換・削除の対象になります。ホイールでCubeとCircleを切り替えられますが、削除はできません。

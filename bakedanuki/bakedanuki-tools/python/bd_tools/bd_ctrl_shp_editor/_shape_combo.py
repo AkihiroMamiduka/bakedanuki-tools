@@ -6,12 +6,12 @@ from __future__ import annotations
 from typing import cast
 
 from bd_util.maya.ctrl_shp import (
+    ShapeDefinition,
     ShapeName,
     ShapePreview,
     ShapeSummary,
     definition_for_node_type,
     editable_shape_names,
-    shape_definition,
 )
 from bd_util.ui import SearchableComboBox, qt
 
@@ -19,13 +19,12 @@ from .editor import ControllerQuery
 
 __all__ = [
     "ShapeComboBox",
-    "cube_deformable",
-    "main_edit_error",
+    "editable_main",
+    "main_deformable",
     "preview_reasons",
     "shape_label",
 ]
 
-_CUBE = shape_definition("Cube")
 _SHAPES: tuple[ShapeName | None, ...] = (None, *editable_shape_names())
 _HELP = (
     "形状を選ぶとすぐに反映します。"
@@ -33,27 +32,22 @@ _HELP = (
 )
 
 
-def cube_deformable(state: ShapeSummary) -> bool | None:
-    """Cube用の属性欄を表示できる場合だけ、変形可能状態を返す。"""
-    if len(state.main_shapes) == 1:
-        node_type = state.main_shapes[0].node_type
-        if node_type == _CUBE.node_type:
-            return False
-        if node_type == _CUBE.deformable_node_type:
-            return True
-    return None
+def editable_main(state: ShapeSummary) -> ShapeDefinition | None:
+    """形状選択に対応する本体が1つだけある場合に両版共通の定義を返す。"""
+    if len(state.main_shapes) != 1:
+        return None
+    definition = definition_for_node_type(state.main_shapes[0].node_type)
+    if definition is None or definition.name not in _SHAPES:
+        return None
+    return definition
 
 
-def main_edit_error(states: tuple[ShapeSummary, ...]) -> str:
-    """変形タブから版を切り替えられない本体があれば理由を返す。"""
-    for state in states:
-        if len(state.main_shapes) == 1 and cube_deformable(state) is None:
-            node_type = state.main_shapes[0].node_type
-            return (
-                f"{state.controller_name}  "
-                f"変形タブからの {node_type} の変更は未対応です。"
-            )
-    return ""
+def main_deformable(state: ShapeSummary) -> bool | None:
+    """編集対象の本体は変形版なら真、通常版なら偽、対象外ならNoneを返す。"""
+    definition = editable_main(state)
+    if definition is None:
+        return None
+    return state.main_shapes[0].node_type == definition.deformable_node_type
 
 
 def shape_label(state: ShapeSummary, *, show_version: bool = True) -> str:

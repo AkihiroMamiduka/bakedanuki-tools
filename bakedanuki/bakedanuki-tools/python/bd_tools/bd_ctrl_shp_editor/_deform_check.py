@@ -15,7 +15,7 @@ from bd_util.maya.ctrl_shp import (
 )
 from bd_util.ui import qt
 
-from ._shape_combo import cube_deformable, main_edit_error, preview_reasons
+from ._shape_combo import main_deformable, preview_reasons
 from .editor import ControllerQuery
 
 __all__ = ["DeformableCheck", "TargetCheck"]
@@ -92,6 +92,7 @@ class DeformableCheck(TargetCheck):
     ) -> tuple[str, ...]:
         """指定した役割をすべて変形版に特定できる場合だけ接続対象を返す。"""
         versions: dict[str, bool] = {}
+        all_known = True
         for name, state in zip(names, states, strict=True):
             if self._role == "focus":
                 if len(state.focus_bounding_boxes) != 1:
@@ -100,15 +101,11 @@ class DeformableCheck(TargetCheck):
                 versions[name] = (
                     node.typeName == FOCUS_DEFINITION.deformable_node_type
                 )
-            elif (version := cube_deformable(state)) is not None:
+            elif (version := main_deformable(state)) is not None:
                 versions[name] = version
-
-        # 代表以外に画面未対応の本体があっても、まとめて置換しない
-        if self._role == "main" and (reason := main_edit_error(states)):
-            self.display(set(versions.values()), target=False)
-            self.setEnabled(False)
-            self.setToolTip(reason)
-            return ()
+            elif state.main_shapes:
+                # 未対応型や複数本体の中止理由は版の事前確認で表示する
+                all_known = False
 
         label = "フォーカス" if self._role == "focus" else "本体"
         self.sync_target(
@@ -119,4 +116,4 @@ class DeformableCheck(TargetCheck):
             f"選択中の既存の{label}を変形版に切り替えます。",
             f"選択中の既存の{label}を通常版に切り替えます。",
         )
-        return tuple(versions) if all(versions.values()) else ()
+        return tuple(versions) if all_known and all(versions.values()) else ()

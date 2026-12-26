@@ -10,6 +10,7 @@ import pytest
 from maya import cmds
 
 from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
+from bd_util.maya import ctrl_shp
 from bd_util.ui import EnumComboBox, FloatValueStepSpinBox, qt
 
 _scene = cast(Callable[..., str], cmds.file)
@@ -165,6 +166,39 @@ def test_mixed_focus_and_versions(window: CtrlShpEditorWindow) -> None:
     _events()
     assert deform.checkState() == _STATE.PartiallyChecked
     assert window.selected_controllers() == ("arm", "hand")
+
+
+def test_circle_focus_fit_and_copy_with_cube(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """Circleを代表に、両形状の範囲を取得し、変形版本体の接続だけコピーする。"""
+    tab = window.focus_tab
+    window.editor.set_shape("arm", shape_type="Circle")
+    window.editor.set_values("arm", values={"rootSize": 4.0})
+    _set("driver.translateX", 10.0)
+    cmds.connectAttr("driver.matrix", _BODY + ".deformMatrix")
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert window.tabs.currentIndex() == 4
+    assert tab.names == ("hand", "arm")
+    _click(tab.check)
+    _click(tab.fit_button)
+    for name, box in (("arm", _ARM), ("hand", _HAND)):
+        bounds = ctrl_shp.base_bounds(name)
+        assert cmds.getAttr(box + ".offset1P") == bounds.max[0]
+
+    # 変形版の本体はCircleだけ。通常版Cube側の枠は未接続のままにする
+    _click(tab.deformable_check)
+    menu = tab.deform_group.create_context_menu()
+    copy = next(
+        a for a in menu.actions() if a.text() == "本体の変形設定をコピー"
+    )
+    assert copy.isEnabled()
+    copy.trigger()
+    _events()
+    assert cmds.isConnected("driver.matrix", _ARM + ".deformMatrix")
+    assert not cmds.connectionInfo(_HAND + ".deformMatrix", isDestination=True)
+    assert cmds.isConnected("driver.matrix", _BODY + ".deformMatrix")
 
 
 def test_frame_sync_and_protected_focus(window: CtrlShpEditorWindow) -> None:
