@@ -135,9 +135,13 @@ def exercise_shapes(
 
 
 def exercise_outliner(
-    nodes: Sequence[str], meter: Recorder, flush: Callable[[], None]
+    nodes: Sequence[str],
+    meter: Recorder,
+    flush: Callable[[], None],
+    *,
+    cycles: dict[str, object] | None = None,
 ) -> None:
-    """専用の Maya 本体で、アウトライナの UFE 項目表示だけを変更して比べる。"""
+    """専用の Maya 本体で、同じ2件を使ってアウトライナの影響を調べる。"""
     from maya import cmds
 
     from bd_tools import bd_ctrl_shp_editor as tool
@@ -153,6 +157,24 @@ def exercise_outliner(
 
     def compare(label: str, change: Callable[[int], None]) -> None:
         """同じシーンで表示を往復し、毎回同じ親2件だけを置換する。"""
+        if cycles is not None:
+            from _stage6_outliner import measure_cycles
+
+            cmds.select(*targets, replace=True)
+            cmds.refresh(force=True)
+            flush()
+            cmds.flushUndo()
+            measure_cycles(
+                editor,
+                targets,
+                meter.trials,
+                change,
+                check if label == "icon" else None,
+                flush,
+                cycles,
+                label,
+            )
+            return
         for suffix, enabled in (("on", True), ("off", False), ("back", True)):
             cmds.outlinerEditor(editor, edit=True, showUfeItems=enabled)
             cmds.select(*targets, replace=True)

@@ -56,10 +56,11 @@ def _launch() -> int:
         "--stage6",
         nargs="?",
         const="icon",
-        choices=("icon", "combo", "pair", "outliner"),
+        choices=("icon", "combo", "pair", "outliner", "outliner-cycle"),
         help=(
             "形状一覧と連続置換を測る。icon／combo は1,001件で先に使う欄を指定し、"
-            "pair は2件のみ。outliner は Maya 本体で UFE 項目の表示を比較する"
+            "pair は2件のみ。outliner は UFE 項目の表示を比較し、"
+            "outliner-cycle は切り替えと復元を含めて測る"
         ),
     )
     mode.add_argument(
@@ -138,7 +139,7 @@ def _launch() -> int:
         help="mayapyとoffscreenのQtで各処理の時間と回数を記録する",
     )
     options = parser.parse_args()
-    if options.stage6 == "outliner" and options.standalone:
+    if options.stage6 in ("outliner", "outliner-cycle") and options.standalone:
         parser.error("アウトライナの比較には Maya 本体が必要です")
     if options.stage5 == "frame" and options.standalone:
         parser.error("フォーカス範囲の検証にはMaya本体が必要です")
@@ -252,7 +253,8 @@ def _launch() -> int:
             stderr=subprocess.STDOUT,
         )
         print(output, process.pid, flush=True)
-        deadline = time.monotonic() + (900 if options.stage5 else 300)
+        long_run = options.stage5 or options.stage6 == "outliner-cycle"
+        deadline = time.monotonic() + (900 if long_run else 300)
         while (
             process.poll() is None
             and not path.exists()
@@ -526,21 +528,30 @@ def _run(settings, result, meter):
     cmds.select(nodes[-1], replace=True)
     _flush()
 
-    if settings.get("stage6") == "outliner":
+    if settings.get("stage6") in ("outliner", "outliner-cycle"):
         from _stage6_editor import exercise_outliner
 
+        cycles = settings["stage6"] == "outliner-cycle"
         conditions.pop("channel_attribute")
         conditions.update(
-            scenario="6-13",
-            mode="outliner",
+            scenario="6-13-1" if cycles else "6-13",
+            mode=settings["stage6"],
             selection=nodes[:2],
-            warmup=2,
-            samples=6,
+            warmup=1 if cycles else 2,
+            samples=4 if cycles else 6,
+            installed=cmds.about(installedVersion=True),
         )
-        # 操作本体と直後のイベント処理に分け、条件変更と照合は含めない
-        measure = Recorder(_flush, 6, warmup=2, split_drag=True)
-        exercise_outliner(nodes, measure, _flush)
-        result["outliner"] = measure.report()
+        measure = Recorder(
+            _flush,
+            conditions["samples"],
+            warmup=conditions["warmup"],
+            split_drag=True,
+        )
+        # 状態別の計測と、復元までを通した計測の記録を分ける
+        records = result.setdefault("outliner_cycle", {}) if cycles else None
+        exercise_outliner(nodes, measure, _flush, cycles=records)
+        if not cycles:
+            result["outliner"] = measure.report()
         return
     if settings.get("stage6"):
         conditions.pop("channel_attribute")
