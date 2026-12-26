@@ -122,6 +122,69 @@ def test_icon_grid_and_both_shape_versions(
             assert cmds.nodeType(body) == "bdCtrlShp_" + label
 
 
+def test_only_shape_type_stays_fixed_when_scrolling(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """低い画面でも一覧と属性を一緒に送り、形状の変更後も表示位置を保つ。"""
+    window.resize(640, 238)
+    cmds.select("arm", replace=True)
+    _check(window, "None")
+    combo = window.shape_combo
+    group = window.shape_icons
+    panel = window.shape_attributes
+    view = panel.viewport()
+    bar = panel.verticalScrollBar()
+    fixed = combo.mapTo(window, qt.QPoint())
+    assert panel.isAncestorOf(group) and not panel.isAncestorOf(combo)
+    assert bar.maximum() > 0 and panel.horizontalScrollBar().maximum() == 0
+
+    # 本体がなくても最終行のアイコンまで送り、その位置で作成できる
+    position = bar.maximum()
+    bar.setValue(position)
+    gear = group.buttons["Gear"]
+    assert view.rect().contains(gear.mapTo(view, gear.rect().center()))
+    gear.click()
+    _check(window, "Gear")
+    assert bar.value() == position
+    assert panel.horizontalScrollBar().maximum() == 0
+
+    # 一覧の見出しを含めて上へ送り、Axisが先頭に来ても形状タイプは動かない
+    bar.setValue(0)
+    axis = panel.groups["Axis"]
+    top = group.mapTo(view, qt.QPoint()).y()
+    shift = axis.mapTo(view, qt.QPoint()).y()
+    assert shift >= top + group.height()
+    bar.setValue(shift)
+    assert group.mapTo(view, qt.QPoint()).y() == top - shift
+    assert axis.mapTo(view, qt.QPoint()).y() == 0
+    assert combo.mapTo(window, qt.QPoint()) == fixed
+
+    # 属性がなくなると一覧の末尾まで戻り、固定の選択欄と一覧は引き続き使える
+    combo.setCurrentIndex(0)
+    combo.activated.emit(0)
+    _check(window, "None")
+    assert bar.value() == bar.maximum() == position
+    assert combo.mapTo(window, qt.QPoint()) == fixed
+    assert group.isVisible() and not axis.isVisible()
+
+
+def test_group_actions_keep_shape_icons_independent(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """同じ領域でも一覧と属性グループの一括開閉を互いに分離する。"""
+    cmds.select("arm", replace=True)
+    _check(window, "None")
+    group = window.shape_icons
+    group.buttons["Cube"].click()
+    _check(window, "Cube")
+    axis = window.shape_attributes.groups["Axis"]
+    axis.collapse_all()
+    assert group.is_expanded() and not axis.is_expanded()
+    group.set_expanded(False)
+    axis.expand_all()
+    assert not group.is_expanded() and axis.is_expanded()
+
+
 def test_icons_follow_external_selection_and_protection(
     window: CtrlShpEditorWindow,
 ) -> None:

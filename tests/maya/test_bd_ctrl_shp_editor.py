@@ -2712,13 +2712,14 @@ def test_shape_attributes_follow_only_the_last_controller(
 ) -> None:
     """末尾に対応する本体が一つある場合だけ、補助シェイプに関係なく表示する。"""
     panel = window.shape_attributes
-    assert panel.isHidden()
+    assert not panel.isVisible()
     window.editor.add_controllers("arm", "hand")
     window.editor.set_shape("arm", shape_type="Cube")
     cmds.select("arm", "hand", replace=True)
     window.refresh()
     assert window.shape_combo.placeholderText() == "Mixed"
-    assert panel.isHidden()
+    assert window.shape_icons.isVisible()
+    assert not any(group.isVisible() for group in panel.groups.values())
 
     # 形状の削除が制限される状態でも本体の属性は編集できる
     focus = cmds.createNode(
@@ -2727,7 +2728,7 @@ def test_shape_attributes_follow_only_the_last_controller(
     cmds.select("hand", "arm", replace=True)
     _events()
     assert window.shape_combo.placeholderText() == "Mixed"
-    assert panel.isVisible()
+    assert panel.groups["Axis"].isVisible()
     _offset_editor(window).spin_box.setValue(2.5)
     assert cmds.getAttr("armBDMainShape.offset1P") == 2.5
     assert cmds.objExists(focus) and ctrl_shp.main_shape("hand") is None
@@ -2735,10 +2736,11 @@ def test_shape_attributes_follow_only_the_last_controller(
     # 重複中は操作せず、変形版だけになれば新しい本体の値を表示する
     cmds.createNode("bdCtrlShp_DeformableCube", parent="arm", skipSelect=True)
     _events()
-    assert panel.isHidden()
+    assert window.shape_icons.isVisible()
+    assert not any(group.isVisible() for group in panel.groups.values())
     cmds.delete("armBDMainShape")
     _events()
-    assert panel.isVisible()
+    assert panel.groups["Axis"].isVisible()
     assert _offset_editor(window).spin_box.value() == 0.5
 
 
@@ -2916,16 +2918,19 @@ def test_focused_shape_replacement_keeps_scroll_position(
     first = _offset_editor(window).spin_box
     first.setFocus()
     _events()
-    panel.verticalScrollBar().setValue(24)
-    assert first.hasFocus() and panel.verticalScrollBar().value() == 24
+    bar = panel.verticalScrollBar()
+    bar.setValue(24)
+    assert first.hasFocus() and bar.value() == 24
 
     # 検索欄を閉じると、置換の直前に元の数値欄へフォーカスが戻る
     for shape in (("None", "Circle") if via_none else ("Circle",)):
+        position = bar.value()
         combo.showPopup()
         combo.search_edit.setText(shape)
         _press(combo.search_edit, qt.Qt.Key.Key_Return)
         assert combo.currentText() == shape
-    assert panel.verticalScrollBar().value() == 24
+        # Noneで一覧だけになり、元の位置が範囲外になる場合は末尾に収める
+        assert bar.value() == min(position, bar.maximum())
 
     # 切り替え後も利用者が押したTabでは次の入力欄へ進む
     window.activateWindow()
@@ -3222,7 +3227,8 @@ def test_shape_attributes_reuse_and_dispose(
     assert spin.value() == 2
     second = row.binding
     _activate_shape(window, "None")
-    assert panel.isHidden() and second.is_disposed
+    assert not panel.groups["Offset"].isVisible() and second.is_disposed
+    assert window.shape_icons.isVisible()
     _activate_shape(window, "Cube")
     assert not panel.groups["Axis"].is_expanded()
     assert _offset_editor(window).singleStep() == 0.25
@@ -5370,7 +5376,7 @@ def test_shape_attribute_actions_restore_steps_and_groups(
         reopened.dock_attached.emit()
         _events()
         panel = reopened.shape_attributes
-        assert panel.isHidden() and not panel.rows
+        assert not panel.isVisible() and not panel.rows
         assert not panel.groups["Axis"].is_expanded()
         assert panel.groups["Offset"].is_expanded()
         reopened.editor.add_controllers("arm")

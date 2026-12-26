@@ -192,8 +192,10 @@ class ShapeAttributes(qt.QScrollArea):
         category: Literal["shape", "draw", "color", "focus"],
         step_profile: FloatStepProfile,
         can_negate: Callable[[tuple[str, ...], tuple[str, ...]], bool],
+        *,
+        header: qt.QWidget | None = None,
     ) -> None:
-        """表示対象がなくてもグループの開閉状態と行ごとのStepを保持する。"""
+        """属性と一緒にスクロールする先頭の欄は、属性の表示対象がなくても残す。"""
         super().__init__(parent)
         self._category = category
         self._visibility_driver = _VISIBILITY_DRIVERS.get(category)
@@ -227,11 +229,23 @@ class ShapeAttributes(qt.QScrollArea):
         self.step_profile.changed.connect(self._sync_steps)
         self.slider_edit = MayaEditSession(self, chunk_name="bdCtrlShpEditor")
 
-        # 一括開閉の範囲をこのタブに限定し、属性が少ないときは上に詰める
         page = qt.QWidget()
         self.setWidget(page)
         page.setAutoFillBackground(False)
         self.viewport().setAutoFillBackground(False)
+
+        # 形状一覧を属性グループの一括開閉や本体の有無による表示切替から分ける
+        self._group_area: qt.QWidget | None = None
+        if header is not None:
+            layout = qt.QVBoxLayout(page)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(6)
+            layout.addWidget(header)
+            self._group_area = qt.QWidget(page)
+            layout.addWidget(self._group_area, 1)
+            layout.setAlignment(qt.Qt.AlignmentFlag.AlignTop)
+            page = self._group_area
+
         self.page_layout = qt.QVBoxLayout(page)
         self.page_layout.setContentsMargins(0, 0, 0, 0)
         self.page_layout.setSpacing(6)
@@ -266,7 +280,12 @@ class ShapeAttributes(qt.QScrollArea):
             )
         self._set_layout(self._shape_type)
         self.page_layout.addStretch(1)
-        self.hide()
+        self._set_groups_visible(False)
+
+    def _set_groups_visible(self, visible: bool) -> None:
+        """先頭に一覧がある場合は属性欄だけ、それ以外はスクロール領域ごと切り替える。"""
+        target = self._group_area if self._group_area is not None else self
+        target.setVisible(visible)
 
     def _set_layout(self, shape_type: str) -> None:
         """代表の定義に切り替え、使わない行は監視と配置を外して保管する。"""
@@ -345,7 +364,7 @@ class ShapeAttributes(qt.QScrollArea):
         for row in self.rows.values():
             if not row.binding.is_disposed:
                 row.binding.dispose()
-        self.hide()
+        self._set_groups_visible(False)
 
     def sync(
         self,
@@ -417,7 +436,7 @@ class ShapeAttributes(qt.QScrollArea):
             self._set_layout(shape_type)
         path = om.MDagPath.getAPathTo(shape)
         self._sync_rows(names, new_path=cast(str, path.fullPathName()))
-        self.show()
+        self._set_groups_visible(True)
 
     def _hidden_names(self, driver: str) -> tuple[str, ...]:
         """接続済みの方式から、この後の行で表示を省くものを決める。"""

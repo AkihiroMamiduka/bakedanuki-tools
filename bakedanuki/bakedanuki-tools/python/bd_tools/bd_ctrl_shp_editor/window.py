@@ -232,7 +232,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         # 本体の3タブでStepを共有し、同名のフォーカス属性は分ける
         steps = FloatStepProfile(self)
         self.shape_attributes = ShapeAttributes(
-            shape_tab, "shape", steps, self._can_negate
+            shape_tab,
+            "shape",
+            steps,
+            self._can_negate,
+            header=self.shape_icons,
         )
         self.draw_attributes = ShapeAttributes(
             draw_tab, "draw", steps, self._can_negate
@@ -288,14 +292,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         left_layout.addWidget(self.filter_group)
         left_layout.addWidget(self.controller_tree, 1)
 
-        # 形状の選択欄をタブ上部に固定する
+        # 形状タイプだけを上部に固定し、一覧と属性は同じ領域でスクロールする
         shape_row = qt.QHBoxLayout()
         shape_row.addWidget(qt.QLabel("形状タイプ", shape_tab))
         shape_row.addWidget(self.shape_combo, 1)
         shape_layout = qt.QVBoxLayout(shape_tab)
         shape_layout.setContentsMargins(6, 6, 6, 6)
         shape_layout.addLayout(shape_row)
-        shape_layout.addWidget(self.shape_icons)
         shape_layout.addWidget(self.shape_attributes, 1)
         shape_layout.setAlignment(qt.Qt.AlignmentFlag.AlignTop)
         for tab, panel in (

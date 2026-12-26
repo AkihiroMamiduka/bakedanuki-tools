@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の「形状」タブで、形状タイプだけを上部に固定し、
+  [形状一覧と属性欄を一緒にスクロール](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状の表示順とスクロール)できるようにしました。
+  シーンや設定の移行は不要です。
 - `bdCtrlShpEditor` の形状タイプと形状一覧を[8カテゴリの表示順](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状の表示順とスクロール)に揃えました。
   最初の形状は Line、最後は Gear です。ホイールで通過する順序も変わります。
   工程6-15-2の `bakedanuki-util` のPythonが必要です。シーンや設定の移行は不要です。
