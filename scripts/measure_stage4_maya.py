@@ -53,6 +53,16 @@ def _launch() -> int:
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
+        "--stage6",
+        nargs="?",
+        const="icon",
+        choices=("icon", "combo", "pair"),
+        help=(
+            "形状一覧と連続置換を測る。icon／combo は1,001件で先に使う欄を指定し、"
+            "pair は2件だけ登録してアイコンから始める"
+        ),
+    )
+    mode.add_argument(
         "--stage5",
         choices=(
             "reference",
@@ -200,6 +210,7 @@ def _launch() -> int:
         "visibility": options.visibility,
         "tabs": options.tabs,
         "stage5": options.stage5,
+        "stage6": options.stage6,
     }
     (output / "run.json").write_text(json.dumps(settings), encoding="utf-8")
     script = Path(__file__).resolve().as_posix()
@@ -493,7 +504,7 @@ def _run(settings, result, meter):
         # 新規シーンのHumanIKなどのscriptJobをドラッグのUndo検査へ持ち越さない
         utils.processIdleEvents()
         conditions["scene_idle"] = "processIdleEvents"
-        if settings.get("scene_idle") or settings.get("stage5"):
+        if any(settings.get(k) for k in ("scene_idle", "stage5", "stage6")):
             from _stage4_drag import drain_idle_events
 
             # HumanIKなどの遅延コマンドが残る環境では準備時間を分けて比較する
@@ -502,6 +513,10 @@ def _run(settings, result, meter):
             result["scene_trace"] = {"idle_queue": queue, "idle_ms": idle_ms}
             if queue[-1]:
                 raise RuntimeError("新規シーンの遅延処理が完了していません")
+    # 同じ配置のCubeを大量に描く場合と、置換する2件だけの場合を分ける
+    if settings.get("stage6") == "pair":
+        conditions["nodes"] = 2
+        conditions["selection"]["counts"] = (1,)
     nodes = [
         cmds.createNode("transform", name=f"sample{i:04d}", skipSelect=True)
         for i in range(conditions["nodes"])
@@ -509,6 +524,13 @@ def _run(settings, result, meter):
     cmds.select(nodes[-1], replace=True)
     _flush()
 
+    if settings.get("stage6"):
+        conditions.pop("channel_attribute")
+        conditions.update(
+            scenario="6-13", mode=settings["stage6"], warmup=1, samples=3
+        )
+        _run_editor(settings, result, Recorder(_flush, 3, warmup=1), nodes)
+        return
     if settings.get("stage5"):
         conditions.pop("channel_attribute")
         if settings["stage5"] in ("cube", "cube-detail"):
@@ -709,7 +731,18 @@ def _run_editor(settings, result, meter, nodes, *, prepare=None):
             for key, group in panel.shape_attributes.groups.items()
         },
     }
-    if settings.get("stage5"):
+    if settings.get("stage6"):
+        from _stage6_editor import exercise_shapes
+
+        conditions["replacement"] = exercise_shapes(
+            panel,
+            nodes,
+            meter,
+            _flush,
+            conditions["selection"]["counts"],
+            first="combo" if settings["stage6"] == "combo" else "icon",
+        )
+    elif settings.get("stage5"):
         from _stage5_editor import exercise_stage5
 
         exercise_stage5(panel, nodes, meter, _flush, result)
@@ -802,6 +835,7 @@ def _run_editor(settings, result, meter, nodes, *, prepare=None):
     # 総合比較では、反復3回の前に行った同じ操作の初回も比較する
     result["bdCtrlShpEditor"] = meter.report(
         keep_first=settings.get("stage5") == "full"
+        or bool(settings.get("stage6"))
     )
 
 
@@ -862,6 +896,7 @@ def _start(*, standalone: bool = False) -> None:
                 and not dedicated
                 and not response
                 and not settings.get("stage5")
+                and not settings.get("stage6")
             ):
                 profile = meter.profile(
                     editor=not settings["channel_only"],
