@@ -244,23 +244,19 @@ class FocusTab(qt.QWidget):
 
     def _sync_frame(self, states: tuple[ctrl_shp.ShapeSummary, ...]) -> None:
         """ロックや接続で変更できない枠も含めて表示し、変更可能な側へ揃える。"""
-        targets = ctrl_shp.attribute_editability(
-            *(s.controller for s in states), names=("showShape",), role="focus"
-        )
+        frames = ctrl_shp.focus_frame_states(*states)
         values: set[bool] = set()
         editable: set[bool] = set()
-        for handle, target in zip(self._boxes, targets, strict=True):
-            node = om.MFnDependencyNode(handle.object())
-            value = node.findPlug("showShape", False).asBool()
-            values.add(value)
-            if target.editable:
-                editable.add(value)
+        for frame in frames:
+            values.add(frame.show_shape)
+            if frame.target.editable:
+                editable.add(frame.show_shape)
         self.show_check.display(values, target=False in editable)
         self.show_check.setEnabled(bool(editable))
         self.show_check.setToolTip(
             "枠を隠してもFキーで使用する範囲は変わりません。"
             if editable
-            else targets[0].reason or ""
+            else frames[0].target.reason or ""
         )
 
     def _watch(self, states: tuple[ctrl_shp.ShapeSummary, ...]) -> None:

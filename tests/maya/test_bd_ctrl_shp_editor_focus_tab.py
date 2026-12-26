@@ -5,12 +5,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from typing import cast
+from unittest.mock import patch
 
 import pytest
 from maya import cmds
 
 from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
 from bd_util.maya import ctrl_shp
+from bd_util.maya.ctrl_shp import inspection
 from bd_util.ui import EnumComboBox, FloatValueStepSpinBox, qt
 
 _scene = cast(Callable[..., str], cmds.file)
@@ -142,7 +144,7 @@ def test_existing_order_changes_only_on_request(
 
 
 def test_mixed_focus_and_versions(window: CtrlShpEditorWindow) -> None:
-    """有無と版の混在を区別し、既に有効な枠や本体の版を変えない。"""
+    """枠の有無と版の混在を区別し、両版の調整枠を再走査せずに表示する。"""
     tab = window.focus_tab
     _click(tab.check)
     _click(tab.deformable_check)
@@ -166,6 +168,21 @@ def test_mixed_focus_and_versions(window: CtrlShpEditorWindow) -> None:
     deform = tab.deformable_check
     assert deform.checkState() == _STATE.PartiallyChecked
     assert not tab.deform_panel.isVisible()
+
+    # 両版の枠が揃った後は、表示の同期だけを数え、編集時の再確認は含めない
+    states = window.editor.controller_query().shape_summaries(*names)
+    _set(_ARM + ".showShape", True)
+    with patch.object(
+        inspection,
+        "_shape_children",
+        wraps=getattr(inspection, "_shape_children"),
+    ) as children:
+        getattr(tab, "_sync_frame")(states)
+    children.assert_not_called()
+    assert tab.show_check.checkState() == _STATE.PartiallyChecked
+    _events()
+
+    # 既に変形版の枠と通常版本体を置換せず、通常版の枠だけを変更する
     _click(deform)
     assert tab.deform_panel.isVisible()
     assert cmds.ls(_ARM, uuid=True) == original
@@ -426,7 +443,7 @@ def test_focus_row_actions_keep_the_body(window: CtrlShpEditorWindow) -> None:
 
 
 def test_focus_filters_empty_and_locked(window: CtrlShpEditorWindow) -> None:
-    """本体のない親を除き、枠が未表示でもロック中は変更しない。"""
+    """本体のない親を除き、枠のロックと別の表示属性への接続を区別する。"""
     cmds.createNode("transform", name="empty", skipSelect=True)
     window.editor.add_controllers("empty")
     window.refresh()
@@ -436,6 +453,7 @@ def test_focus_filters_empty_and_locked(window: CtrlShpEditorWindow) -> None:
     _click(tab.check)
     assert not cmds.listRelatives("empty", shapes=True)
     assert tab.attributes.controller_names == ("arm", "hand")
+    cmds.connectAttr("driver.visibility", _ARM + ".visibility")
     _set(_HAND + ".showShape", True)
     cmds.setAttr(_ARM + ".showShape", lock=True)
     _events()
@@ -446,9 +464,16 @@ def test_focus_filters_empty_and_locked(window: CtrlShpEditorWindow) -> None:
     cmds.setAttr(_HAND + ".showShape", lock=True)
     _events()
     assert not tab.show_check.isEnabled()
+    assert "ロック" in tab.show_check.toolTip()
+
+    # visibilityへの入力を保ち、ロックを解除したarmの調整枠だけを表示する
     cmds.setAttr(_ARM + ".showShape", lock=False)
     _events()
-    assert tab.show_check.isEnabled()
+    _click(tab.show_check)
+    assert tab.show_check.checkState() == _STATE.PartiallyChecked
+    assert cmds.getAttr(_ARM + ".showShape")
+    assert not cmds.getAttr(_HAND + ".showShape")
+    assert cmds.isConnected("driver.visibility", _ARM + ".visibility")
 
 
 def test_focus_preferences_after_reopening(

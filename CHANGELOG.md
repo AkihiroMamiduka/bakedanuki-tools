@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[フォーカスタブの表示更新](bakedanuki/bakedanuki-tools/docs/testing.md#工程6-14-4-フォーカスの調整枠の表示更新)で、
+  調整枠の表示と編集可否の確認に同じ親と枠の情報を使うようにしました。
+  工程6-14-4の `bakedanuki-util` のPythonが必要です。シーンや設定の移行は不要です。
 - `bdCtrlShpEditor` の形状タイプ直下に[折りたためる形状一覧](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状タイプとアイコン一覧)を追加しました。
   32形状をアイコンから選べます。形状タイプ欄と変更可否・選択表示を共有し、一覧の開閉状態を個人設定に保存します。
   工程6-11の `bakedanuki-util` のPythonと同梱PNGが必要です。シーンと既存の設定の移行は不要です。
