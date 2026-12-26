@@ -27,6 +27,20 @@ def _remap(
     return replace(settings, connections=links)
 
 
+def _for_target(
+    settings: ctrl_shp.DeformationSettings | None,
+    shape_type: ctrl_shp.ShapeName | None,
+) -> ctrl_shp.DeformationSettings | None:
+    """軸カラーは使用可能な入力だけを渡し、退避元の設定には手を加えない。"""
+    if (
+        settings
+        and shape_type
+        and ctrl_shp.shape_definition(shape_type).scale_only
+    ):
+        return settings.for_scale()
+    return settings
+
+
 @dataclass(frozen=True, slots=True)
 class _DeletedMain:
     """None で消えた本体と、その時点で有効だったフォーカスを一組にする。"""
@@ -75,6 +89,7 @@ class _Pending:
     shape_type: ctrl_shp.ShapeName | None = None
     values: ctrl_shp.MainValueMemory | None = None
     switching: bool = False
+    restore_full: bool = False
 
 
 class ShapeMemory:
@@ -141,19 +156,30 @@ class ShapeMemory:
             # None を挟んだ置換にも、直接置換と同じ優先順位を適用する
             main = saved.main
             values = saved.values
+            # 軸カラーを削除した場合も、直前のScaleの編集や切断を優先する
+            deformation = main.deformation or saved.dormant
+            if main.deformation and saved.dormant:
+                deformation = saved.dormant.with_scale_from(main.deformation)
+            if deformation is not None:
+                deformation = _remap(deformation)
             if shape_type is not None and main.shape_type != shape_type:
                 current, values = (
                     values or ctrl_shp.MainValueMemory()
                 ).transfer_values(main, shape_type=shape_type)
                 main = replace(
-                    main, shape_type=shape_type, values=tuple(current.items())
+                    main,
+                    shape_type=shape_type,
+                    values=tuple(current.items()),
+                    deformation=(
+                        _for_target(deformation, shape_type)
+                        if main.deformable
+                        else None
+                    ),
                 )
-            # 有効だった変形と通常版に退避していた変形を区別する
-            deformation = main.deformation or saved.dormant
-            if deformation is not None:
-                deformation = _remap(deformation)
-                if main.deformable:
-                    main = replace(main, deformation=deformation)
+            elif main.deformable:
+                main = replace(
+                    main, deformation=_for_target(deformation, main.shape_type)
+                )
             paired = saved.focus
             if (
                 paired is not None
@@ -167,6 +193,7 @@ class ShapeMemory:
                 deformation=deformation,
                 main=main,
                 focus=paired.remap() if paired else None,
+                shape_type=main.shape_type,
                 values=values,
             )
 
@@ -176,12 +203,16 @@ class ShapeMemory:
             raise ValueError(f"変更対象のシェイプがありません: {path}")
         original = om.MObjectHandle(shape.m_obj)
         deformable = state.focus_deformable if focus else state.deformable
+        # 変形版で退避分があるのはScaleだけを持つ形状。現行のScaleと合成する
+        deformation = self._dormant.get((parent, original))
+        if deformation is not None:
+            deformation = _remap(deformation)
+        restore_full = bool(deformable and deformation is not None)
         if deformable:
-            deformation = ctrl_shp.capture_deformation_settings(shape)
-        else:
-            deformation = self._dormant.get((parent, original))
-            if deformation is not None:
-                deformation = _remap(deformation)
+            live = ctrl_shp.capture_deformation_settings(shape)
+            deformation = (
+                deformation.with_scale_from(live) if deformation else live
+            )
         return _Pending(
             node,
             path,
@@ -192,6 +223,7 @@ class ShapeMemory:
             values=self._values.get((parent, original)) if not focus else None,
             switching=shape_type is not None
             and shape_type != state.shape_type,
+            restore_full=restore_full,
         )
 
     def _changes(
@@ -379,31 +411,36 @@ class ShapeMemory:
         boxes: dict[str, ctrl_shp.FocusSettings] = {}
         retained: dict[om.MObjectHandle, ctrl_shp.DeformationSettings] = {}
         for item in pending:
+            active = _for_target(item.deformation, item.shape_type)
             if item.main is not None:
                 mains[item.path] = (
-                    replace(item.main, deformation=item.deformation)
+                    replace(item.main, deformation=active)
                     if deformable
                     else item.main
                 )
             elif (
-                deformable is False
+                (deformable is False or active != item.deformation)
                 and item.original is not None
                 and item.deformation is not None
                 and item.deformation.connections
             ):
                 # 置換成功後にこのEditorで保持する入力だけを照合に使う
                 retained[item.original] = item.deformation
-            elif deformable and item.deformation is not None:
+            if (
+                item.main is None
+                and active is not None
+                and (deformable or (deformable is None and item.restore_full))
+            ):
                 if role == "focus":
                     boxes[item.path] = ctrl_shp.FocusSettings(
-                        item.name, (), item.deformation
+                        item.name, (), active
                     )
                 else:
                     assert item.shape_type is not None
                     mains[item.path] = ctrl_shp.MainSettings(
                         item.name,
                         (),
-                        item.deformation,
+                        active,
                         shape_type=item.shape_type,
                     )
         if role is None:
@@ -484,9 +521,10 @@ class ShapeMemory:
             deformable = (
                 state.focus_deformable if role == "focus" else state.deformable
             )
-            if deformable:
-                restored[item.path] = item.deformation
-            else:
+            active = _for_target(item.deformation, item.shape_type)
+            if deformable and active is not None:
+                restored[item.path] = active
+            if not deformable or active != item.deformation:
                 key = om.MObjectHandle(item.parent), handle
                 self._dormant[key] = item.deformation
 

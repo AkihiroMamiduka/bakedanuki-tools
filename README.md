@@ -225,9 +225,11 @@ Mayaの階層を変えずにリグごとに整理できます。
 Ctrlクリックで個別の行や子グループを外せます。右クリックではMayaの選択を維持します。
 
 右側の[「形状」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程3-4-形状タブとホイール編集)で
-形状タイプを選ぶと、選択中のコントローラーに即時反映します。`Cube`の初回は通常版を作成します。
+[全32形状](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-10-全32形状の編集)から
+形状タイプを検索・確定すると、選択中のコントローラーに即時反映します。初回は通常版を作成し、
+置換時は各親の通常版・変形版を維持します。軸カラー4形状の変形入力はScale専用です。
 `None`で通常版・変形版の本体とフォーカスを一緒に削除します。親や登録は維持します。
-同じウィンドウで再び`Cube`を選ぶと、[各親の設定と変形入力](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-14-noneとoffを経由した復元)が戻ります。
+同じウィンドウで再び形状を選ぶと、[各親の設定と変形入力](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-14-noneとoffを経由した復元)が戻ります。
 `visibility`などの管理外の配線も戻すには、削除をUndoしてください。
 Mayaでシェイプを追加・削除したり、親を変更したりすると、選び直さずに形状表示が更新されます。
 
@@ -256,7 +258,7 @@ TemplateとDrawの2グループで、クリック選択できる部分や線幅�
 「バウンディングボックスを指定する」をONにし、「現在の形状から取得」を押すと、
 MayaのFキーで収める範囲を各Cubeの変形前の大きさと位置に合わせられます。
 本体とフォーカスがともに変形版なら、「変形」グループの見出しを右クリックして
-「本体の変形設定をコピー」を選べます。範囲取得には[工程5-13対応のプラグイン](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#bdctrlshpeditor)が必要です。
+「本体の変形設定をコピー」を選べます。全形状の範囲取得には[工程6-6対応のプラグイン](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#bdctrlshpeditor)が必要です。
 
 属性名をCtrlクリックするか、左ボタンで縦にドラッグして[複数選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-2-4-属性行の複数選択と右クリックメニュー)できます。
 例えばOffsetを2行選んで数値を入力すると、各Cubeの両方の面が同じ値になります。値欄の上下ボタンを

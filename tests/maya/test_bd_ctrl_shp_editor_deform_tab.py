@@ -61,6 +61,25 @@ def _select(*names: str) -> None:
     _events()
 
 
+def _activate(combo: qt.QComboBox, index: int) -> None:
+    """利用者がプルダウンの候補を選択したときの確定通知を送る。"""
+    assert combo.isEnabled() and 0 <= index < combo.count()
+    combo.setCurrentIndex(index)
+    combo.activated.emit(index)
+    _events()
+
+
+def _connect_scale(window: CtrlShpEditorWindow) -> None:
+    """変形パネルで接続元の名前を確定し、Scaleの一括入力を選択する。"""
+    row = window.deform_panel.rows["deformScale"]
+    line = row.node_picker.line_edit
+    line.setText("driver")
+    line.editingFinished.emit()
+    _events()
+    combo = row.attribute_picker.combo_box
+    _activate(combo, combo.findText("scale"))
+
+
 @pytest.mark.parametrize("index", (1, 2, 3, 4))
 def test_tabs_follow_representative_and_restore_previous_tab(
     window: CtrlShpEditorWindow, index: int
@@ -173,10 +192,10 @@ def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
 
 
 @pytest.mark.parametrize("deformable", (False, True))
-def test_toggle_rechecks_unsupported_body_before_changing_version(
+def test_toggle_rechecks_duplicate_bodies_before_changing_version(
     window: CtrlShpEditorWindow, deformable: bool
 ) -> None:
-    """代表以外を未対応型に差し替えた直後は、版の切り替えを中止する。"""
+    """代表以外の親に本体を追加した直後は、版の切り替えを中止する。"""
     if deformable:
         window.editor.set_deformable("arm", "hand", deformable=True)
     _select("arm", "hand")
@@ -184,33 +203,112 @@ def test_toggle_rechecks_unsupported_body_before_changing_version(
     check = window.deformable_check
     assert check.isEnabled() and check.isChecked() == deformable
 
-    # 本体の差し替え通知を処理するより先に、以前の表示のままクリックする
-    cmds.delete("armBDMainShape")
-    cmds.createNode(
-        "bdCtrlShp_Sphere",
-        name="armBDMainShape",
-        parent="arm",
-        skipSelect=True,
-    )
-    bodies = ("armBDMainShape", "handBDMainShape")
+    # 本体の追加通知を処理するより先に、以前の表示のままクリックする
+    extra = cmds.createNode("bdCtrlShp_Sphere", parent="arm", skipSelect=True)
+    bodies = ("armBDMainShape", "handBDMainShape", extra)
     before = cmds.ls(*bodies, uuid=True)
     cmds.flushUndo()
     check.click()
     _events()
     assert cmds.ls(*bodies, uuid=True) == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
-    assert not check.isEnabled() and "Sphere" in check.toolTip()
+    assert not check.isEnabled() and "本体が複数" in check.toolTip()
     assert check.isChecked() == deformable
     assert window.shape_combo.placeholderText() == "Mixed"
     assert not window.shape_combo.isEnabled()
     assert not window.deform_panel.rows
 
-    # 同じ選択のまま対応する本体に戻せば操作を再開できる
-    cmds.delete("armBDMainShape")
-    window.editor.set_shape("arm", shape_type="Circle", deformable=deformable)
+    # 同じ選択のまま本体を1つに戻せば操作を再開できる
+    cmds.delete(extra)
     _events()
     assert check.isEnabled() and check.isChecked() == deformable
     assert window.shape_combo.isEnabled()
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ("ColorCube", "ColorCornerCube", "ColorCrossLine3Axis", "ColorSphere"),
+)
+def test_axis_color_edits_only_scale(
+    window: CtrlShpEditorWindow, shape: str
+) -> None:
+    """軸カラーでは変形タイプを固定し、一括接続や成分別への切り替えを許可する。"""
+    window.editor.set_shape("arm", shape_type=shape, deformable=True)
+    _select("arm")
+    window.tabs.setCurrentIndex(3)
+    _events()
+    panel = window.deform_panel
+    assert panel.isVisible() and panel.type_combo.currentText() == "Scale"
+    assert not panel.type_combo.isEnabled()
+    assert not cmds.objExists("armBDMainShape.deformType")
+    assert tuple(panel.rows) == ("deformScale",)
+    _connect_scale(window)
+    assert cmds.isConnected("driver.scale", "armBDMainShape.deformScale")
+
+    # Scale専用でも初回は一括接続から成分ごとに自動変換する
+    cmds.flushUndo()
+    _activate(panel.mode_combo, 1)
+    for axis in "XYZ":
+        name = "deformScale" + axis
+        assert panel.rows[name].button.text() == "切断"
+        assert cmds.isConnected(
+            "driver.scale" + axis, "armBDMainShape." + name
+        )
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert tuple(panel.rows) == ("deformScale",)
+    assert cmds.isConnected("driver.scale", "armBDMainShape.deformScale")
+
+
+@pytest.mark.parametrize("axis_last", (False, True))
+def test_scale_only_mixed_selection_filters_connections(
+    window: CtrlShpEditorWindow, axis_last: bool
+) -> None:
+    """軸カラーが代表でも、Scale以外の接続先は対応する本体に限定する。"""
+    editor = window.editor
+    editor.set_shape("arm", shape_type="Line", deformable=True)
+    editor.set_shape("hand", shape_type="ColorSphere", deformable=True)
+    cmds.connectAttr("driver.matrix", "armBDMainShape.deformMatrix")
+    cmds.connectAttr("driver.scale", "handBDMainShape.deformScale")
+    order = ("arm", "hand") if axis_last else ("hand", "arm")
+    _select(*order)
+    window.tabs.setCurrentIndex(3)
+    _events()
+    panel = window.deform_panel
+    assert panel.type_combo.currentText() == "Matrix"
+    assert "軸カラー" in panel.type_combo.toolTip()
+    row = panel.rows["deformMatrix"]
+    assert (
+        row.button.text() == "切断" and row.node_picker.node_name == "driver"
+    )
+    row.button.click()
+    _events()
+    assert not cmds.isConnected("driver.matrix", "armBDMainShape.deformMatrix")
+    assert cmds.isConnected("driver.scale", "handBDMainShape.deformScale")
+    row.button.click()
+    _events()
+    assert cmds.isConnected("driver.matrix", "armBDMainShape.deformMatrix")
+
+    # Scaleの接続欄は全件の接続状態を集計し、未接続の親にだけ追加する
+    _activate(panel.type_combo, 1)
+    row = panel.rows["deformScale"]
+    assert row.unconnected == ("arm",)
+    assert not cmds.objExists("handBDMainShape.deformType")
+    _connect_scale(window)
+    assert not panel.rows["deformScale"].unconnected
+    for name in order:
+        assert cmds.isConnected(
+            "driver.scale", name + "BDMainShape.deformScale"
+        )
+    _activate(panel.type_combo, 3)
+    assert tuple(panel.rows) == ("deformRotate", "deformRotateOrder")
+    _select("hand")
+    assert not panel.type_combo.isEnabled()
+    assert tuple(panel.rows) == ("deformScale",)
+    _select("arm")
+    assert panel.type_combo.isEnabled() and not panel.type_combo.toolTip()
+    assert tuple(panel.rows) == ("deformRotate", "deformRotateOrder")
 
 
 def test_toggle_rechecks_protection_and_locks(

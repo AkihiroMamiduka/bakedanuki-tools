@@ -201,6 +201,39 @@ def test_circle_focus_fit_and_copy_with_cube(
     assert cmds.isConnected("driver.matrix", _BODY + ".deformMatrix")
 
 
+def test_copy_scale_only_to_focus(window: CtrlShpEditorWindow) -> None:
+    """軸カラー本体のScaleを変形版の枠へコピーし、枠のタイプは独立して編集する。"""
+    tab = window.focus_tab
+    window.editor.set_shape("arm", shape_type="ColorSphere")
+    cmds.connectAttr("driver.scale", _BODY + ".deformScale")
+    _events()
+    _click(tab.check)
+    _click(tab.deformable_check)
+    panel = tab.deform_panel
+    assert panel.type_combo.currentText() == "Matrix"
+    menu = tab.deform_group.create_context_menu()
+    copy = next(
+        item
+        for item in menu.actions()
+        if item.text() == "本体の変形設定をコピー"
+    )
+    assert copy.isEnabled()
+    cmds.flushUndo()
+    copy.trigger()
+    _events()
+    assert panel.type_combo.currentText() == "Scale"
+    assert panel.type_combo.isEnabled()
+    assert panel.rows["deformScale"].node_picker.node_name == "driver"
+    assert cmds.isConnected("driver.scale", _ARM + ".deformScale")
+    assert not cmds.objExists(_BODY + ".deformType")
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert panel.type_combo.currentText() == "Matrix"
+    assert not cmds.isConnected("driver.scale", _ARM + ".deformScale")
+    assert cmds.isConnected("driver.scale", _BODY + ".deformScale")
+
+
 def test_frame_sync_and_protected_focus(window: CtrlShpEditorWindow) -> None:
     """外部からの枠表示の変更と追加属性による削除の保護を再選択なしで示す。"""
     tab = window.focus_tab

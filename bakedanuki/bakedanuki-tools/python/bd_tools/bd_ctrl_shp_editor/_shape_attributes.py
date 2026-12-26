@@ -170,6 +170,10 @@ class ShapeGroup(CollapsibleGroup):
         )
         self._extend_menu = extend_menu
 
+    def _siblings(self) -> list[CollapsibleGroup]:
+        """一括開閉でも別の形状で使う非表示の区画は変更しない。"""
+        return [box for box in super()._siblings() if not box.isHidden()]
+
     def create_context_menu(self) -> qt.QMenu:
         """親クラスの展開メニューを残し、末尾に各グループの項目を追加する。"""
         menu = super().create_context_menu()
@@ -203,6 +207,7 @@ class ShapeAttributes(qt.QScrollArea):
         self._shape: om.MObjectHandle | None = None
         self._wheel_editing = False
         self.groups: dict[str, CollapsibleGroup] = {}
+        self._all_groups: dict[str, CollapsibleGroup] = {}
         self.rows: dict[str, MayaAttributeRow] = {}
         self._spare_rows: dict[str, MayaAttributeRow] = {}
         self.colors: ColorControls | None = None
@@ -230,31 +235,32 @@ class ShapeAttributes(qt.QScrollArea):
         self.page_layout = qt.QVBoxLayout(page)
         self.page_layout.setContentsMargins(0, 0, 0, 0)
         self.page_layout.setSpacing(6)
-        # 両形状で共通の見出しを先に登録し、行は展開したときだけ作る
+        # 固有の区画も開閉状態を保存できるよう、見出しだけを先に登録する
         self._shape_type = (
             ctrl_shp.FOCUS_DEFINITION.name
             if category == "focus"
             else ctrl_shp.names.CUBE
         )
-        for group in ctrl_shp.attribute_groups(self._shape_type):
+        for name in ctrl_shp.attribute_group_names(category):
             # 調整枠の表示はフォーカスタブ専用のチェックボックスで操作する
-            if group.category != category or (
-                category == "focus" and group.name == "Display"
-            ):
+            if category == "focus" and name == "Display":
                 continue
             box = ShapeGroup(
-                _GROUP_TITLES.get(group.name, group.name),
+                _GROUP_TITLES.get(name, name),
                 page,
-                partial(self._extend_group_menu, group.name),
+                partial(self._extend_group_menu, name),
             )
             box.toggle_action.toggled.connect(self._sync_visible_rows)
             self.page_layout.addWidget(box)
-            self.groups[group.name] = box
+            self._all_groups[name] = box
             rows = qt.QVBoxLayout(box.content_widget)
             rows.setContentsMargins(0, 4, 0, 0)
             rows.setSpacing(2)
-            self._layouts[group.name] = rows
-            # 既存のStep保存先は保ち、親パスの異なる同名属性からも参照する
+            self._layouts[name] = rows
+        # 既存のStep保存先は保ち、親パスの異なる同名属性からも参照する
+        for group in ctrl_shp.attribute_groups(self._shape_type):
+            if group.name not in self._all_groups:
+                continue
             self._step_paths.update(
                 (a.name, a.attr_path) for a in group.attributes
             )
@@ -264,11 +270,19 @@ class ShapeAttributes(qt.QScrollArea):
 
     def _set_layout(self, shape_type: str) -> None:
         """代表の定義に切り替え、使わない行は監視と配置を外して保管する。"""
-        attributes = {
-            attr.name: attr
+        groups = tuple(
+            group
             for group in ctrl_shp.attribute_groups(shape_type)
-            if group.name in self.groups
-            for attr in group.attributes
+            if group.name in self._all_groups
+        )
+        self.groups = {
+            group.name: self._all_groups[group.name] for group in groups
+        }
+        for name, box in self._all_groups.items():
+            box.setVisible(name in self.groups)
+
+        attributes = {
+            attr.name: attr for group in groups for attr in group.attributes
         }
         for name in self.rows.keys() - attributes.keys():
             row = self.rows[name]
@@ -290,7 +304,7 @@ class ShapeAttributes(qt.QScrollArea):
 
     def register_settings(self, manager: UiStateManager) -> None:
         """本体とフォーカスの同名グループをタブごとに分けて登録する。"""
-        for name, group in self.groups.items():
+        for name, group in self._all_groups.items():
             manager.register_checkable_action(
                 f"{self._category}_{name.lower()}_expanded",
                 group.toggle_action,

@@ -66,6 +66,7 @@ class DeformPanel(qt.QWidget):
         self._can_edit = can_edit
         self._inputs: EditorDeformInputs | None = None
         self._names: tuple[str, ...] = ()
+        self._input_names: tuple[str, ...] = ()
         self._group = ""
         self._callbacks = MayaCallbackRegistry(self)
         self._watching: list[int] = []
@@ -143,7 +144,8 @@ class DeformPanel(qt.QWidget):
             if not states or len(states) != len(self._names):
                 self.clear()
                 return
-            destinations = self._sync_choices(states)
+            states = self._sync_type(states)
+            destinations = self._sync_mode(states)
             self._sync_rows(destinations, states)
             self._watch(states)
             self.show()
@@ -151,19 +153,52 @@ class DeformPanel(qt.QWidget):
             self.clear()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
-    def _sync_choices(
+    def _sync_type(
+        self, states: tuple[ctrl_shp.DeformInputState, ...]
+    ) -> tuple[ctrl_shp.DeformInputState, ...]:
+        """タイプを変更できる本体の選択を表示し、Scaleだけ軸カラーも含める。"""
+        kinds: set[int] = set()
+        has_fixed = False
+        for state in states:
+            if state.scale_only:
+                has_fixed = True
+            else:
+                kinds.add(state.settings.deform_type)
+        fixed = not kinds
+        if fixed:
+            kinds.add(states[0].settings.deform_type)
+        kind = kinds.pop() if len(kinds) == 1 else -1
+        self.type_combo.setEnabled(not fixed)
+        self.type_combo.setCurrentIndex(kind)
+        self._group = _GROUPS[kind] if kind >= 0 else ""
+        mixed = has_fixed and not fixed
+        if fixed:
+            tip = "軸カラーの変形タイプはScale固定です。"
+        elif mixed:
+            tip = "軸カラーはScale固定です。Scaleの接続だけ全ての本体に適用します。"
+        elif kind < 0:
+            tip = "変形タイプが異なります。タイプを選択して揃えます。"
+        else:
+            tip = ""
+        self.type_combo.setToolTip(tip)
+
+        # 接続状態、代表のプラグ、編集先のいずれも対応する本体だけで揃える
+        if mixed and self._group != "deformScale":
+            self._box.setTitle("接続元（軸カラーを除く）")
+            self._input_names = tuple(
+                name
+                for name, state in zip(self._names, states, strict=True)
+                if not state.scale_only
+            )
+            return tuple(state for state in states if not state.scale_only)
+        self._box.setTitle("接続元")
+        self._input_names = self._names
+        return states
+
+    def _sync_mode(
         self, states: tuple[ctrl_shp.DeformInputState, ...]
     ) -> tuple[str, ...]:
-        """異なるタイプや接続方式を一方へ暗黙に揃えず、明示指定を待つ。"""
-        kinds = {state.settings.deform_type for state in states}
-        kind = kinds.pop() if len(kinds) == 1 else -1
-        self.type_combo.setCurrentIndex(kind)
-        self.type_combo.setToolTip(
-            "変形タイプが異なります。タイプを選択して揃えます。"
-            if kind < 0
-            else ""
-        )
-        self._group = _GROUPS[kind] if kind >= 0 else ""
+        """異なる接続方式を一方へ暗黙に揃えず、明示指定を待つ。"""
         children = COMPONENTS.get(self._group)
         self.mode_combo.setVisible(children is not None)
         self._mode_label.setVisible(children is not None)
@@ -215,7 +250,7 @@ class DeformPanel(qt.QWidget):
                 row.copy_requested.connect(partial(self._copy_node, row))
                 self._layout.insertWidget(index, row)
                 self.rows[name] = row
-            self.rows[name].sync(self._names, states)
+            self.rows[name].sync(self._input_names, states)
         self._box.setVisible(bool(destinations))
 
     def _watch(self, states: tuple[ctrl_shp.DeformInputState, ...]) -> None:
@@ -300,7 +335,7 @@ class DeformPanel(qt.QWidget):
         """非アクティブな接続方式の退避と初回の自動変換を Editor に任せる。"""
         self._edit(
             lambda inputs: inputs.set_mode(
-                *self._names, group=self._group, mode=_MODES[index]
+                *self._input_names, group=self._group, mode=_MODES[index]
             )
         )
 
@@ -309,7 +344,7 @@ class DeformPanel(qt.QWidget):
         if row.needs_write:
             self._edit(
                 lambda inputs: inputs.set_sources(
-                    *self._names,
+                    *self._input_names,
                     sources={row.destination: row.attribute_picker.source},
                 )
             )
@@ -321,9 +356,9 @@ class DeformPanel(qt.QWidget):
             """混在している場合も、変更が必要な側だけを操作する。"""
             name = row.destination
             if not connect:
-                inputs.disconnect(*self._names, destination=name)
+                inputs.disconnect(*self._input_names, destination=name)
             elif row.can_restore:
-                inputs.reconnect(*self._names, destination=name)
+                inputs.reconnect(*self._input_names, destination=name)
             elif (source := row.attribute_picker.source) is not None:
                 inputs.connect(
                     *row.unconnected, destination=name, source=source
@@ -351,7 +386,7 @@ class DeformPanel(qt.QWidget):
                 if row.needs_write:
                     sources[row.destination] = row.attribute_picker.source
             if sources:
-                inputs.set_sources(*self._names, sources=sources)
+                inputs.set_sources(*self._input_names, sources=sources)
 
         self._edit(copy)
 
@@ -360,6 +395,7 @@ class DeformPanel(qt.QWidget):
         self._timer.stop()
         self._inputs = None
         self._names = ()
+        self._input_names = ()
         self._callbacks.remove_many(self._watching)
         self._watching.clear()
         for row in self.rows.values():

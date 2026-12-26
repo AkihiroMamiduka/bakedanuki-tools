@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の形状タイプと `Editor.set_shape()` から
+  [全32形状の通常版・変形版](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-10-全32形状の編集)を選べます。
+  形状固有の属性や変形入力を一時保持し、軸カラーで編集した Scale も引き継ぎます。
+  工程6-10に対応した `bakedanuki-util` と合わせて更新してください。シーンや個人設定の移行は不要です。
 - `bdCtrlShpEditor` で最後にCircleを選んだときも、[形状に応じた属性欄](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程6-8-形状ごとの属性編集uiの切り替え)と
   5つのタブを使えるようになりました。CubeとCircleを一緒に選び、対応する属性をまとめて編集できます。
   共通する属性のStepとグループの開閉状態を引き継ぎます。シーンと個人設定の移行は不要です。

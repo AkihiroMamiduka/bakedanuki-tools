@@ -124,6 +124,9 @@ bd_rig             -> bd_util
 - 汎用的な Maya 操作、値型、UI 基盤は `bakedanuki-util` の責務です。
 - rig 固有のデータモデルや builder は `bakedanuki-rig` の責務です。
 - util に変更が必要な場合は、util 側の `AGENTS.md` を読んでから作業してください。
+- ネイティブノードの描画やシェイプの連続置換を扱う場合は、実装前に `bakedanuki-util` の
+  `native/maya/docs/viewport2-guidelines.md` と `native/maya/docs/testing-debugging.md` の
+  「描画ノードの回帰チェック」を参照してください。
 - rig に変更が必要な場合は、rig 側の `AGENTS.md` を読んでから作業してください。
 
 個別ツール間の暗黙の依存を避けます。共有する価値のある処理は、責務に応じて

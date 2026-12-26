@@ -156,6 +156,7 @@ class ShapeComboBox(SearchableComboBox):
         model = cast(qt.QStandardItemModel, self.model())
         enabled = False
         reasons: list[str] = []
+        checked: dict[int, bool] = {}
         for index, shape in enumerate(_SHAPES):
             item = model.item(index)
             # 同じ形状の再指定は変更なし。枠だけの親では表示がNoneでも削除不可
@@ -163,11 +164,19 @@ class ShapeComboBox(SearchableComboBox):
                 item.setEnabled(True)
                 continue
             preview = previews[shape]
-            item.setEnabled(preview.can_apply)
+            # 選択に含まれない形状は同じ事前確認を共有するため、走査も一度でよい
+            key = id(preview)
+            if key in checked:
+                item.setEnabled(checked[key])
+                continue
+            checked[key] = preview.can_apply
+            item.setEnabled(checked[key])
             enabled |= preview.would_change
-            reasons.extend(preview_reasons(str(shape), preview))
+            # どの置換候補でも同じになる保護理由はまとめて表示する
+            label = "削除" if shape is None else "作成・置換"
+            reasons.extend(preview_reasons(label, preview))
         self.setEnabled(enabled)
-        self.setToolTip("\n".join(reasons) or _HELP)
+        self.setToolTip("\n".join(dict.fromkeys(reasons)) or _HELP)
 
     def shape_at(self, index: int) -> ShapeName | None:
         """確定した候補をEditorに渡す形状名へ変換する。"""
