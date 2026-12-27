@@ -3531,9 +3531,11 @@ Editorに起動項目やデバッグメニューは追加しません。
 
 #### 工程6-16-1 既存アイコン生成処理の整理と撮影条件の共通化
 
-工程6-16-1で、util側の32形状の定義、アイコン、撮影条件を形状ごとに整理しました。
-既存の撮影条件と配布PNGの内容を維持し、[5つの作業](roadmap.md#bdctrlshpeditorの開発計画)に分けて
+工程6-16-1-5までに、util側の32形状の定義、アイコン、撮影条件を形状ごとに整理しました。
+既存の撮影条件と配布PNGの内容を維持し、
 [Editorへの影響](testing.md#工程6-16-1-形状別ディレクトリへの移行の検証)を確認しました。
+[工程6-16-2の前](roadmap.md#bdctrlshpeditorの開発計画)に、初回読み込みを軽くするため
+[形状別の定義を統合](#形状別の定義を統合する計画)します。
 開発用ウィンドウの実装は工程6-16-3から、構図の変更と配布画像の撮り直しは工程6-16-6で行います。
 
 工程6-16-1-1で、32形状の名前、リテラル型、通常版・変形版の定義と変形入力の制限を
@@ -3544,7 +3546,7 @@ utilの `shapes/<形状>/definition.py` にまとめました。Editorは従来�
 工程6-16-1-3で、全32形状の撮影条件を各形状の `icon_capture_settings.json` に移しました。
 通常版と変形版は同じファイルを使います。
 
-| util側の移行先（`bd_util/maya/ctrl_shp/` 基準） | Editor・開発用ウィンドウとの関係 |
+| 工程6-16-1-5時点の配置（`bd_util/maya/ctrl_shp/` 基準） | Editor・開発用ウィンドウとの関係 |
 | --- | --- |
 | `shapes/_shape_definition.py` | 通常版・変形版をまとめる共通クラス `ShapeDefinition` を置く |
 | `shapes/<形状>/` | `cube/`、`color_corner_cube/` など形状ごとに `__init__.py`、`definition.py`、`icon.png`、`icon_capture_settings.json` を置き、両版で共有する |
@@ -3558,6 +3560,26 @@ tools側にはディレクトリ名の変換規則や形状ごとの設定を持
 通常の起動・選択・置換では形状ディレクトリの探索、撮影用JSONの読み込み、撮影を行いません。
 開発中にutilも再読み込みするときは、[登録済みコマンドの扱い](reloading.md#bdctrlshpeditorで形状を置換した後の再読み込み)
 に注意してください。
+
+##### 形状別の定義を統合する計画
+
+工程6-16-1-6では、util側で全32形状の `shapes/<形状>/definition.py` を
+同じディレクトリの `__init__.py` に完全統合します（A案）。旧ファイルは廃止し、
+各形状には `__init__.py`、`icon.png`、`icon_capture_settings.json` の3ファイルを残します。
+共通の `ctrl_shp/definition.py` は引き続き形状の登録、カテゴリと表示順を管理します。
+
+Editorと撮影用ウィンドウは `ctrl_shp.names.CUBE`、`ctrl_shp.ShapeName`、
+`ctrl_shp.icons.CUBE`、`ctrl_shp.shape_definition(name)` を引き続き使えます。
+個別定義を直接参照する外部スクリプトは、統合後にimport元を変更します。
+Cubeの場合は `bd_util.maya.ctrl_shp.shapes.cube.definition` から
+`bd_util.maya.ctrl_shp.shapes.cube` に変わります。
+既存のシーン、個人設定、アイコンと撮影条件はそのまま使えます。
+
+初回読み込みの短縮と、形状追加時の手順を簡単に保つことを両立するため、A案を選びました。
+全形状の定義を開発時に1ファイルへ自動集約するB案は、形状が増え、初回読み込みが
+作業の支障になった時点で再計測して検討します。
+[工程6-16-1-7](testing.md#工程6-16-1-7-全32形状の互換性と性能の再確認)では、
+全形状の表示と置換を確認し、読み込みから最初の編集までの時間を比較します。
 
 ##### Pythonから撮影条件を取得する
 
