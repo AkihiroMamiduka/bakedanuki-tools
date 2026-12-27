@@ -676,10 +676,10 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     - [x] **6-16-1-6（util）**　[形状別の定義を `__init__.py` に統合](bd_ctrl_shp_editor.md#工程6-16-1-6-形状別の定義の統合)し、各形状の `definition.py` を廃止した。共通の `ctrl_shp/definition.py` は維持した。
     - [x] **6-16-1-7（tools・util）**　[全32形状の互換性・型補完・再読み込み・性能を総合確認](testing.md#工程6-16-1-7-全32形状の互換性と性能の再確認)した。通常版・変形版の64型と生成画像を照合し、初回読み込み、Editorの表示、最初の変形版作成を分けて比較した。
   - [x] **6-16-2（util）**　[埋め込みビュー](bd_ctrl_shp_editor.md#工程6-16-2-埋め込みビュー)の共通部品 `ModelEditorWidget` にカメラ、表示対象、表示設定、画像取得と破棄処理をまとめた。
-  - [ ] **6-16-3（tools・util）**　開発メニューとbdCtrlShpIconEditorの起動・対象指定。
+  - [x] **6-16-3（tools・util）**　開発メニューとbdCtrlShpIconEditorの起動・対象指定。
     - [x] **6-16-3-1（util）**　[共通の開発メニュー](bd_ctrl_shp_editor.md#開発メニューと起動方法)を `ToolMenuBar` に実装した。開発用アクションがあるツールだけでCtrl＋Alt＋Shift＋右クリックに対応し、表示設定をMayaの年版ごとに共有する。
     - [x] **6-16-3-2（tools）**　bdCtrlShpEditorの「開発」メニューとスクリプトから、標準の `persp` を使う同じ[調整用ウィンドウ](bd_ctrl_shp_editor.md#開発メニューと起動方法)を開けるようにした。
-    - [ ] **6-16-3-3（tools・util）**　NodePickerによる撮影対象の指定。本体または親から設定の取得元を決め、Galleryとフォーカスを除く。
+    - [x] **6-16-3-3（tools・util）**　NodePickerで[撮影対象の本体](bd_ctrl_shp_editor.md#撮影条件の取得元)を指定し、通常版・変形版から静的な形状の差分を取得できるようにした。
   - [ ] **6-16-4（tools・util）**　カメラ情報の取得と完成見本の比較。対象基準の撮影方向を求め、現在のアイコンと調整中の見本を16・32・64pxで並べる。
   - [ ] **6-16-5（tools・util）**　撮影情報の共有と[ファイルの更新](bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)。
     - [ ] **6-16-5-1（tools・util）**　撮影情報のコピー・貼り付けと既存設定の取得。形状別ファイルと共通のJSON形式で構図を再現する。

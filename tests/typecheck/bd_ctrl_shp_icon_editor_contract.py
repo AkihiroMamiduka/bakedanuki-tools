@@ -3,13 +3,19 @@
 
 from typing import assert_type
 
+from maya.api import OpenMaya as om
+
 from bd_tools import bd_ctrl_shp_icon_editor
 from bd_tools.bd_ctrl_shp_icon_editor import CtrlShpIconEditorWindow
-from bd_util.maya.ui import ModelEditorWidget
+from bd_util.maya import ctrl_shp
+from bd_util.maya.ui import ModelEditorWidget, NodePicker
 
 window = bd_ctrl_shp_icon_editor.show()
 assert_type(window, CtrlShpIconEditorWindow)
 assert_type(window.viewport, ModelEditorWidget)
+assert_type(window.source_picker, NodePicker)
+assert_type(window.source, om.MObject | None)
+assert_type(window.capture_settings(), ctrl_shp.IconCaptureSettings)
 assert_type(window.is_disposed, bool)
 assert_type(bd_ctrl_shp_icon_editor.close(), None)
 assert_type(bd_ctrl_shp_icon_editor.dispose(), None)

@@ -1157,7 +1157,10 @@ utilの形状定義を一覧・カテゴリ・ツリーで共有します。
   `MayaWindowController` で1つの独立したウィンドウを管理します。
   配置の保存先は `bd_ctrl_shp_icon_editor/main` です。ウィンドウは専用の
   `ModelEditorWidget` を所有し、シーンの `|persp` を共有します。
-  後続工程でNodePicker、比較表示、クリップボード、[保存と再撮影](bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加します。
+  [撮影対象](bd_ctrl_shp_editor.md#撮影条件の取得元)は `NodePicker` で指定し、
+  utilの `icon_capture.resolve_source()` で確定した本体だけを追跡します。
+  設定は `settings_from_source()` で必要な時点に読み取ります。
+  後続工程で比較表示、クリップボード、[保存と再撮影](bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加します。
   生成コマンドを非同期で実行し、成功時だけ対象の形状名を通知します。終了・リロード時には
   破棄した画面に完了通知が届かないようにします。
 - **utilの撮影処理**　形状別のパス解決と開発環境の照合、設定の検証と保存、

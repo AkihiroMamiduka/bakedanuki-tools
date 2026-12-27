@@ -473,6 +473,8 @@
 
 ### Fixed
 
+- `bdCtrlShpIconEditor` を閉じると `cleanupModelPanelBar` で構文エラーが出る問題を修正しました。
+  パネルの作成前に親レイアウトに名前を付け、終了処理が未定義の場合にも対応しました。
 - `bdCtrlShpEditor` で変形版の形状タイプを連続変更した後や `None` で削除した直後に、
   Undo で形状名だけが戻り、ビューに表示されない問題を修正しました。
   工程6-10-4に対応した `bakedanuki-util` を使用してください。シーンと個人設定の移行は不要です。
@@ -511,6 +513,9 @@
 
 ### Added
 
+- `bdCtrlShpIconEditor` に[撮影対象](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影条件の取得元)の
+  指定欄を追加しました。本体または親を手入力、選択、ドロップで指定し、変形前の形状設定を取得できます。
+  工程6-16-3-3対応の `bakedanuki-util` と一緒に更新してください。設定やシーンの移行は不要です。
 - `bdCtrlShpEditor` の[開発メニュー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#開発メニューと起動方法)と
   `bd_ctrl_shp_icon_editor.show()` から、標準の `persp` で構図を調整する
   `bdCtrlShpIconEditor` を開けるようにしました。工程6-16-3-1対応の `bakedanuki-util` が必要です。
