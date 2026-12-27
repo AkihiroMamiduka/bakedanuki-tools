@@ -1,9 +1,10 @@
 # coding: utf-8
-"""アイコン撮影ツールの起動、再表示と撮影対象の指定を検証する。"""
+"""アイコン撮影ツールの起動、撮影対象と構図、完成見本を検証する。"""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from math import isclose
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -15,6 +16,7 @@ from bd_util.ui import qt
 if TYPE_CHECKING:
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
     from bd_tools.bd_ctrl_shp_icon_editor import CtrlShpIconEditorWindow
+    from bd_util.maya.ctrl_shp import IconCaptureSettings
     from bd_util.maya.ui import ToolMenuBar
 
 
@@ -28,6 +30,7 @@ class _Viewport(qt.QWidget):
         layout = parent.layout()
         assert layout is not None and layout.objectName()
         self.camera = camera
+        self.panel = "iconPreviewPanel"
         self.is_disposed = False
 
     def dispose(self) -> None:
@@ -132,7 +135,7 @@ def test_close_and_reopen_before_deferred_delete(
     from bd_util.maya import ui
 
     first = icons.show()
-    first.resize(540, 420)
+    first.resize(540, 640)
     first.close()
     assert first.is_disposed
     assert CTRL_SHP_ICON_EDITOR_REOPEN not in ui.snapshot_open_tools(
@@ -142,7 +145,7 @@ def test_close_and_reopen_before_deferred_delete(
     assert first is not second and not second.is_disposed
     _flush()
     assert not qt.isValid(first) and qt.isValid(second)
-    assert second.size() == qt.QSize(540, 420)
+    assert second.size() == qt.QSize(540, 640)
     assert CTRL_SHP_ICON_EDITOR_REOPEN in ui.snapshot_open_tools("bd_tools")
     icons.close()
     assert second.is_disposed
@@ -177,8 +180,29 @@ def test_reopen_only_live_windows(editor: CtrlShpEditorWindow) -> None:
 
 
 @pytest.fixture
+def captures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, IconCaptureSettings]]:
+    """実画面が必要な撮影処理だけを代替し、パネル名と撮影条件を記録する。"""
+    from bd_util.maya import ctrl_shp
+
+    recorded: list[tuple[str, IconCaptureSettings]] = []
+
+    def capture(panel: str, settings: IconCaptureSettings) -> qt.QImage:
+        """配布画像と見分けられる単色の見本を返す。"""
+        recorded.append((panel, settings))
+        image = qt.QImage(64, 64, qt.QImage.Format.Format_RGBA8888)
+        image.fill(qt.QColor("#347eba"))
+        return image
+
+    monkeypatch.setattr(ctrl_shp.icon_capture, "capture_preview", capture)
+    return recorded
+
+
+@pytest.fixture
 def source_window(
     monkeypatch: pytest.MonkeyPatch,
+    captures: list[tuple[str, IconCaptureSettings]],
 ) -> Iterator[CtrlShpIconEditorWindow]:
     """通常版、先頭にフォーカスのある変形版、対象外の親を用意する。"""
     from bd_tools import bd_ctrl_shp_icon_editor as icons
@@ -234,6 +258,138 @@ def test_pick_source_and_read_current_settings(
     assert cmds.ls(selection=True) == ["arm"]
 
 
+def test_source_type_above_viewport(
+    source_window: CtrlShpIconEditorWindow,
+) -> None:
+    """指定欄とビューの間に、取得元の実際のノード型を中央揃えで表示する。"""
+    label = source_window.source_type_label
+    assert not label.text() and not source_window.preview_button.isEnabled()
+    _enter(source_window, "arm")
+    qt.QApplication.processEvents()
+    assert label.text() == "bdCtrlShp_DeformableCube"
+    assert label.alignment() & qt.Qt.AlignmentFlag.AlignHCenter
+    assert label.isVisible() and source_window.preview_button.isEnabled()
+    picker = source_window.source_picker
+    assert picker.mapTo(source_window, qt.QPoint()).y() < label.y()
+    assert label.y() + label.height() <= source_window.viewport.y()
+    _enter(source_window, "hand")
+    assert label.text() == "bdCtrlShp_Circle"
+
+
+def test_preview_uses_relative_camera_and_single_capture(
+    source_window: CtrlShpIconEditorWindow,
+    captures: list[tuple[str, IconCaptureSettings]],
+) -> None:
+    """親から見た撮影方向と形状差分で1度撮影し、配布画像と3サイズで比較する。"""
+    from bd_util.maya import ctrl_shp
+
+    _enter(source_window, "arm")
+    set_vector = cast(Callable[[str, float, float, float], None], cmds.setAttr)
+    set_vector("|persp.rotate", 0, 70, 0)
+    set_vector("rig.translate", 50, 20, -10)
+    set_vector("rig.rotate", 0, 10, 0)
+    set_vector("arm.rotate", 0, 35, 0)
+    cast(Callable[[str, float], None], cmds.setAttr)("body.rootSize", 0.75)
+    settings = source_window.capture_settings()
+    assert isclose(settings.azimuth, 25, abs_tol=1e-6)
+    assert isclose(settings.elevation, 0, abs_tol=1e-6)
+    assert isclose(settings.roll, 0, abs_tol=1e-6)
+    assert settings.attributes == {"rootSize": 0.75}
+
+    # 表示中の専用パネルで撮影し、同じ画像から3サイズを作る
+    captures.clear()
+    source_window.preview_button.click()
+    assert captures == [(source_window.viewport.panel, settings)]
+    preview = source_window.preview
+    qt.QApplication.processEvents()
+    for current, sample in zip(preview.current, preview.sample):
+        assert current.x() == sample.x()
+        assert current.y() + current.height() <= sample.y()
+    for labels in (preview.current, preview.sample):
+        assert [label.pixmap().size() for label in labels] == [
+            qt.QSize(size, size) for size in (16, 32, 64)
+        ]
+    expected = qt.QPixmap(str(ctrl_shp.icons.CUBE)).toImage()
+    assert preview.current[-1].pixmap().toImage() == expected
+    for label in preview.sample:
+        assert label.pixmap().toImage().pixelColor(0, 0).name() == "#347eba"
+
+
+def test_auto_preview_after_adjustments(
+    source_window: CtrlShpIconEditorWindow,
+    captures: list[tuple[str, IconCaptureSettings]],
+) -> None:
+    """カメラ・親・属性を連続編集しても、最後の状態だけを自動撮影する。"""
+
+    def settle() -> None:
+        """撮影の予約を処理し、重複していないか確認できるまで待つ。"""
+        loop = qt.QtCore.QEventLoop()
+        stop = qt.QTimer()
+        stop.setSingleShot(True)
+        stop.timeout.connect(loop.quit)
+        stop.start(450)
+        loop.exec()
+
+    _enter(source_window, "arm")
+    settle()
+    assert len(captures) == 1
+    scalar = cast(Callable[[str, float], None], cmds.setAttr)
+    for name, value in (
+        ("|persp.rotateY", 35.0),
+        ("rig.rotateZ", 10.0),
+        ("body.rootSize", 0.5),
+    ):
+        captures.clear()
+        scalar(name, value / 2.0)
+        scalar(name, value)
+        settle()
+        assert captures == [
+            (source_window.viewport.panel, source_window.capture_settings())
+        ]
+
+    # パンでは撮影方向が変わらず、解除済みの対象も再撮影しない
+    captures.clear()
+    scalar("|persp.translateX", 10.0)
+    settle()
+    assert not captures
+    scalar("body.rootSize", 0.8)
+    _enter(source_window, "")
+    settle()
+    assert not captures
+
+
+def test_preview_failure_and_recovery(
+    source_window: CtrlShpIconEditorWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """撮影失敗時は古い見本だけを消し、再撮影で画像を復元する。"""
+    from bd_util.maya import ctrl_shp
+
+    def fail(panel: str, settings: IconCaptureSettings) -> qt.QImage:
+        """表示領域不足を再現する。"""
+        raise RuntimeError("撮影領域が不足しています。")
+
+    _enter(source_window, "hand")
+    source_window.refresh_preview()
+    preview = source_window.preview
+    assert all(not label.pixmap().isNull() for label in preview.sample)
+    with monkeypatch.context() as patch:
+        patch.setattr(ctrl_shp.icon_capture, "capture_preview", fail)
+        source_window.refresh_preview()
+    assert "撮影領域" in preview.message.text()
+    assert all(label.pixmap().isNull() for label in preview.sample)
+    assert all(not label.pixmap().isNull() for label in preview.current)
+    source_window.refresh_preview()
+    assert "撮影領域" not in preview.message.text()
+    assert all(not label.pixmap().isNull() for label in preview.sample)
+
+    # 未指定に戻した後は両方の画像を残さない
+    _enter(source_window, "")
+    assert not source_window.source_type_label.text()
+    assert not source_window.preview_button.isEnabled()
+    assert all(label.pixmap().isNull() for label in preview.current)
+    assert all(label.pixmap().isNull() for label in preview.sample)
+
+
 def test_drop_parent_uses_nearest_body(
     source_window: CtrlShpIconEditorWindow,
 ) -> None:
@@ -279,6 +435,7 @@ def test_invalid_source_preserves_previous_until_cleared(
         _enter(source_window, name)
         assert source_window.source == original
         assert source_window.source_picker.line_edit.text() == "ring"
+        assert source_window.source_type_label.text() == "bdCtrlShp_Circle"
     _enter(source_window, "")
     assert len(messages) == 3 and all("bdCtrlShp" in m for m in messages)
     assert source_window.source is None
@@ -299,9 +456,13 @@ def test_source_follows_body_through_undo(
     cmds.delete("renamed")
     qt.QApplication.processEvents()
     assert source_window.source is None
+    assert not source_window.source_type_label.text()
+    assert not source_window.preview_button.isEnabled()
     with pytest.raises(ValueError):
         source_window.capture_settings()
     cmds.undo()
     qt.QApplication.processEvents()
     assert source_window.source == original
+    assert source_window.source_type_label.text() == "bdCtrlShp_DeformableCube"
+    assert source_window.preview_button.isEnabled()
     assert source_window.capture_settings().shape_type == "Cube"

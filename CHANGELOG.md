@@ -513,6 +513,10 @@
 
 ### Added
 
+- `bdCtrlShpIconEditor` にノード型名と[完成見本の比較](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#構図の調整と完成見本)を追加しました。
+  `window.capture_settings()` の角度は本体を基準とした `|persp` の向きになります。以前の0度固定の
+  設定が必要な場合は `ctrl_shp.icon_capture.settings_from_source()` を使えます。
+  工程6-16-4対応の `bakedanuki-util` と一緒に更新してください。シーンや設定の移行は不要です。
 - `bdCtrlShpIconEditor` に[撮影対象](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影条件の取得元)の
   指定欄を追加しました。本体または親を手入力、選択、ドロップで指定し、変形前の形状設定を取得できます。
   工程6-16-3-3対応の `bakedanuki-util` と一緒に更新してください。設定やシーンの移行は不要です。
