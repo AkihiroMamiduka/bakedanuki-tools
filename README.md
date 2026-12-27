@@ -233,10 +233,10 @@ Ctrlクリックで個別の行や子グループを外せます。右クリッ�
 `visibility`などの管理外の配線も戻すには、削除をUndoしてください。
 Mayaでシェイプを追加・削除したり、親を変更したりすると、選び直さずに形状表示が更新されます。
 
-左の[ツリー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-6-ツリーの形状と色見本)で、
-コントローラー名の右に形状名、左にDraw Overrideの色見本を表示します。
-塗りつぶしはシェイプの色、色付きの枠線は親コントローラーの色です。
-名前の列にカーソルを合わせると、設定元と色番号またはRGB値を確認できます。
+左の[ツリー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#ツリーのアイコンと色見本)には、
+形状アイコン、Draw Overrideの色見本、コントローラー名が並びます。
+アイコン右下の青緑の印は変形版を示します。色見本の塗りつぶしはシェイプの色、枠線は親の色です。
+行にカーソルを合わせると、形状名と色の設定元、色番号またはRGB値を確認できます。
 
 通常版Cubeでは、形状タイプの下に[9グループ、59項目の形状設定](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)があります。
 例えばTransformの`geoScaleX`で、親のtransformやjointを変えずにシェイプをX方向へ拡縮できます。

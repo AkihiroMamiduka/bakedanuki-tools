@@ -112,14 +112,27 @@ def test_icon_grid_and_both_shape_versions(
     buttons["Cube"].click()
     _check(window, "Cube")
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 全形状を一覧の画像と照合し、変形版だけ右下に印が付くことを確かめる
     for name, button in buttons.items():
         button.click()
         _check(window, name)
+        ordinary = button.icon().pixmap(16, 16).toImage()
+        assert not ordinary.isNull()
         for i, prefix in enumerate(("", "Deformable")):
             label = prefix + name
-            assert window.controller_tree.topLevelItem(i).text(1) == label
+            row = window.controller_tree.topLevelItem(i)
+            assert row.toolTip(0).splitlines()[1] == label
             body = ("armBDMainShape", "handBDMainShape")[i]
             assert cmds.nodeType(body) == "bdCtrlShp_" + label
+            image = row.icon(0).pixmap(32, 16).toImage()
+            assert image.size() == qt.QSize(32, 16)
+            if i == 0:
+                assert image.copy(0, 0, 16, 16) == ordinary, label
+            else:
+                assert image.copy(0, 0, 16, 8) == ordinary.copy(0, 0, 16, 8)
+                assert image.copy(0, 0, 8, 16) == ordinary.copy(0, 0, 8, 16)
+                assert image.copy(8, 8, 8, 8) != ordinary.copy(8, 8, 8, 8)
 
 
 def test_only_shape_type_stays_fixed_when_scrolling(
@@ -271,7 +284,8 @@ def test_categories_follow_shape_and_targets_but_keep_manual_browsing(
     group.buttons["Circle"].click()
     _check(window, "Circle")
     assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_Circle"
-    assert window.controller_tree.topLevelItem(1).text(1) == "Circle"
+    row = window.controller_tree.topLevelItem(1)
+    assert row.toolTip(0).splitlines()[:2] == ["hand", "Circle"]
     cmds.undo()
     _check(window, "Cube")
     assert categories.current_index() == 2

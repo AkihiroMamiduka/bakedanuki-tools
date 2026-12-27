@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` のコントローラーリストを[形状アイコン、色見本、名前の1列表示](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#ツリーのアイコンと色見本)に変更しました。
+  変形版はアイコン右下の印で区別できます。版を含む形状名は行のツールチップで確認できます。
+  シーンや個人設定の移行は不要です。
 - `bdCtrlShpEditor` の「カラー」タブを「表示」に変更し、[Display Type](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#選択項目のハイライトと表示タブ)を追加しました。
   各本体の色を保ったまま Normal、Template、Reference を切り替えられます。
   工程6-15-6の `bakedanuki-util` のPythonが必要です。シーンや個人設定の移行は不要です。

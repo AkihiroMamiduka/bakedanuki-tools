@@ -98,7 +98,8 @@ def test_shape_roundtrip_preserves_cross_controller_inputs(
             body = name + "BDMainShape"
             label = kind if i == 0 else "Deformable" + kind
             assert cmds.nodeType(body) == "bdCtrlShp_" + label
-            assert window.controller_tree.topLevelItem(i).text(1) == label
+            row = window.controller_tree.topLevelItem(i)
+            assert row.toolTip(0).splitlines()[:2] == [name, label]
             if kind == "Cube":
                 assert cmds.getAttr(body + ".offset2P") == 2.5 + i
             else:

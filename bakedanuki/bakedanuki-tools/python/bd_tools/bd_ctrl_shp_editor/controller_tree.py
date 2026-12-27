@@ -11,7 +11,7 @@ from bd_util.ui import MiddleDragReorderTreeWidget, TreeReorderRequest, qt
 
 from ._hierarchy import MoveConflict, MovePreview
 from ._search import SearchTarget, matching_items
-from ._tree_appearance import Appearance, TreeAppearance
+from ._tree_appearance import DECORATION_SIZE, Appearance, TreeAppearance
 from .editor import ControllerEntry, ControllerQuery, Editor, Group
 
 __all__ = ["ControllerTree"]
@@ -59,7 +59,7 @@ class _Row(qt.QTreeWidgetItem):
     """表示名から逆引きせずに登録やグループを特定できる行。"""
 
     entry: _Entry
-    color_info = ""
+    shape_info = ""
 
     @classmethod
     def create(
@@ -75,16 +75,9 @@ class _Row(qt.QTreeWidgetItem):
                 | flags.ItemIsEditable
             )
             row.setIcon(0, icon)
-            row.setFirstColumnSpanned(True)
             font = row.font(0)
             font.setBold(True)
             row.setData(0, qt.Qt.ItemDataRole.FontRole, font)
-        else:
-            row.setTextAlignment(
-                1,
-                qt.Qt.AlignmentFlag.AlignRight
-                | qt.Qt.AlignmentFlag.AlignVCenter,
-            )
         row.update_entry(entry)
         return row
 
@@ -104,18 +97,15 @@ class _Row(qt.QTreeWidgetItem):
                 self.update_appearance(Appearance(""))
 
     def update_appearance(self, view: Appearance) -> None:
-        """名前の列に色見本を置き、右の列に本体の形状名を示す。"""
-        if self.text(1) != view.label:
-            self.setText(1, view.label)
-            self.setToolTip(1, view.label)
-        self.color_info = view.tooltip
+        """登録名の左に形状アイコンと色見本を並べる。"""
+        self.shape_info = f"{view.label}\n{view.tooltip}".rstrip()
         self.update_tooltip()
         self.setData(0, qt.Qt.ItemDataRole.DecorationRole, view.decoration())
 
     def update_tooltip(self) -> None:
-        """列幅で省略された登録名も色の設定元と一緒に確認できるようにする。"""
+        """登録名と版を含む形状名、色の設定元をまとめて確認できるようにする。"""
         info = (
-            self.color_info
+            self.shape_info
             if not self.isDisabled()
             else "シーンにコントローラーがありません"
         )
@@ -132,14 +122,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
     def __init__(self, parent: qt.QWidget) -> None:
         """グループのインライン編集と範囲選択を有効にする。"""
         super().__init__(parent)
-        self.setColumnCount(2)
+        self.setIconSize(DECORATION_SIZE)
         self.setTextElideMode(qt.Qt.TextElideMode.ElideMiddle)
-        header = self.header()
-        header.setStretchLastSection(False)
-        header.setSectionResizeMode(0, qt.QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(
-            1, qt.QHeaderView.ResizeMode.ResizeToContents
-        )
         self.setHeaderHidden(True)
         self.setUniformRowHeights(True)
         self.setAccessibleName("コントローラー")
@@ -187,13 +171,8 @@ class ControllerTree(MiddleDragReorderTreeWidget):
         self.itemDelegate().closeEditor.connect(self._end_group_edit)
 
     def resizeEvent(self, event: qt.QtGui.QResizeEvent) -> None:
-        """名前の表示幅を確保し、登録や検索の案内を表示領域の中央に保つ。"""
+        """登録や検索の案内を表示領域の中央に保つ。"""
         super().resizeEvent(event)
-        # 長い形状名が一つ混ざっても、他の行の登録名を過度に省略しない
-        width = self.fontMetrics().horizontalAdvance("DeformableCube") + 10
-        self.header().setMaximumSectionSize(
-            max(width, self.viewport().width() // 3)
-        )
         self._empty.setGeometry(self.viewport().rect())
 
     @property

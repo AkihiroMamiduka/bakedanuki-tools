@@ -107,10 +107,10 @@ def test_tabs_follow_representative_and_restore_previous_tab(
 
 
 @pytest.mark.parametrize("replace_header", (False, True))
-def test_batch_replacement_resizes_shape_column_after_each_change(
+def test_batch_replacement_updates_tree_icons_without_resizing(
     window: CtrlShpEditorWindow, replace_header: bool
 ) -> None:
-    """ヘッダーの交換有無にかかわらず、列幅と選択が置換・Undo・Redoに追従する。"""
+    """一括置換・Undo・Redoで列幅と選択を保ち、変形版の印を更新する。"""
     window.resize(900, 600)
     _select("arm", "hand")
     window.tabs.setCurrentIndex(3)
@@ -118,31 +118,31 @@ def test_batch_replacement_resizes_shape_column_after_each_change(
     if replace_header:
         # ドック表示後に初期のヘッダーが無効になる状況を再現する
         tree.setHeader(qt.QHeaderView(qt.Qt.Orientation.Horizontal, tree))
-        tree.header().setStretchLastSection(False)
-        mode = qt.QHeaderView.ResizeMode
-        tree.header().setSectionResizeMode(0, mode.Stretch)
-        tree.header().setSectionResizeMode(1, mode.ResizeToContents)
         tree.setHeaderHidden(True)
         _events()
-    header = tree.header()
-    initial = header.sectionSize(1)
+    width = tree.columnWidth(0)
 
-    def check(label: str) -> int:
-        """両方の形状が更新され、自動調整に戻った列幅を返す。"""
+    def check(label: str) -> qt.QtGui.QImage:
+        """両方の行の形状名と画像を照合し、比較用の画像を返す。"""
         _events()
-        mode = qt.QHeaderView.ResizeMode
-        assert header.sectionResizeMode(1) == mode.ResizeToContents
-        assert [tree.topLevelItem(i).text(1) for i in range(2)] == [label] * 2
         assert window.selected_controllers() == ("arm", "hand")
-        return header.sectionSize(1)
+        assert tree.columnCount() == 1 and tree.columnWidth(0) == width
+        image = tree.topLevelItem(0).icon(0).pixmap(32, 16).toImage()
+        assert not image.isNull()
+        for i, name in enumerate(("arm", "hand")):
+            row = tree.topLevelItem(i)
+            assert row.toolTip(0).splitlines()[:2] == [name, label]
+            assert row.icon(0).pixmap(32, 16).toImage() == image
+        return image
 
+    initial = check("Cube")
     window.deformable_check.click()
-    expanded = check("DeformableCube")
-    assert expanded > initial
+    marked = check("DeformableCube")
+    assert marked != initial
     cmds.undo()
     assert check("Cube") == initial
     cmds.redo()
-    assert check("DeformableCube") == expanded
+    assert check("DeformableCube") == marked
 
 
 @pytest.mark.parametrize("shape", ("Cube", "Circle"))
@@ -162,8 +162,10 @@ def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
     assert check.isVisible() and check.text() == "変形可能にする"
     assert check.checkState() == _state.PartiallyChecked
     tree = window.controller_tree
-    assert tree.topLevelItem(0).text(1) == "Cube"
-    assert tree.topLevelItem(1).text(1) == "Deformable" + shape
+    assert tree.topLevelItem(0).toolTip(0).splitlines()[1] == "Cube"
+    assert tree.topLevelItem(1).toolTip(0).splitlines()[1] == (
+        "Deformable" + shape
+    )
 
     names = ("empty", "arm", "hand")
     _select(*names)
@@ -171,7 +173,7 @@ def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
     check.click()
     _events()
     assert check.checkState() == _state.Checked
-    assert tree.topLevelItem(0).text(1) == "DeformableCube"
+    assert tree.topLevelItem(0).toolTip(0).splitlines()[1] == "DeformableCube"
     assert cmds.ls("handBDMainShape", uuid=True) == original
     assert set(window.deform_panel.rows) == {"deformMatrix"}
     assert not cmds.listRelatives("empty", shapes=True)
@@ -183,7 +185,7 @@ def test_mixed_check_changes_only_ordinary_bodies_in_one_undo(
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     assert check.checkState() == _state.PartiallyChecked
-    assert tree.topLevelItem(0).text(1) == "Cube"
+    assert tree.topLevelItem(0).toolTip(0).splitlines()[1] == "Cube"
     cmds.redo()
     _events()
     assert check.checkState() == _state.Checked

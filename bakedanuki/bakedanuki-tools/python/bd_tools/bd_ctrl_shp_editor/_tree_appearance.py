@@ -3,8 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Iterable
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Protocol, cast
 
@@ -17,7 +16,12 @@ from bd_util.ui import qt
 from ._shape_combo import shape_label
 from .editor import ControllerEntry, ControllerQuery
 
-__all__ = ["Appearance", "TreeAppearance"]
+__all__ = ["Appearance", "TreeAppearance", "DECORATION_SIZE"]
+
+_ICON_SIZE = 16
+_SWATCH_SIZE = 14
+_SWATCH_LEFT = _ICON_SIZE + 2
+DECORATION_SIZE = qt.QSize(_SWATCH_LEFT + _SWATCH_SIZE, _ICON_SIZE)
 
 _COLOR_ATTRIBUTES = frozenset(
     (
@@ -41,25 +45,44 @@ class _IconModes(Protocol):
         ...
 
 
+def _icon(pixmap: qt.QPixmap) -> qt.QIcon:
+    """選択時も形状と色見本にスタイルの着色を加えない。"""
+    icon = qt.QIcon(pixmap)
+    modes = cast(_IconModes, icon)
+    modes.addPixmap(pixmap, qt.QIcon.Mode.Selected)
+    modes.addPixmap(pixmap, qt.QIcon.Mode.Active)
+    return icon
+
+
+def _blank() -> qt.QPixmap:
+    """形状や色のない行でも同じ幅を確保する。"""
+    pixmap = qt.QPixmap(DECORATION_SIZE)
+    pixmap.fill(qt.Qt.GlobalColor.transparent)
+    return pixmap
+
+
 @dataclass(frozen=True, slots=True)
 class Appearance:
-    """形状名と、シェイプまたは親の設定色を示す表示情報。"""
+    """版を含む形状と、シェイプまたは親の設定色を示す表示情報。"""
 
     label: str
+    icon: qt.QIcon | None = None
     tooltip: str = ""
     rgb: tuple[float, float, float] | None = None
     filled: bool = False
 
     def decoration(self) -> qt.QIcon | qt.QPixmap:
-        """色見本がない行も名前の左端を揃え、選択時も設定色を保つ。"""
-        pixmap = qt.QPixmap(14, 14)
-        pixmap.fill(qt.Qt.GlobalColor.transparent)
+        """色指定のある行だけ、共用する形状画像の右に色見本を描き足す。"""
+        if self.icon is None:
+            return _blank()
         if self.rgb is None:
-            return pixmap
+            return self.icon
+        pixmap = self.icon.pixmap(DECORATION_SIZE)
         color = qt.QColor.fromRgbF(
             *(max(0.0, min(1.0, value)) for value in self.rgb)
         )
         painter = qt.QPainter(pixmap)
+        painter.translate(_SWATCH_LEFT, (_ICON_SIZE - _SWATCH_SIZE) // 2)
         if self.filled:
             painter.fillRect(1, 1, 12, 12, color)
         else:
@@ -67,15 +90,11 @@ class Appearance:
             painter.drawRect(1, 1, 11, 11)
             painter.drawRect(2, 2, 9, 9)
         painter.end()
-        icon = qt.QIcon(pixmap)
-        modes = cast(_IconModes, icon)
-        modes.addPixmap(pixmap, qt.QIcon.Mode.Selected)
-        modes.addPixmap(pixmap, qt.QIcon.Mode.Active)
-        return icon
+        return _icon(pixmap)
 
 
 def _appearance(
-    label: str, parent: om.MObject, shape: om.MObject
+    label: str, icon: qt.QIcon, parent: om.MObject, shape: om.MObject
 ) -> Appearance:
     """本体側が無効なときだけ直上の親を調べ、表示状態や透明度は含めない。"""
     node = om.MFnDependencyNode(shape)
@@ -83,13 +102,14 @@ def _appearance(
     if not enabled:
         node = om.MFnDependencyNode(parent)
         if not node.findPlug("overrideEnabled", False).asBool():
-            return Appearance(label, "色指定なし")
+            return Appearance(label, icon, "色指定なし")
     source = "シェイプ" if enabled else "親コントローラー"
     if node.findPlug("overrideRGBColors", False).asBool():
         color = node.findPlug("overrideColorRGB", False)
         r, g, b = (color.child(i).asFloat() for i in range(3))
         return Appearance(
             label,
+            icon,
             f"{source}　RGB ({r:.4g}, {g:.4g}, {b:.4g})",
             (r, g, b),
             enabled,
@@ -99,9 +119,9 @@ def _appearance(
     index = node.findPlug("overrideColor", False).asInt()
     tooltip = f"{source}　インデックス {index}"
     if not index:
-        return Appearance(label, tooltip + "（色指定なし）")
+        return Appearance(label, icon, tooltip + "（色指定なし）")
     rgb = color_index_rgb(index)
-    return Appearance(label, tooltip, rgb, enabled and rgb is not None)
+    return Appearance(label, icon, tooltip, rgb, enabled and rgb is not None)
 
 
 @dataclass(slots=True)
@@ -126,7 +146,7 @@ class TreeAppearance(qt.QObject):
     ) -> None:
         """属性通知の中ではMayaの値を読まず、操作完了後に対象行だけを更新する。"""
         super().__init__(owner)
-        self._tree = owner
+        self._icons: dict[str, qt.QIcon] = {}
         self._apply = apply
         self._callbacks = MayaCallbackRegistry(self)
         self._targets: dict[object, _Target] = {}
@@ -137,24 +157,36 @@ class TreeAppearance(qt.QObject):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.flush)
 
-    @contextmanager
-    def _batch_labels(self, count: int) -> Generator[None, None, None]:
-        """複数の形状名を変える間だけ、行ごとの列幅の再計算を止める。"""
-        if count < 2:
-            yield
-            return
+    def _shape_icon(self, node_type: str) -> qt.QIcon:
+        """縮小は形状ごとに一度だけ行い、変形版は右下に印を重ねる。"""
+        if node_type in self._icons:
+            return self._icons[node_type]
+        definition = ctrl_shp.definition_for_node_type(node_type)
+        if definition is None:
+            raise ValueError(f"未定義の形状です: {node_type}")
 
-        # ドック表示後に初期のヘッダーが無効になるため、更新ごとに取得する
-        header = self._tree.header()
-        mode = qt.QHeaderView.ResizeMode
-        if header.sectionResizeMode(1) != mode.ResizeToContents:
-            yield
-            return
-        header.setSectionResizeMode(1, mode.Fixed)
-        try:
-            yield
-        finally:
-            header.setSectionResizeMode(1, mode.ResizeToContents)
+        if node_type == definition.deformable_node_type:
+            base = self._shape_icon(definition.node_type)
+            pixmap = base.pixmap(DECORATION_SIZE)
+            painter = qt.QPainter(pixmap)
+            painter.setRenderHint(qt.QPainter.RenderHint.Antialiasing)
+            painter.setPen(qt.QColor("#173536"))
+            painter.setBrush(qt.QColor("#4ce6cd"))
+            painter.drawEllipse(10, 10, 5, 5)
+        else:
+            source = qt.QPixmap(str(definition.icon_path))
+            image = source.scaled(
+                _ICON_SIZE,
+                _ICON_SIZE,
+                qt.Qt.AspectRatioMode.KeepAspectRatio,
+                qt.Qt.TransformationMode.SmoothTransformation,
+            )
+            pixmap = _blank()
+            painter = qt.QPainter(pixmap)
+            painter.drawPixmap(0, 0, image)
+        painter.end()
+        self._icons[node_type] = _icon(pixmap)
+        return self._icons[node_type]
 
     def sync(
         self,
@@ -178,17 +210,16 @@ class TreeAppearance(qt.QObject):
             for key, name in current.items()
             if key not in self._targets
         }
-        with self._batch_labels(len(current) if rebuilt else len(added)):
-            if rebuilt:
-                for key, target in self._targets.items():
-                    self._apply(key, target.view)
-            if added:
-                for state in query.shape_summaries(*added):
-                    key = added[state.controller_name.rpartition(":")[2]]
-                    handle = om.MObjectHandle(state.controller)
-                    self._parents[handle] = key
-                    self._targets[key] = _Target(handle)
-                    self._update_shape(key, state)
+        if rebuilt:
+            for key, target in self._targets.items():
+                self._apply(key, target.view)
+        if added:
+            for state in query.shape_summaries(*added):
+                key = added[state.controller_name.rpartition(":")[2]]
+                handle = om.MObjectHandle(state.controller)
+                self._parents[handle] = key
+                self._targets[key] = _Target(handle)
+                self._update_shape(key, state)
         self.flush()
 
     def _remove(self, keys: Iterable[object]) -> None:
@@ -227,7 +258,8 @@ class TreeAppearance(qt.QObject):
         target.shape = None
         label = shape_label(state)
         if len(state.main_shapes) == 1:
-            shape = om.MObjectHandle(state.main_shapes[0].m_obj)
+            main = state.main_shapes[0]
+            shape = om.MObjectHandle(main.m_obj)
             target.shape = shape
             for handle in (target.parent, shape):
                 node = handle.object()
@@ -246,7 +278,10 @@ class TreeAppearance(qt.QObject):
                     )
                 )
             target.view = _appearance(
-                label, target.parent.object(), shape.object()
+                label,
+                self._shape_icon(main.node_type),
+                target.parent.object(),
+                shape.object(),
             )
         else:
             target.view = Appearance(label)
@@ -316,13 +351,12 @@ class TreeAppearance(qt.QObject):
             self._callbacks.remove_many(
                 [cid for key in shapes for cid in self._targets[key].callbacks]
             )
-            with self._batch_labels(len(shapes)):
-                for key in shapes:
-                    parent = self._targets[key].parent
-                    if parent.isValid():
-                        self._update_shape(
-                            key, ctrl_shp.shape_summary(parent.object())
-                        )
+            for key in shapes:
+                parent = self._targets[key].parent
+                if parent.isValid():
+                    self._update_shape(
+                        key, ctrl_shp.shape_summary(parent.object())
+                    )
         for key in colors:
             target = self._targets[key]
             shape = target.shape
@@ -331,8 +365,12 @@ class TreeAppearance(qt.QObject):
                 and shape is not None
                 and shape.isValid()
             ):
+                assert target.view.icon is not None
                 view = _appearance(
-                    target.view.label, target.parent.object(), shape.object()
+                    target.view.label,
+                    target.view.icon,
+                    target.parent.object(),
+                    shape.object(),
                 )
                 if view != target.view:
                     target.view = view

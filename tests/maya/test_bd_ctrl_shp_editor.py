@@ -1918,7 +1918,7 @@ def test_shape_combo_search_applies_only_on_commit(
         ] == [label]
         for i, name in enumerate(("arm", "hand")):
             expected = "Deformable" + label if i == 0 else label
-            assert tree.topLevelItem(i).text(1) == expected
+            assert _tree_label(tree.topLevelItem(i)) == expected
             actual = cmds.nodeType(name + "BDMainShape")
             assert actual == "bdCtrlShp_" + expected
 
@@ -2369,7 +2369,7 @@ def test_selection_refresh_after_undo_before_shape_commit(
     _activate_shape(window, "None")
     _assert_synced(window, "hand")
     assert not tree.topLevelItem(1).isDisabled()
-    assert tree.topLevelItem(1).text(1) == "None"
+    assert _tree_label(tree.topLevelItem(1)) == "None"
     assert ctrl_shp.main_shape("hand") is None
     assert cmds.objExists("armBDMainShape")
 
@@ -2662,7 +2662,7 @@ def test_shape_combo_restores_each_version_and_focus(
         assert window.shape_combo.currentText() == label
         assert window.tabs.isTabVisible(4) == present
         tree = window.controller_tree
-        labels = [tree.topLevelItem(i).text(1) for i in range(2)]
+        labels = [_tree_label(tree.topLevelItem(i)) for i in range(2)]
         if present:
             assert labels == ["DeformableCube", "Cube"]
             assert editor.capture_settings(*names) == before
@@ -7402,12 +7402,40 @@ def test_color_rgb_drag_multiple_components(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
-def _assert_empty_swatch(row: qt.QTreeWidgetItem) -> None:
-    """色見本を描かない行でも名前の位置を揃える透明な余白を確認する。"""
+def _tree_label(row: qt.QTreeWidgetItem) -> str:
+    """有効な登録のツールチップから名前に続く形状名を取得する。"""
+    lines = row.toolTip(0).splitlines()
+    assert lines[0] == row.text(0)
+    return lines[1]
+
+
+def _assert_blank_decoration(row: qt.QTreeWidgetItem) -> None:
+    """本体を特定できない行では形状も色も描かず同じ幅の余白を残す。"""
     pixmap = row.data(0, qt.Qt.ItemDataRole.DecorationRole)
     assert isinstance(pixmap, qt.QPixmap)
-    assert (pixmap.width(), pixmap.height()) == (14, 14)
+    assert pixmap.size() == qt.QSize(32, 16)
     image = pixmap.toImage()
+    assert all(
+        not image.pixelColor(x, y).alpha()
+        for y in range(image.height())
+        for x in range(image.width())
+    )
+
+
+def _tree_swatch(row: qt.QTreeWidgetItem) -> qt.QImage:
+    """選択時の画像も照合し、形状の右側にある従来の色見本を切り出す。"""
+    icon = row.icon(0)
+    assert not icon.isNull()
+    size = qt.QSize(32, 16)
+    image = icon.pixmap(size).toImage()
+    assert image.size() == size
+    assert image == icon.pixmap(size, qt.QIcon.Mode.Selected).toImage()
+    return image.copy(18, 1, 14, 14)
+
+
+def _assert_empty_swatch(row: qt.QTreeWidgetItem) -> None:
+    """形状アイコンだけの行で色見本の領域が透明なことを確認する。"""
+    image = _tree_swatch(row)
     assert all(
         not image.pixelColor(x, y).alpha()
         for y in range(image.height())
@@ -7417,9 +7445,7 @@ def _assert_empty_swatch(row: qt.QTreeWidgetItem) -> None:
 
 def _swatch_line(row: qt.QTreeWidgetItem) -> tuple[qt.QColor, ...]:
     """色見本の中央を横切る画素で、塗りつぶしと枠線の両方を検証する。"""
-    icon = row.icon(0)
-    assert not icon.isNull()
-    image = icon.pixmap(16, 16).toImage()
+    image = _tree_swatch(row)
     return tuple(
         image.pixelColor(x, image.height() // 2) for x in range(image.width())
     )
@@ -7591,16 +7617,18 @@ def test_stage4_edit_recreate_and_resume(window: CtrlShpEditorWindow) -> None:
         _events()
         _assert_synced(window, "arm", "hand")
         assert tree.selection() == ("arm", "hand")
-        assert arm.text(1) == hand.text(1) == window.shape_combo.currentText()
+        label = window.shape_combo.currentText()
+        assert _tree_label(arm) == _tree_label(hand) == label
         if present:
-            assert arm.text(1) == "Cube"
+            assert label == "Cube"
             assert editor.get_values("arm", "hand") == latest
             assert _offset_editor(window).spin_box.value() == 3.0
             assert "17" in arm.toolTip(0) and "RGB" in hand.toolTip(0)
             assert qt.QColor("blue") in _swatch_line(hand)
         else:
-            assert arm.text(1) == "None" and not cmds.ls(type="bdCtrlShp_Cube")
-            assert arm.icon(0).isNull() and hand.icon(0).isNull()
+            assert label == "None" and not cmds.ls(type="bdCtrlShp_Cube")
+            _assert_blank_decoration(arm)
+            _assert_blank_decoration(hand)
 
     # 削除と再作成は各1回のUndoで戻り、表示の同期は履歴を増やさない
     check_shapes(True)
@@ -7646,29 +7674,35 @@ def test_tree_appearance_shape_lifecycle(window: CtrlShpEditorWindow) -> None:
     tree = window.controller_tree
     root = tree.topLevelItem(0)
     row = root.child(0)
-    assert tree.columnCount() == 2
-    assert (root.text(0), root.text(1)) == ("Body", "")
+    assert tree.columnCount() == 1
+    assert root.text(0) == "Body"
     assert not root.icon(0).isNull()
-    assert (row.text(0), row.text(1)) == ("arm", "None")
-    assert row.icon(0).isNull()
+    folder_icon = root.icon(0).cacheKey()
+    height = tree.visualItemRect(root).height()
+    assert (row.text(0), _tree_label(row)) == ("arm", "None")
+    _assert_blank_decoration(row)
     _activate_shape(window, "Cube")
-    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+    assert _tree_label(row) == "Cube" and "13" in row.toolTip(0)
+    assert tree.visualItemRect(row).height() == height
     _activate_shape(window, "None")
-    assert row.text(1) == "None" and row.icon(0).isNull()
+    assert _tree_label(row) == "None"
+    _assert_blank_decoration(row)
     cmds.undo()
     _events()
-    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+    assert _tree_label(row) == "Cube" and "13" in row.toolTip(0)
 
     # 登録先そのものが消えた場合は本体なしを示すNoneも残さない
     cmds.delete("arm")
     _events()
-    assert row.isDisabled() and not row.text(1) and row.icon(0).isNull()
-    assert "シーンにコントローラーがありません" in row.toolTip(0)
+    assert row.isDisabled()
+    _assert_blank_decoration(row)
+    assert row.toolTip(0) == "arm\nシーンにコントローラーがありません"
     cmds.undo()
     _events()
-    assert not row.isDisabled() and row.text(1) == "Cube"
+    assert not row.isDisabled() and _tree_label(row) == "Cube"
     assert "13" in row.toolTip(0)
-    assert not root.icon(0).isNull()
+    assert root.icon(0).cacheKey() == folder_icon
+    assert tree.visualItemRect(root).height() == height
 
 
 def test_selection_refresh_rebinds_recreated_controller(
@@ -7696,7 +7730,7 @@ def test_selection_refresh_rebinds_recreated_controller(
     _set_scalar("handBDMainShape.offset1P", 4.0)
     _events()
     row = window.controller_tree.topLevelItem(1)
-    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+    assert _tree_label(row) == "Cube" and "13" in row.toolTip(0)
     assert _offset_editor(window).spin_box.value() == 4
 
 
@@ -7714,13 +7748,15 @@ def test_tree_appearance_reparent_and_multiple(
     tree = window.controller_tree
     arm = tree.topLevelItem(0)
     hand = tree.topLevelItem(1)
-    assert arm.text(1) == "None" and arm.icon(0).isNull()
-    assert hand.text(1) == "DeformableCube"
+    assert _tree_label(arm) == "None"
+    _assert_blank_decoration(arm)
+    assert _tree_label(hand) == "DeformableCube"
+    _assert_empty_swatch(hand)
     shape = cmds.createNode("bdCtrlShp_Sphere", parent="arm", skipSelect=True)
     _set_scalar(f"{shape}.overrideEnabled", True)
     _set_scalar(f"{shape}.overrideRGBColors", True)
     _events()
-    assert arm.text(1) == "Sphere" and not arm.icon(0).isNull()
+    assert _tree_label(arm) == "Sphere" and not arm.icon(0).isNull()
 
     # 選択変更やUndoイベントを伴わないDAGの付け替えを検証する
     selection = om.MSelectionList()
@@ -7732,12 +7768,17 @@ def test_tree_appearance_reparent_and_multiple(
     )
     modifier.doIt()
     _events()
-    assert arm.text(1) == "None" and arm.icon(0).isNull()
-    assert hand.text(1) == "本体が複数" and hand.icon(0).isNull()
+    assert _tree_label(arm) == "None"
+    assert _tree_label(hand) == "本体が複数"
+    _assert_blank_decoration(arm)
+    _assert_blank_decoration(hand)
     modifier.undoIt()
     _events()
-    assert arm.text(1) == "Sphere" and hand.text(1) == "DeformableCube"
-    assert not arm.icon(0).isNull() and hand.icon(0).isNull()
+    assert (
+        _tree_label(arm) == "Sphere" and _tree_label(hand) == "DeformableCube"
+    )
+    assert not arm.icon(0).isNull()
+    _assert_empty_swatch(hand)
 
 
 def test_tree_appearance_rgb_source(window: CtrlShpEditorWindow) -> None:
@@ -7746,6 +7787,9 @@ def test_tree_appearance_rgb_source(window: CtrlShpEditorWindow) -> None:
     cmds.select("hand", replace=True)
     _events()
     row = window.controller_tree.topLevelItem(0)
+    hand = window.controller_tree.topLevelItem(1)
+    shared = row.icon(0).cacheKey()
+    assert hand.icon(0).cacheKey() == shared
     _assert_empty_swatch(row)
     assert "色指定なし" in row.toolTip(0)
 
@@ -7765,6 +7809,13 @@ def test_tree_appearance_rgb_source(window: CtrlShpEditorWindow) -> None:
     filled = _swatch_line(row)
     assert filled[len(filled) // 2] == qt.QColor("blue")
     assert "シェイプ" in row.toolTip(0) and "RGB" in row.toolTip(0)
+    # 行固有の色を重ねても、形状や他の行の共用画像は変わらない
+    assert row.icon(0).cacheKey() != shared
+    assert hand.icon(0).cacheKey() == shared
+    _assert_empty_swatch(hand)
+    assert row.icon(0).pixmap(32, 16).toImage().copy(
+        0, 0, 16, 16
+    ) == hand.icon(0).pixmap(32, 16).toImage().copy(0, 0, 16, 16)
 
     # 単独の形状属性を更新した直後でも、RGBの複合親への変更を見落とさない
     _set_scalar("armBDMainShape.offset1P", 3.0)
@@ -7777,6 +7828,7 @@ def test_tree_appearance_rgb_source(window: CtrlShpEditorWindow) -> None:
     _set_scalar("armBDMainShape.overrideRGBColors", False)
     _events()
     _assert_empty_swatch(row)
+    assert row.icon(0).cacheKey() == shared
     assert "インデックス 0" in row.toolTip(0)
     assert "色指定なし" in row.toolTip(0)
     _set_scalar("armBDMainShape.overrideEnabled", False)
@@ -7837,12 +7889,12 @@ def test_tree_appearance_preserves_filtered_view(
         "arm", "hand", values={"overrideEnabled": True, "overrideColor": 6}
     )
     _events()
-    assert hand.text(1) == "Cube" and "6" in hand.toolTip(0)
+    assert _tree_label(hand) == "Cube" and "6" in hand.toolTip(0)
     assert bar.value() == position and arm.isHidden()
     assert hand.isSelected() and window.search_edit.text() == "hand"
     window.search_edit.clear()
     _events()
-    assert not arm.isHidden() and arm.text(1) == "Cube"
+    assert not arm.isHidden() and _tree_label(arm) == "Cube"
     assert "6" in arm.toolTip(0)
     _assert_synced(window, "hand")
 
@@ -7866,13 +7918,13 @@ def test_tree_appearance_external_undo_keeps_scroll(
 
     cmds.delete("armBDMainShape")
     _events()
-    assert row.text(1) == "None" and bar.value() == position
+    assert _tree_label(row) == "None" and bar.value() == position
     cmds.undo()
     _events()
-    assert row.text(1) == "Cube" and bar.value() == position
+    assert _tree_label(row) == "Cube" and bar.value() == position
     cmds.redo()
     _events()
-    assert row.text(1) == "None" and bar.value() == position
+    assert _tree_label(row) == "None" and bar.value() == position
     _assert_synced(window, "hand")
 
 
@@ -7893,14 +7945,14 @@ def test_tree_appearance_namespace_and_rename(
     window.refresh()
     _events()
     row = tree.topLevelItem(0)
-    assert row.text(1) == "Sphere" and "6" in row.toolTip(0)
+    assert _tree_label(row) == "Sphere" and "6" in row.toolTip(0)
     _set_scalar("armBDMainShape.overrideColor", 13)
     _events()
     assert "6" in row.toolTip(0)
     editor.set_namespace(":")
     window.refresh()
     row = tree.topLevelItem(0)
-    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+    assert _tree_label(row) == "Cube" and "13" in row.toolTip(0)
 
     cmds.rename("arm", "upperArm")
     _events()
@@ -7909,7 +7961,7 @@ def test_tree_appearance_namespace_and_rename(
     window.refresh()
     _events()
     row = tree.topLevelItem(0).child(0)
-    assert row.text(1) == "Cube" and "13" in row.toolTip(0)
+    assert _tree_label(row) == "Cube" and "13" in row.toolTip(0)
     _set_scalar("upperArmBDMainShape.overrideColor", 19)
     _events()
     assert "19" in row.toolTip(0)
@@ -7920,7 +7972,10 @@ def test_tree_appearance_connected_color(window: CtrlShpEditorWindow) -> None:
     _select_cubes(window)
     tree = window.controller_tree
     arm, hand = tree.topLevelItem(0), tree.topLevelItem(1)
-    assert {index.column() for index in tree.selectedIndexes()} == {0, 1}
+    assert {(i.row(), i.column()) for i in tree.selectedIndexes()} == {
+        (0, 0),
+        (1, 0),
+    }
     _set_scalar("handBDMainShape.overrideEnabled", True)
     _set_scalar("handBDMainShape.overrideRGBColors", True)
     _events()
