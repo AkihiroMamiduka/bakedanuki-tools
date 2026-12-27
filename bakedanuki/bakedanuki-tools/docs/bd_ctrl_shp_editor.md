@@ -3541,20 +3541,40 @@ utilの `shapes/<形状>/definition.py` にまとめました。Editorは従来�
 工程6-16-1-2で、配布PNGを各形状の `definition.py` と同じディレクトリに移しました。
 例えば `ctrl_shp.icons.CUBE` と `ctrl_shp.shape_definition("Cube").icon_path` は
 どちらも `shapes/cube/icon.png` の絶対パスを返します。画像の内容は従来のままです。
-撮影条件のJSON化は工程6-16-1-3で行います。
+工程6-16-1-3で、全32形状の撮影条件を各形状の `icon_capture_settings.json` に移しました。
+通常版と変形版は同じファイルを使います。
 
 | util側の移行先（`bd_util/maya/ctrl_shp/` 基準） | Editor・開発用ウィンドウとの関係 |
 | --- | --- |
 | `shapes/_shape_definition.py` | 通常版・変形版をまとめる共通クラス `ShapeDefinition` を置く |
 | `shapes/<形状>/` | `cube/`、`color_corner_cube/` など形状ごとに `__init__.py`、`definition.py`、`icon.png`、`icon_capture_settings.json` を置き、両版で共有する |
 | `names.py`、`definition.py`、`icons.py` | 形状側で定義した名前、固有の設定と画像パスを明示的に集約・公開する。カテゴリと表示順は共通側で管理する |
-| `icon_capture/` | 開発用ウィンドウと生成スクリプトで、撮影条件の取得・検証と正投影での撮影・画像加工を共有する |
+| `icon_capture/` | 撮影条件の取得・検証とJSONの読み書きを共通化した。正投影での撮影・画像加工は工程6-16-1-4で共通化する |
 
 Editorは引き続き `ctrl_shp.names.CUBE`、`ctrl_shp.icons.CUBE`、
 `ctrl_shp.shape_definition(name).icon_path` などの公開APIを使います。
 形状名の `Literal` とIDE補完、形状一覧とツリーでの画像の再利用を保ちます。
 tools側にはディレクトリ名の変換規則や形状ごとの設定を持ちません。
 通常の起動・選択・置換では形状ディレクトリの探索、撮影用JSONの読み込み、撮影を行いません。
+
+##### Pythonから撮影条件を取得する
+
+`ShapeDefinition.icon_capture_settings_path` で設定ファイルの絶対パスを確認できます。
+`ctrl_shp.icon_capture_settings()` を呼ぶと、その都度、指定した形状のファイルだけを読み込みます。
+次の例では、ColorCornerCubeの撮影条件を取得してJSON文字列に変換し、その文字列から復元します。
+
+```python
+from bd_util.maya import ctrl_shp
+
+name = ctrl_shp.names.COLOR_CORNER_CUBE
+path = ctrl_shp.shape_definition(name).icon_capture_settings_path
+settings = ctrl_shp.icon_capture_settings(name)
+text = settings.to_json()
+restored = ctrl_shp.IconCaptureSettings.from_json(text)
+assert restored == settings
+```
+
+この操作で配布ファイルやシーンは変更されません。クリップボードを操作するUIは工程6-16-5で追加します。
 
 #### 撮影条件の取得元
 
@@ -3583,16 +3603,19 @@ NodePickerには本体シェイプの名前を表示します。指定された�
 
 #### 撮影情報の共有と再撮影
 
+工程6-16-5では、開発用ウィンドウに次の操作を追加します。
+
 - **撮影情報をコピーする**　確定時点の形状名、対象基準のカメラの向き、形状属性の
   初期値との差分を取得し、JSONとしてクリップボードにコピーします。
 - **撮影情報を貼り付ける**　共有されたJSONから撮影条件を読み込み、完成見本で確認します。
 - **現在のアイコンの撮影設定を取得**　utilの取得APIを通じて、指定した形状の
   `icon_capture_settings.json` だけを読み込み、その構図から調整を始められるようにします。
 
-形状別の設定ファイルとクリップボードは同じJSON形式を使います。コピーした内容を
-撮影条件として利用でき、既存設定も同じ手順で読み取れます。コピー・貼り付けや見本の表示だけで
-配布ファイルは書き換わりません。次はColorCornerCubeの現行の撮影条件を使ったデータ例です。
-キー名は実装時に確定します。角度は度、距離はcmで扱います。
+形状別の設定ファイルとクリップボードには、共通のJSON形式を使います。
+`shapeType` は本体の形状名、`camera` は対象のローカル空間での方位角・仰角・ロールです。
+`attributes` には通常版の形状タブに属する末端属性のうち、初期値と異なる値だけを記録します。
+変形入力や接続は含めません。角度は度、距離はcmで扱います。
+次はColorCornerCubeの撮影条件の例です。
 
 ```json
 {
@@ -3602,7 +3625,7 @@ NodePickerには本体シェイプの名前を表示します。指定された�
 }
 ```
 
-撮影情報のやり取りと配布画像の更新は独立した操作です。完成見本を確認してから、
+コピー・貼り付けや見本の表示だけで配布ファイルは書き換わりません。完成見本を確認してから、
 util側の生成スクリプトで対象の画像だけを再撮影・更新し、Editorの両方の表示サイズで確認します。
 
 **後続の相談項目**　ツリーを形状、本体の有無、変形版、フォーカスの有無で絞り込む操作は、
