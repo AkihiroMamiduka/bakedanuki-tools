@@ -48,8 +48,8 @@ def test_read_static_values_in_requested_order(
     cmds.flushUndo()
 
     values = editor.get_values(group)
-    assert len(values["arm"]) == 77
-    assert len(values["hand"]) == 67
+    assert len(values["arm"]) == 78
+    assert len(values["hand"]) == 68
     for key, settings in editor.capture_settings(group).items():
         assert settings.main is not None
         assert values[key] == dict(settings.main.values)

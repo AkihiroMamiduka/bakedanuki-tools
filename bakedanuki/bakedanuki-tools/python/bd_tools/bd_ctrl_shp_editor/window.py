@@ -214,7 +214,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         deform_tab = qt.QWidget()
         self.tabs.addTab(shape_tab, "形状")
         self.tabs.addTab(draw_tab, "描画")
-        self.tabs.addTab(color_tab, "カラー")
+        display_index = self.tabs.addTab(color_tab, "表示")
+        self.tabs.setTabToolTip(display_index, "描画オーバーライド")
         self._deform_index = self.tabs.addTab(deform_tab, "変形")
         self._return_tab = 0
         self.shape_combo = ShapeComboBox(shape_tab)
@@ -980,7 +981,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             panel.slider_edit.finish()
             increments = None
             step_ladder = None
-            linked = panel.color_settings(source)
+            linked = panel.linked_settings(source)
             if mode == "multiply":
                 edit = self.editor.begin_scale_edit(
                     *names,
@@ -1097,11 +1098,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if not isinstance(edit, MayaAttributeEdit) or edit.kind != "slider":
             session.finish()
         try:
-            # 色の入力時だけ連動する。初期化や指定行を揃える操作は対象を広げない
+            # 色・表示タイプの入力に連動する。初期化や値を揃える操作は対象を広げない
             linked = (
                 None
                 if isinstance(edit, (str, GroupReset))
-                else panel.color_settings(attributes[0])
+                else panel.linked_settings(attributes[0])
             )
             if isinstance(edit, dict):
                 result = self.editor.set_values(

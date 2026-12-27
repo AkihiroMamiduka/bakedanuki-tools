@@ -144,7 +144,7 @@ workspaceControlとWindowを破棄します。Maya側のcloseも `dock_closed` �
 開いていたbdChannelBoxは自動的に再表示されるため、手動の`show()`は不要です。
 子維持・姿勢維持の独立ツールも各UI moduleの`dispose()`を登録し、開いていた
 dockだけをreload後に再表示します。
-bdCtrlShpEditorは保留中のリスト更新を取り消し、描画・カラータブで操作中のSliderの編集を終了します。
+bdCtrlShpEditorは保留中のリスト更新を取り消し、描画・表示タブで操作中のSliderの編集を終了します。
 属性名の左・中ボタンドラッグで編集中の場合は操作を取り消し、各本体の開始値に戻します。
 RGBのカラーピッカーを開いている場合は、未確定の色を適用せずに閉じます。
 代表の本体の属性と、Mayaの選択・改名・ノード増減・Undo／Redo・シーン切替の監視を解除します。

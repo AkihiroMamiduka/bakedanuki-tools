@@ -758,7 +758,7 @@ def test_editor_attributes_follow_registered_order_and_one_undo() -> None:
         "arm": {"size": 2.0, "geoScaleX": 1.0},
         "hand": {"size": 1.0, "geoScaleX": 1.0},
     }
-    assert len(editor.get_values("arm")["arm"]) == 77
+    assert len(editor.get_values("arm")["arm"]) == 78
 
     # 照会後にロックされた属性は実行時に判定し直す
     targets = editor.attribute_editability(*items, names=names)
@@ -1601,7 +1601,8 @@ def test_shape_tab_layout_and_preferences(
     assert window.tabs.count() == 5
     assert window.tabs.tabText(0) == "形状"
     assert window.tabs.tabText(1) == "描画"
-    assert window.tabs.tabText(2) == "カラー"
+    assert window.tabs.tabText(2) == "表示"
+    assert window.tabs.tabToolTip(2) == "描画オーバーライド"
     assert window.tabs.tabText(3) == "変形"
     assert window.tabs.tabText(4) == "フォーカス"
     assert window.tabs.widget(4) is window.focus_tab
@@ -6100,13 +6101,13 @@ def test_draw_restore_groups_and_reset_shared_steps(
 
 
 def _show_color_tab(window: CtrlShpEditorWindow) -> None:
-    """カラータブを開き、代表の色と入力欄の同期を待つ。"""
+    """表示タブを開き、代表の色と入力欄の同期を待つ。"""
     window.tabs.setCurrentIndex(2)
     _events()
 
 
 def _color_attribute_names() -> tuple[str, ...]:
-    """未表示の行も含め、カラータブの全属性を定義順に返す。"""
+    """非表示の行も含め、表示タブの全属性を定義順に返す。"""
     return tuple(
         attr.name
         for group in ctrl_shp.attribute_groups("Cube")
@@ -6147,7 +6148,7 @@ def _assert_highlight_section(menu: qt.QMenu) -> None:
 def test_highlight_menu_on_rows_and_header(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """形状、描画、カラー、フォーカスで属性行と見出しの末尾に追加する。"""
+    """形状、描画、表示、フォーカスで属性行と見出しの末尾に追加する。"""
     _select_cubes(window)
     window.editor.set_focus("arm", "hand", enabled=True)
     for index, panel, name, group in (
@@ -6268,14 +6269,29 @@ def test_color_highlight_menu_on_swatches(
 
 
 def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
-    """色指定の7項目で、モードに合う入力欄と色見本だけを表示する。"""
+    """表示タイプは常に色の下に置き、モードに応じて色の入力欄を切り替える。"""
     _select_cubes(window)
     cmds.flushUndo()
     _show_color_tab(window)
     panel = window.color_attributes
     assert panel.colors is not None
     assert tuple(panel.groups) == ("DrawOverride",)
-    assert tuple(panel.rows) == _color_attribute_names()[:3]
+    assert tuple(panel.rows) == (
+        "overrideEnabled",
+        "overrideRGBColors",
+        "overrideColor",
+        "overrideDisplayType",
+    )
+    display = panel.rows["overrideDisplayType"]
+    assert display.name_label.text() == "Display Type"
+    assert isinstance(display.editor, EnumComboBox)
+    assert display.editor.currentText() == "Normal"
+    assert [display.editor.itemText(i) for i in range(3)] == [
+        "Normal",
+        "Template",
+        "Reference",
+    ]
+    assert display.y() >= panel.colors.geometry().bottom()
     assert panel.horizontalScrollBar().maximum() == 0
     enabled = panel.rows["overrideEnabled"].editor
     mode = panel.rows["overrideRGBColors"].editor
@@ -6300,7 +6316,9 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     _set_scalar("handBDMainShape.overrideRGBColors", True)
     _events()
     assert tuple(panel.rows) == _color_attribute_names()
-    assert len(panel.rows) == 7
+    assert len(panel.rows) == 8
+    assert display.isVisible() and not display.editor.wheel_requires_focus()
+    assert display.y() >= panel.rows["overrideColorA"].geometry().bottom()
     assert panel.rows["overrideColor"].binding.is_disposed
     for channel in "RGBA":
         row = panel.rows[f"overrideColor{channel}"]
@@ -6314,6 +6332,129 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
         row = panel.rows[f"overrideColor{channel}"]
         assert row.isHidden() and row.binding.is_disposed
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_display_type_links_only_enabled_and_undo(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """色も版も異なる2体で有効化と表示タイプをまとめて取り消せる。"""
+    _select_cubes(window)
+    editor = window.editor
+    editor.set_shape("hand", shape_type="Circle", deformable=True)
+    editor.set_values(
+        "arm", values={"overrideColor": 13, "overrideDisplayType": 2}
+    )
+    editor.set_values(
+        "hand", values={"overrideRGBColors": True, "overrideColorG": 0.25}
+    )
+    cmds.setAttr("armBDMainShape.overrideRGBColors", lock=True)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    display = panel.rows["overrideDisplayType"].editor
+    enabled = panel.rows["overrideEnabled"].editor
+    assert isinstance(display, EnumComboBox)
+    assert isinstance(enabled, BoolCheckBox)
+    names = _color_attribute_names()
+    before = editor.get_values("arm", "hand", names=names)
+    cmds.flushUndo()
+
+    # 色の方式やロックはそのままで、上書きと表示タイプだけを変更する
+    display.setCurrentIndex(1)
+    _events()
+    after = {
+        node: {**values, "overrideEnabled": True, "overrideDisplayType": 1}
+        for node, values in before.items()
+    }
+    assert editor.get_values("arm", "hand", names=names) == after
+    assert display.currentText() == "Template" and enabled.isChecked()
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert editor.get_values("arm", "hand", names=names) == before
+    assert display.currentText() == "Normal" and not enabled.isChecked()
+    cmds.redo()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == after
+
+    # 上書きを切っても表示タイプは保持し、Normalへの変更でも再度有効にする
+    enabled.click()
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == {
+        node: {**values, "overrideEnabled": False}
+        for node, values in after.items()
+    }
+    display.setCurrentIndex(0)
+    _events()
+    assert editor.get_values("arm", "hand", names=names) == {
+        node: {**values, "overrideDisplayType": 0}
+        for node, values in after.items()
+    }
+
+
+@pytest.mark.parametrize("locked", ("overrideEnabled", "overrideDisplayType"))
+def test_display_type_skips_locked_representative(
+    window: CtrlShpEditorWindow, locked: str
+) -> None:
+    """必要な変更ができない代表には、上書きと表示タイプの片方も書かない。"""
+    _select_cubes(window)
+    cmds.setAttr("handBDMainShape." + locked, lock=True)
+    _show_color_tab(window)
+    display = window.color_attributes.rows["overrideDisplayType"].editor
+    assert isinstance(display, EnumComboBox) and display.isEnabled()
+    cmds.flushUndo()
+    display.setCurrentIndex(2)
+    _events()
+    assert display.currentText() == "Normal"
+    assert window.editor.get_values(
+        "arm", "hand", names=("overrideDisplayType", "overrideEnabled")
+    ) == {
+        "arm": {"overrideDisplayType": 2, "overrideEnabled": True},
+        "hand": {"overrideDisplayType": 0, "overrideEnabled": False},
+    }
+    cmds.undo()
+    _events()
+    assert not cmds.getAttr("armBDMainShape.overrideEnabled")
+    assert cmds.getAttr("armBDMainShape.overrideDisplayType") == 0
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_display_type_drag_recreate_and_select_from_tree(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """ドラッグした表示タイプを形状変更と再作成で保ち、ツリーから戻す。"""
+    _select_cubes(window)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    label = panel.rows["overrideDisplayType"].name_label
+    kind = qt.QEvent.Type
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, 10)
+    _attribute_mouse(label, kind.MouseButtonRelease, 10)
+    _events()
+    assert cmds.getAttr("armBDMainShape.overrideDisplayType") == 1
+    assert cmds.getAttr("armBDMainShape.overrideEnabled")
+
+    # 置換と削除の間に同じ親の変形版も通す
+    window.tabs.setCurrentIndex(0)
+    _events()
+    _activate_shape(window, "Circle")
+    window.editor.set_deformable("arm", deformable=True)
+    _events()
+    assert cmds.getAttr("armBDMainShape.overrideDisplayType") == 1
+    _activate_shape(window, "None")
+    _activate_shape(window, "Cube")
+    tree = window.controller_tree
+    _click_row(tree, tree.topLevelItem(1))
+    _click_row(tree, tree.topLevelItem(0))
+    _show_color_tab(window)
+    _assert_synced(window, "arm")
+    display = panel.rows["overrideDisplayType"].editor
+    assert isinstance(display, EnumComboBox)
+    assert display.currentText() == "Template"
+    display.setCurrentIndex(0)
+    _events()
+    assert cmds.getAttr("armBDMainShape.overrideDisplayType") == 0
+    assert cmds.getAttr("handBDMainShape.overrideDisplayType") == 1
 
 
 def test_color_first_open_rgb_and_insert_index(
@@ -6359,10 +6500,15 @@ def test_color_first_open_rgb_and_insert_index(
     assert panel.rows["overrideRGBColors"].binding is previous
     assert "overrideColor" not in panel.rows
 
-    # 新しい代表のインデックスカラーに必要な3行だけを接続する
+    # 新しい代表のインデックスカラーと表示タイプに必要な4行だけを接続する
     group.set_expanded(True)
     _events()
-    assert _watched_names(panel.rows) == set(_color_attribute_names()[:3])
+    assert _watched_names(panel.rows) == {
+        "overrideEnabled",
+        "overrideRGBColors",
+        "overrideColor",
+        "overrideDisplayType",
+    }
     assert layout.indexOf(panel.rows["overrideColor"]) == 2
     assert layout.indexOf(colors) == 3
     assert colors.index_palette.current_index() == 12
@@ -6397,7 +6543,7 @@ def test_color_reset_while_folded_before_first_open(
     _events()
     assert panel.colors is not None and panel.colors.swatch.isVisible()
     assert panel.colors.swatch.text() == "#FF0000"
-    assert len(_watched_names(panel.rows)) == 6
+    assert len(_watched_names(panel.rows)) == 7
 
 
 def test_color_modes_retain_values(window: CtrlShpEditorWindow) -> None:
@@ -6582,7 +6728,7 @@ def test_color_palette_reselection_is_one_undo(
 def test_color_group_reset_includes_hidden_rgba(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """見出しの初期化は非表示のRGBAも含め、描画の透明度を維持する。"""
+    """表示タイプと非表示のRGBAも初期化し、描画の透明度を維持する。"""
     _select_cubes(window)
     values = {
         "overrideEnabled": True,
@@ -6592,6 +6738,7 @@ def test_color_group_reset_includes_hidden_rgba(
         "overrideColorG": 0.25,
         "overrideColorB": 1.0,
         "overrideColorA": 0.75,
+        "overrideDisplayType": 2,
         "transparency": 0.5,
     }
     window.editor.set_values("arm", "hand", values=values)
@@ -6783,6 +6930,7 @@ def test_color_numeric_fields_link_mode_and_undo(
         values={
             "overrideEnabled": True,
             "overrideRGBColors": not rgb,
+            "overrideDisplayType": 2,
             "overrideColor": 13,
             "overrideColorR": 1.0,
             "overrideColorA": 0.5,
@@ -6792,6 +6940,7 @@ def test_color_numeric_fields_link_mode_and_undo(
         "hand",
         values={
             "overrideRGBColors": rgb,
+            "overrideDisplayType": 1,
             "overrideColor": 6,
             "overrideColorR": 0.5,
             "overrideColorA": 0.75,

@@ -582,7 +582,7 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 [工程4-2-2](bd_ctrl_shp_editor.md#工程4-2-2-属性編集行の共通部品)で用意した共通部品を、
 形状タブの[9グループ59項目](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)、
 描画タブの[2グループ11項目](bd_ctrl_shp_editor.md#工程4-4-描画タブ)、
-カラータブの[1グループ7項目](bd_ctrl_shp_editor.md#工程4-5-カラータブ)で使います。
+表示タブの[1グループ8項目](bd_ctrl_shp_editor.md#選択項目のハイライトと表示タブ)で使います。
 
 - **`bd_util.maya.ctrl_shp`**　`MainSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
@@ -618,7 +618,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   表示の切り替えで属性値は変更しません。代表が`Line`なら、`Fill`の本体にも編集可能な線幅を適用します。
   `rateTmp`と`transparency`には値欄とSlider、`drawWidth`には値欄とStepを組み合わせます。
   Sliderのドラッグ中は指定値をその都度反映し、`MayaEditSession`で一連の変更を1回のUndoにまとめます。
-- **カラータブ**　`category`が`"color"`の`DrawOverride`を使います。`MayaAttributeRow`の
+- **表示タブ**　既存の `category="color"` と開閉設定を維持し、`DrawOverride` の最後に
+  `overrideDisplayType` を通常の列挙行として配置します。カラーモードにかかわらず表示します。`MayaAttributeRow`の
   `bool_labels`で`overrideRGBColors`を`BoolComboBox`に表示します。`overrideEnabled`と
   `overrideRGBColors`は値欄では個別に操作し、両方の属性名を選んで左ボタンで横にドラッグした場合だけ
   Bool同士として連動します。
@@ -629,7 +630,7 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   同期します。パレットの選択時とQtのカラーピッカーの確定時には、色と連動する設定を
   `Editor.set_values()`の1回の呼び出しにまとめます。RGBの確定時はAを渡さず、
   各本体のAを維持します。キャンセルや対象変更で閉じたピッカーからは入力を受け付けません。
-- **選択項目のハイライト**　カラータブの属性行、グループ見出し、パレット、RGB色見本の
+- **選択項目のハイライト**　形状選択欄、各タブの属性行・見出し・余白、色見本、ツリーの
   メニューに `bd_util.maya.ui.add_selection_highlighting_menu()` を使います。
   toolsがメニューを生成・破棄し、utilがその都度 `modelPanel` の列挙、アクティブなビューとカメラの照会、
   `selectionHiliteDisplay` の切替を担当します。属性編集や設定保存の経路から独立しています。
@@ -647,20 +648,20 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 表示単位でのStepは形状・描画タブ共通の`attribute_steps`に保存し、「全ての属性」で両タブのStepを初期化します。
 フォーカスタブは別の`FloatStepProfile`を`focus_steps`に登録し、同名のOffsetでも本体と独立して保存・初期化します。
 変形グループの展開状態は`focus_deform_expanded`に保存します。
-カラータブにStep欄はありません。
+表示タブにStep欄はありません。
 Stepは属性パスと単位種別の組で識別し、初期値（角度15、その他1）に戻した項目は保存対象から外します。
 Stepの一括変更では、選択中のStep欄に単位種別をまたいで同じ表示数値を設定します。
 属性選択と選択中のタブは保存しません。Step設定の変更・初期化ではシーンへの書き込みもUndo履歴の追加も行いません。
 
 **監視と編集対象**　属性欄で常時監視するのは代表の値・ロック・入力接続です。
-他の本体の編集可否は操作時に該当属性ごとに確認し、全コントローラーの77項目を常時監視する
+他の本体の編集可否は操作時に該当属性ごとに確認し、全コントローラーの78項目を常時監視する
 処理を避けます。代表の属性がロックされていても、他の本体の編集可能な属性に入力を適用します。
 このときも代表を切り替えず、除外理由をMayaの警告で知らせます。
 Sliderでは`FloatSlider`と`IntSlider`の`set_delegate_input_enabled()`で複数選択時の入力をtools側へ渡し、
 代表のロックや入力接続を維持したまま、他の本体を編集できるようにします。
 
 属性行の選択、タブ構成、条件付き表示、右クリックメニュー、ツリーの色見本はウィンドウの責務です。
-形状・描画・カラーの各タブは、表示対象がある状態でそのタブを初めて開いたときに行を構築します。
+形状・描画・表示の各タブは、表示対象がある状態でそのタブを初めて開いたときに行を構築します。
 同じ選択でタブを往復するときは行とBindingを再利用します。非表示のタブで対象が変わった場合は
 元のBindingを破棄し、次にタブを開いたときに新しい対象を接続します。
 [工程4-9-7-3の比較](testing.md#工程4-9-7-3の検証結果)で、同じ選択での再訪を優先してこの方式を維持しました。
@@ -911,7 +912,7 @@ Editorの `QHBoxLayout` では左側だけに伸縮分を割り当て、リス�
 | utilのUI部品 | 標準幅340論理px、`CollapsibleGroup` の見出し、複合数値入力のTab移動、ドラッグの方向と開始欄の判定、ラダーと情報窓の描画・配置 |
 | utilの設定管理 | 共通の真偽値と個別の3状態の保存・復元、実際に適用する値の決定、変更通知、共通のメニュー構成 |
 | 両ツール | メニューと属性行への反映、通知の購読・解除、表示行の順序と選択の保持、入力先の決定、編集可能な対象の選別と確定・取消 |
-| bdCtrlShpEditor | 固定幅のタブと伸縮するリストの配置、カラータブでの色・上書き・モードの一括編集 |
+| bdCtrlShpEditor | 固定幅のタブと伸縮するリストの配置、表示タブでの色・上書き・モード・表示タイプの一括編集 |
 | bdChannelBox | ドックの最小幅、通常の値欄と一時的な一括入力欄をまたぐ選択・入力の制御 |
 
 工程4-12-3で `bd_util.maya.ui.create_unfocused_wheel_settings()` を追加しました。
@@ -954,8 +955,8 @@ Enterで確定すると、`FieldTextSelection.committed` を受けて通常入�
 文字選択には表示中の部品と取得済みの属性情報を使い、Mayaへの追加照会は行いません。
 
 属性名からの加算・乗算は従来の
-`ValueDrag` が担当します。画面上の選択だけでBindingに値を書き込まず、カラーの連動は
-カラータブからの入力時に `ShapeAttributes.color_settings()` で決定します。
+`ValueDrag` が担当します。表示タブの入力時に `ShapeAttributes.linked_settings()` が
+表示タイプには上書きの有効化だけを、色には有効化とカラーモードを指定します。
 色番号とRGBAの演算対象に上書きやモードを含めず、`Editor` を経て `bd_util.maya.ctrl_shp` に
 `linked_values` として別に渡します。utilが本体ごとに編集可否を検証し、色と設定の仮反映・取消・
 確定をまとめます。UIの更新、Undo／Redo、スクリプトによる単独の属性指定では有効状態やモードを変更しません。
@@ -993,7 +994,7 @@ UIで選んだ操作は、スクリプトからも同じ編集インスタンス
 本体の変形タブがアクティブなときだけ `ControllerQuery.preview_deformable()` から
 形状欄と同じ `ShapeQuery` を使って置換可否を判定します。明示的なクリックで
 `Editor.set_deformable()` を呼び、実行後は除外や失敗も含めて本体から表示を更新します。
-本体の属性パネルと `Editor.get_values()` は両版で共通の属性（Cubeは77項目、Circleは67項目）を扱い、
+本体の属性パネルと `Editor.get_values()` は両版で共通の属性（Cubeは78項目、Circleは68項目）を扱い、
 変形入力は独立して管理します。
 
 工程5-10の `DeformPanel` は本体またはフォーカスの `EditorDeformInputs` と登録名を受け取り、

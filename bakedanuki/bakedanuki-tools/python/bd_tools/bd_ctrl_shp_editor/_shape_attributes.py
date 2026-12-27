@@ -65,6 +65,10 @@ _GROUP_TITLES = {
     "DrawOverride": "Draw Override",
 }
 _COLOR_MODES = ("インデックスカラー", "RGBカラー")
+_DISPLAY_LABELS = {
+    "overrideRGBColors": "カラーモード",
+    "overrideDisplayType": "Display Type",
+}
 _RGBA = (*RGB_NAMES, "overrideColorA")
 _NUMERIC_EDITORS = (
     FloatValueStepSpinBox,
@@ -589,14 +593,12 @@ class ShapeAttributes(qt.QScrollArea):
         binding: MayaAttributeBinding,
         old: MayaAttributeRow | None,
     ) -> None:
-        """表示名はMayaから取得し、編集対象にはロングネームを渡す。"""
+        """表示タブの短縮名を優先し、指定のない属性はMayaの表示名を使う。"""
         layout = self._layouts[attr.group_name]
         mode = attr.name == "overrideRGBColors"
-        label = (
-            "カラーモード"
-            if mode
-            else cmds.attributeName(f"{path}.{attr.attr_path}", nice=True)
-        )
+        label = _DISPLAY_LABELS.get(attr.name)
+        if label is None:
+            label = cmds.attributeName(f"{path}.{attr.attr_path}", nice=True)
         row = MayaAttributeRow(
             label,
             binding,
@@ -668,10 +670,12 @@ class ShapeAttributes(qt.QScrollArea):
                 )
             )
 
-    def color_settings(self, source: str) -> dict[str, bool] | None:
-        """色の入力元に対応する上書きとモードを、演算対象とは分けて返す。"""
+    def linked_settings(self, source: str) -> dict[str, bool] | None:
+        """表示タイプでは上書きだけ、色では上書きとモードを連動させる。"""
         if self._category != "color":
             return None
+        if source == "overrideDisplayType":
+            return {"overrideEnabled": True}
         rgb = source in _RGBA
         if not rgb and source != "overrideColor":
             return None

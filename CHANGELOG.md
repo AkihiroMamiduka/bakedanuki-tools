@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の「カラー」タブを「表示」に変更し、[Display Type](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#選択項目のハイライトと表示タブ)を追加しました。
+  各本体の色を保ったまま Normal、Template、Reference を切り替えられます。
+  工程6-15-6の `bakedanuki-util` のPythonが必要です。シーンや個人設定の移行は不要です。
+  `Editor.get_values()` で全項目を取得すると本体ごとに1項目増えるため、固定の位置で参照する処理は属性名を使ってください。
 - `bdCtrlShpEditor` の形状タイプ、形状一覧、各タブ、コントローラーリストから
   [選択項目のハイライト](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-5-1-ビューポートの選択項目のハイライト切替)を
   右クリックで切り替えられるようにしました。シーンや設定の移行は不要です。

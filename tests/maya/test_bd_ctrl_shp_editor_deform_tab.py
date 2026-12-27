@@ -568,12 +568,12 @@ def test_protected_focus_keeps_live_inputs_with_empty_parent(
 def test_get_values_returns_shared_settings(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """両版で同じ77属性を取得し、変形タイプは専用の設定にだけ含める。"""
+    """両版で同じ78属性を取得し、変形タイプは専用の設定にだけ含める。"""
     editor = window.editor
     editor.set_deformable("hand", deformable=True)
     editor.deform_inputs().set_type("hand", deform_type=1)
     values = editor.get_values("arm", "hand")
-    assert len(values["hand"]) == 77
+    assert len(values["hand"]) == 78
     assert values["hand"] == values["arm"]
     assert "deformType" not in values["hand"]
     with pytest.raises(ValueError, match="capture_settings"):

@@ -248,11 +248,11 @@ TemplateとDrawの2グループで、クリック選択できる部分や線幅�
 `drawStyle`を`Fill`に切り替えると線幅などの3行が隠れ、`Line`に戻すと元の値で再表示されます。
 透明度のSliderはドラッグ中も表示に反映され、1回のUndoでドラッグ前の値に戻せます。
 
-[「カラー」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-5-カラータブ)では、
-通常版Cubeの本体に色を設定します。「インデックスカラー」でパレットをクリックするか、
-「RGBカラー」で色見本をクリックして色を確定すると、Draw Overrideも同時に有効になります。
-複数のCubeに色を適用しても、1回のUndoでそれぞれの元の設定へ戻せます。
-有効・無効を変えずに色を調整するときは、数値欄かSliderを使います。
+[「表示」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#選択項目のハイライトと表示タブ)では、
+本体の色と `Display Type` を設定します。色や表示タイプを変更すると、Draw Override も有効になります。
+枠として残し、ビューポートから選ばれないようにしたいときは、色の下で `Template` を選びます。
+元に戻すには、左のリストからコントローラーを選んで `Normal` にします。
+形状を変更しても色と表示タイプは維持されます。
 
 [「フォーカス」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#フォーカスタブ)では、
 「バウンディングボックスを指定する」をONにし、「現在の形状から取得」を押すと、
@@ -308,7 +308,7 @@ UIを開かずに`Editor`からも使えます。APIで検索してもMayaの選
 各本体の現在値を基準にした[乗除算と正負反転](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程4-7-四則演算入力と倍率編集)には
 `multiply_values()`、`divide_values()`、`negate_values()`を使います。
 
-形状・描画・カラーの数値欄では[四則演算と正負反転](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)が使えます。
+形状・描画・表示の数値欄では[四則演算と正負反転](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-3-値欄への入力と右クリック操作)が使えます。
 例えば2と5の値を持つCubeを選び、値欄に`*=1.5`と入力してEnterを押すと、それぞれ3と7.5になります。
 属性行を右クリックして「正負を反転する」を選ぶと、反転できる項目だけ符号を変えます。
 [属性名を左ボタンで横にドラッグ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-7-6-属性名のドラッグ操作)すると、
