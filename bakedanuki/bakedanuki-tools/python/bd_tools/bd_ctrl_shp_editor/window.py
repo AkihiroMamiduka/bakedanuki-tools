@@ -180,6 +180,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._picked_selection = False
         self._shape_pending = False
         self._last_selection: tuple[str, ...] | None = None
+        self._category_source: tuple[str, tuple[str, ...], int] | None = None
         self._reopen_token = object()
 
         # リグをまたいで使う操作設定はウィンドウ上部にまとめる
@@ -393,6 +394,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 "shape_icons_expanded", self.shape_icons.toggle_action
             )
             self.ui_state.register_checkable_action(
+                "shape_icons_by_category", self.shape_icons.category_action
+            )
+            self.ui_state.register_checkable_action(
                 "focus_deform_expanded",
                 self.focus_tab.deform_group.toggle_action,
             )
@@ -570,7 +574,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         )
         for event in ("Undo", "Redo"):
             self._callbacks.register(
-                om.MEventMessage.addEventCallback(event, self._schedule)
+                om.MEventMessage.addEventCallback(event, self._history_changed)
             )
         self._callbacks.register(
             om.MEventMessage.addEventCallback("NameChanged", self._renamed)
@@ -670,6 +674,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
     def _renamed(self, *_args: object) -> None:
         """同じ操作中に削除されても改名後の名前を表示できるようにする。"""
         self.editor.refresh_names()
+        self._schedule()
+
+    def _history_changed(self, *_args: object) -> None:
+        """Undo／Redo後は同じ形状でも、その形状を含むカテゴリへ戻す。"""
+        self._category_source = None
         self._schedule()
 
     def _schedule(self, *_args: object) -> None:
@@ -807,12 +816,19 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     self._schedule()
             states = query.shape_summaries(*names)
             self.shape_combo.sync(query, names, states)
+            # 表示更新だけでは利用者が開いた別のカテゴリを閉じない
+            current = self.shape_combo.currentIndex()
+            source = (self.editor.namespace, names, current)
+            if source != self._category_source:
+                self.shape_icons.follow_shape(current)
+                self._category_source = source
             self._sync_tabs(
                 bool(states)
                 and len(names) == len(states)
                 and editable_main(states[-1]) is not None
             )
         except (ValueError, RuntimeError, TypeError) as error:
+            self._category_source = None
             self.shape_combo.clear_selection(str(error))
             self._sync_tabs(False)
             self.deformable_check.setEnabled(False)
@@ -1171,6 +1187,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         except (ValueError, RuntimeError, TypeError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
         finally:
+            # 同じ形状を選び直した場合も確定結果に追従する
+            self._category_source = None
             self._sync_shape()
 
     def _apply_deformable(self, checked: bool) -> None:

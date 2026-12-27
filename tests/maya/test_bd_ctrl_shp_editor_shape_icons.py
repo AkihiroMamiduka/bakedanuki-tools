@@ -185,6 +185,172 @@ def test_group_actions_keep_shape_icons_independent(
     assert not group.is_expanded() and axis.is_expanded()
 
 
+def test_category_grid_reuses_icons_and_keeps_cell_positions(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """カテゴリを順に開き、一覧と同じ大きさのまま各形状を左詰めにする。"""
+    cmds.select("arm", replace=True)
+    _check(window, "None")
+    group = window.shape_icons
+    categories = group.categories
+    assert group.list_action.isChecked() and not categories.isVisible()
+    buttons = group.buttons.copy()
+    cells = [button.geometry() for button in list(buttons.values())[:8]]
+    cmds.flushUndo()
+    group.category_action.trigger()
+    _check(window, "None")
+    # スクロール領域へ新しいグリッドの高さが伝わるまで処理する
+    _events()
+    assert not group.list_action.isChecked() and categories.isVisible()
+    assert categories.current_index() == 0
+    labels = [categories.button(i).text() for i in range(8)]
+    assert labels == [
+        "1D",
+        "2D",
+        "3D",
+        "円弧",
+        "矢印2D",
+        "矢印3D",
+        "軸カラー",
+        "設定",
+    ]
+    positions = [categories.button(i).geometry() for i in range(8)]
+    assert len({rect.x() for rect in positions}) == 4
+    assert len({rect.y() for rect in positions}) == 2
+    height = group.height()
+    for index, category in enumerate(ctrl_shp.shape_categories()):
+        categories.button(index).click()
+        _check(window, "None")
+        assert categories.current_index() == index
+        assert group.height() == height
+        assert [categories.button(i).geometry() for i in range(8)] == positions
+        visible = tuple(k for k, b in buttons.items() if b.isVisible())
+        assert visible == category.shape_names
+        for column, name in enumerate(category.shape_names):
+            assert buttons[name].geometry() == cells[column]
+
+    # 表示形式やカテゴリを変えただけではシーンと履歴に影響しない
+    group.list_action.trigger()
+    _check(window, "None")
+    assert group.buttons == buttons and not categories.isVisible()
+    assert all(button.isVisible() for button in buttons.values())
+    assert ctrl_shp.main_shape("arm") is None
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_categories_follow_shape_and_targets_but_keep_manual_browsing(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """手動の閲覧は維持し、形状確定、選択変更、履歴操作ではカテゴリを同期する。"""
+    window.editor.set_shape("arm", "hand", shape_type="Cube")
+    cmds.select("arm", replace=True)
+    _check(window, "Cube")
+    group = window.shape_icons
+    combo = window.shape_combo
+    categories = group.categories
+    group.category_action.trigger()
+    _events()
+    assert categories.current_index() == 2
+    cmds.flushUndo()
+    categories.button(1).click()
+    window.refresh()
+    _check(window, "Cube")
+    assert group.buttons["Circle"].isVisible()
+    assert not group.buttons["Cube"].isVisible()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 同じ形状を選び直すときも表示中のカテゴリに左右されない
+    combo.activated.emit(combo.currentIndex())
+    _check(window, "Cube")
+    assert categories.current_index() == 2
+    categories.button(7).click()
+    cmds.select("hand", replace=True)
+    _check(window, "Cube")
+    assert categories.current_index() == 2
+    categories.button(1).click()
+    group.buttons["Circle"].click()
+    _check(window, "Circle")
+    assert cmds.nodeType("handBDMainShape") == "bdCtrlShp_Circle"
+    assert window.controller_tree.topLevelItem(1).text(1) == "Circle"
+    cmds.undo()
+    _check(window, "Cube")
+    assert categories.current_index() == 2
+    cmds.redo()
+    _check(window, "Circle")
+    assert categories.current_index() == 1
+
+    # 混在と削除では選択表示だけを外し、閉じた一覧も確定時に追従する
+    categories.button(5).click()
+    cmds.select("arm", "hand", replace=True)
+    _check(window, "Mixed")
+    assert categories.current_index() == 5
+    combo.setCurrentIndex(0)
+    combo.activated.emit(0)
+    _check(window, "None")
+    assert categories.current_index() == 5
+    group.set_expanded(False)
+    combo.setCurrentIndex(combo.findText("Gear"))
+    combo.activated.emit(combo.currentIndex())
+    _check(window, "Gear")
+    assert not group.is_expanded() and categories.current_index() == 7
+    group.set_expanded(True)
+    assert group.buttons["Gear"].isVisible()
+
+
+def test_shape_display_menu_and_preference(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """見出し、アイコン、余白で表示を切り替え、開閉状態とは別に復元する。"""
+    cmds.select("arm", replace=True)
+    _check(window, "None")
+    group = window.shape_icons
+    header = next(
+        b
+        for b in group.children()
+        if isinstance(b, qt.QToolButton)
+        and b.defaultAction() is group.toggle_action
+    )
+    for widget, action in (
+        (header, group.category_action),
+        (group.buttons["Line"], group.list_action),
+        (group.content_widget, group.category_action),
+    ):
+        point = qt.QPoint(1, 1)
+        event = qt.QtGui.QContextMenuEvent(
+            qt.QtGui.QContextMenuEvent.Reason.Mouse,
+            point,
+            widget.mapToGlobal(point),
+        )
+        qt.QApplication.sendEvent(widget, event)
+        _events()
+        menu = qt.QApplication.activePopupWidget()
+        assert isinstance(menu, qt.QMenu)
+        assert [a.text() for a in menu.actions()[-3:]] == [
+            "表示形式",
+            "一覧表示",
+            "カテゴリ表示",
+        ]
+        assert action in menu.actions() and not action.isChecked()
+        action.trigger()
+        menu.close()
+        _events()
+        assert not qt.isValid(menu) and action.isChecked()
+        assert (
+            group.list_action.isChecked() != group.category_action.isChecked()
+        )
+
+    group.set_expanded(False)
+    window.dock_closed.emit()
+    with _open_window() as reopened:
+        restored = reopened.shape_icons
+        assert restored.category_action.isChecked()
+        assert not restored.list_action.isChecked()
+        assert not restored.is_expanded()
+        restored.set_expanded(True)
+        _check(reopened, "None")
+        assert restored.categories.isVisible()
+
+
 def test_icons_follow_external_selection_and_protection(
     window: CtrlShpEditorWindow,
 ) -> None:

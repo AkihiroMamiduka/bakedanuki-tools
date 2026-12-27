@@ -56,7 +56,7 @@ def window() -> Iterator[CtrlShpEditorWindow]:
 def test_shape_choices_share_queries_on_selection_and_search(
     window: CtrlShpEditorWindow, expanded: bool
 ) -> None:
-    """32候補の判定を共有し、一覧の開閉や検索だけでは再照会しない。"""
+    """32候補の判定を共有し、開閉、カテゴリの閲覧、検索では再照会しない。"""
     icons = window.shape_icons
     combo = window.shape_combo
     icons.set_expanded(expanded)
@@ -84,9 +84,17 @@ def test_shape_choices_share_queries_on_selection_and_search(
         assert combo.placeholderText() == "Mixed"
         assert combo.count() == 33 and len(icons.buttons) == 32
 
-        # 有効な候補はロックした入力を残すCubeだけで、開き直しても変わらない
+        # カテゴリを往復してもロックした入力を残すCubeだけが有効
         icons.set_expanded(not expanded)
         _events()
+        icons.category_action.trigger()
+        icons.categories.button(1).click()
+        _events()
+        assert not icons.buttons["Circle"].isEnabled()
+        icons.categories.button(2).click()
+        _events()
+        assert icons.buttons["Cube"].isEnabled()
+        icons.list_action.trigger()
         combo.showPopup()
         combo.search_edit.setText("Cube")
         _events()

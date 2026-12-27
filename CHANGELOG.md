@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の「形状一覧」を右クリックし、[一覧表示とカテゴリ表示](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状一覧の表示形式と同期)を
+  切り替えられるようにしました。カテゴリ表示では8つのカテゴリから選んだ形状を1行に並べます。
+  初回は一覧表示で、次回からは前回の表示形式を使います。
+  工程6-15-4の `bakedanuki-util` のPythonが必要です。シーンや設定の移行は不要です。
 - `bdCtrlShpEditor` の「形状」タブで、形状タイプだけを上部に固定し、
   [形状一覧と属性欄を一緒にスクロール](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状の表示順とスクロール)できるようにしました。
   シーンや設定の移行は不要です。

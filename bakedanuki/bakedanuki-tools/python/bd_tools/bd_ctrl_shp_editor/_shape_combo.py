@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import cast
 
 from bd_util.maya.ctrl_shp import (
@@ -12,10 +13,17 @@ from bd_util.maya.ctrl_shp import (
     ShapeSummary,
     definition_for_node_type,
     editable_shape_names,
+    shape_categories,
     shape_definition,
 )
 from bd_util.maya.ui import maya_standard_control_height
-from bd_util.ui import CollapsibleGroup, SearchableComboBox, qt
+from bd_util.ui import (
+    CollapsibleGroup,
+    SearchableComboBox,
+    SegmentedButtonGroup,
+    add_menu_section,
+    qt,
+)
 
 from .editor import ControllerQuery
 
@@ -29,6 +37,13 @@ __all__ = [
 ]
 
 _SHAPES: tuple[ShapeName | None, ...] = (None, *editable_shape_names())
+_CATEGORIES = shape_categories()
+_CATEGORY_INDEX = {
+    name: index
+    for index, category in enumerate(_CATEGORIES)
+    for name in category.shape_names
+}
+_ICON_COLUMNS = 8
 _HELP = (
     "形状を選ぶとすぐに反映します。"
     "Noneを選ぶと本体とフォーカスを削除します。"
@@ -196,26 +211,54 @@ class ShapeComboBox(SearchableComboBox):
 
 
 class ShapeIcons(CollapsibleGroup):
-    """形状タイプと同じ順で、削除を除く候補をアイコンから選ぶ。"""
+    """形状タイプと同じ候補を全形状またはカテゴリごとに表示する。"""
 
     activated = qt.Signal(int)
 
     def __init__(self, parent: qt.QWidget) -> None:
         """両版で共有する画像を配置し、ボタン番号を形状タイプの行に揃える。"""
-        super().__init__(
-            "形状一覧",
-            parent,
-            header_height=maya_standard_control_height(parent),
+        height = maya_standard_control_height(parent)
+        super().__init__("形状一覧", parent, header_height=height)
+        # 表示形式はメニューを閉じた後も保持し、開閉状態とは別に保存する
+        modes = qt.QActionGroup(self)
+        modes.setExclusive(True)
+        self.list_action = qt.QAction("一覧表示", self)
+        self.category_action = qt.QAction("カテゴリ表示", self)
+        for action in (self.list_action, self.category_action):
+            action.setCheckable(True)
+            modes.addAction(action)
+        self.list_action.setChecked(True)
+
+        # カテゴリの選択は表示だけを切り替え、形状の確定とは独立させる
+        self.categories = SegmentedButtonGroup(
+            tuple(category.label for category in _CATEGORIES),
+            self.content_widget,
+            columns=4,
+            button_height=height,
         )
+        self.categories.setAccessibleName("形状カテゴリ")
+        icons = qt.QWidget(self.content_widget)
+        layout = qt.QVBoxLayout(self.content_widget)
+        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setSpacing(2)
+        layout.addWidget(self.categories)
+        layout.addWidget(icons)
+
         self.buttons: dict[ShapeName, qt.QToolButton] = {}
         self._group = qt.QtWidgets.QButtonGroup(self)
         # 混在や本体なしでは、どのボタンにもチェックを付けない
         self._group.setExclusive(False)
         self._group.idClicked.connect(self.activated.emit)
-        grid = qt.QGridLayout(self.content_widget)
-        grid.setContentsMargins(0, 4, 0, 0)
-        grid.setSpacing(2)
-        self.content_widget.setStyleSheet(
+        self._grid = qt.QGridLayout(icons)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        # 空の列ではQtが間隔を省くため、奇数列を余白にして8個分の幅を保つ
+        self._grid.setHorizontalSpacing(0)
+        self._grid.setVerticalSpacing(2)
+        for column in range(_ICON_COLUMNS):
+            self._grid.setColumnStretch(2 * column, 1)
+            if column:
+                self._grid.setColumnMinimumWidth(2 * column - 1, 2)
+        icons.setStyleSheet(
             "QToolButton { background: palette(button); padding: 0;"
             " border: 1px solid transparent; border-radius: 3px; }"
             "QToolButton:enabled:hover { border-color: palette(light); }"
@@ -226,7 +269,7 @@ class ShapeIcons(CollapsibleGroup):
         for index, shape in enumerate(_SHAPES):
             if shape is None:
                 continue
-            button = qt.QToolButton(self.content_widget)
+            button = qt.QToolButton(icons)
             button.setIcon(qt.QIcon(str(shape_definition(shape).icon_path)))
             button.setIconSize(qt.QSize(32, 32))
             button.setFixedHeight(36)
@@ -238,10 +281,62 @@ class ShapeIcons(CollapsibleGroup):
             button.setEnabled(False)
             button.setToolTip(shape)
             button.setAccessibleName(shape)
-            row, column = divmod(len(self.buttons), 8)
-            grid.addWidget(button, row, column)
             self._group.addButton(button, index)
             self.buttons[shape] = button
+        self._visible_shapes: tuple[ShapeName, ...] = ()
+        self.category_action.toggled.connect(self._update_layout)
+        self.categories.activated.connect(self._update_layout)
+        self._update_layout()
+
+    def create_context_menu(self) -> qt.QMenu:
+        """見出しとアイコン、余白から同じ表示形式を選択できるようにする。"""
+        menu = super().create_context_menu()
+        add_menu_section(menu, "表示形式")
+        add_action = cast(
+            Callable[[qt.QAction], None], getattr(menu, "addAction")
+        )
+        add_action(self.list_action)
+        add_action(self.category_action)
+        return menu
+
+    def contextMenuEvent(self, event: qt.QtGui.QContextMenuEvent) -> None:
+        """見出し以外では子から伝わった右クリック位置にメニューを開く。"""
+        menu = self.create_context_menu()
+        menu.setAttribute(qt.Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(event.globalPos())
+        event.accept()
+
+    def follow_shape(self, index: int) -> None:
+        """形状タイプの確定結果に合わせ、未選択や混在、本体なしでは維持する。"""
+        if index <= 0:
+            return
+        shape = _SHAPES[index]
+        assert shape is not None
+        self.categories.set_current_index(_CATEGORY_INDEX[shape])
+        self._update_layout()
+
+    def _update_layout(self) -> None:
+        """同じボタンを左詰めに並べ替え、選択表示と変更可否をそのまま使う。"""
+        grouped = self.category_action.isChecked()
+        names = (
+            _CATEGORIES[self.categories.current_index()].shape_names
+            if grouped
+            else editable_shape_names()
+        )
+        if names == self._visible_shapes:
+            return
+        self.categories.setVisible(grouped)
+        for name in self._visible_shapes:
+            button = self.buttons[name]
+            self._grid.removeWidget(button)
+            if name not in names:
+                button.hide()
+        for index, name in enumerate(names):
+            button = self.buttons[name]
+            row, column = divmod(index, _ICON_COLUMNS)
+            self._grid.addWidget(button, row, 2 * column)
+            button.show()
+        self._visible_shapes = names
 
     def sync(self, current: int, selectable: set[int]) -> None:
         """本体の照会や事前確認を繰り返さず、実際の選択と変更可否を示す。"""
