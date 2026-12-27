@@ -48,6 +48,8 @@ Maya上でのシェイプの追加・削除や親の変更に[形状表示が追
 一緒に更新してください。形状一覧とツリーの両方でこの32枚を使います。
 旧配置の `icons/Cube.png` などを直接参照していたスクリプトでは、
 [形状アイコンの取得API](#形状タイプとアイコン一覧)を使ってください。
+工程6-16-1-6で個別の `definition.py` を廃止しました。各形状の定義を直接importする場合は、
+[移行方法](#工程6-16-1-6-形状別の定義の統合)を参照してください。
 
 全形状の範囲取得には、工程6-6対応の `bdUtilNodes.mll` が必要です。
 Maya 2025／2026／2027のいずれでも、シーンを保存してMayaを終了し、
@@ -3534,22 +3536,21 @@ Editorに起動項目やデバッグメニューは追加しません。
 工程6-16-1-5までに、util側の32形状の定義、アイコン、撮影条件を形状ごとに整理しました。
 既存の撮影条件と配布PNGの内容を維持し、
 [Editorへの影響](testing.md#工程6-16-1-形状別ディレクトリへの移行の検証)を確認しました。
-[工程6-16-2の前](roadmap.md#bdctrlshpeditorの開発計画)に、初回読み込みを軽くするため
-[形状別の定義を統合](#形状別の定義を統合する計画)します。
+工程6-16-1-6で初回読み込みを軽くするために[形状別の定義を統合](#工程6-16-1-6-形状別の定義の統合)しました。
 開発用ウィンドウの実装は工程6-16-3から、構図の変更と配布画像の撮り直しは工程6-16-6で行います。
 
 工程6-16-1-1で、32形状の名前、リテラル型、通常版・変形版の定義と変形入力の制限を
-utilの `shapes/<形状>/definition.py` にまとめました。Editorは従来の公開APIから取得します。
-工程6-16-1-2で、配布PNGを各形状の `definition.py` と同じディレクトリに移しました。
+utilの `shapes/<形状>/` にまとめました。Editorは従来の公開APIから取得します。
+工程6-16-1-2で、配布PNGを各形状の定義と同じディレクトリに移しました。
 例えば `ctrl_shp.icons.CUBE` と `ctrl_shp.shape_definition("Cube").icon_path` は
 どちらも `shapes/cube/icon.png` の絶対パスを返します。画像の内容は従来のままです。
 工程6-16-1-3で、全32形状の撮影条件を各形状の `icon_capture_settings.json` に移しました。
 通常版と変形版は同じファイルを使います。
 
-| 工程6-16-1-5時点の配置（`bd_util/maya/ctrl_shp/` 基準） | Editor・開発用ウィンドウとの関係 |
+| 工程6-16-1-6時点の配置（`bd_util/maya/ctrl_shp/` 基準） | Editor・開発用ウィンドウとの関係 |
 | --- | --- |
 | `shapes/_shape_definition.py` | 通常版・変形版をまとめる共通クラス `ShapeDefinition` を置く |
-| `shapes/<形状>/` | `cube/`、`color_corner_cube/` など形状ごとに `__init__.py`、`definition.py`、`icon.png`、`icon_capture_settings.json` を置き、両版で共有する |
+| `shapes/<形状>/` | `cube/`、`color_corner_cube/` など形状ごとに定義の `__init__.py`、画像の `icon.png`、撮影条件の `icon_capture_settings.json` を置き、両版で共有する |
 | `names.py`、`definition.py`、`icons.py` | 形状側で定義した名前、固有の設定と画像パスを明示的に集約・公開する。カテゴリと表示順は共通側で管理する |
 | `icon_capture/` | 撮影条件の取得・検証、JSONの読み書き、正投影での撮影と透過画像・縮小見本の生成を受け持つ |
 
@@ -3561,19 +3562,17 @@ tools側にはディレクトリ名の変換規則や形状ごとの設定を持
 開発中にutilも再読み込みするときは、[登録済みコマンドの扱い](reloading.md#bdctrlshpeditorで形状を置換した後の再読み込み)
 に注意してください。
 
-##### 形状別の定義を統合する計画
+##### 工程6-16-1-6 形状別の定義の統合
 
-工程6-16-1-6では、util側で全32形状の `shapes/<形状>/definition.py` を
-同じディレクトリの `__init__.py` に完全統合します（A案）。旧ファイルは廃止し、
-各形状には `__init__.py`、`icon.png`、`icon_capture_settings.json` の3ファイルを残します。
+util側で全32形状の `Name`、`NAME`、`DEFINITION` を各形状の `__init__.py` に移し、
+`shapes/<形状>/definition.py` を廃止しました（A案）。旧パスからの再公開は行いません。
 共通の `ctrl_shp/definition.py` は引き続き形状の登録、カテゴリと表示順を管理します。
 
-Editorと撮影用ウィンドウは `ctrl_shp.names.CUBE`、`ctrl_shp.ShapeName`、
-`ctrl_shp.icons.CUBE`、`ctrl_shp.shape_definition(name)` を引き続き使えます。
-個別定義を直接参照する外部スクリプトは、統合後にimport元を変更します。
-Cubeの場合は `bd_util.maya.ctrl_shp.shapes.cube.definition` から
-`bd_util.maya.ctrl_shp.shapes.cube` に変わります。
-既存のシーン、個人設定、アイコンと撮影条件はそのまま使えます。
+個別定義を直接参照する外部スクリプトは、import元の末尾の `.definition` を外してください。
+例えばCubeの場合は `from bd_util.maya.ctrl_shp.shapes.cube import DEFINITION` と書きます。
+Editorと同様に `ctrl_shp.names.CUBE`、`ctrl_shp.ShapeName`、`ctrl_shp.icons.CUBE`、
+`ctrl_shp.shape_definition(name)` を使う場合、コードの変更は不要です。
+既存のシーン、個人設定、アイコンと撮影条件の移行も不要です。
 
 初回読み込みの短縮と、形状追加時の手順を簡単に保つことを両立するため、A案を選びました。
 全形状の定義を開発時に1ファイルへ自動集約するB案は、形状が増え、初回読み込みが
