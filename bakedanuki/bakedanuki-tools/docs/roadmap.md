@@ -675,7 +675,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
     - [x] **6-16-1-5**　全32形状の生成結果・互換性・性能の確認。移行前後の撮影結果、Editorの表示、型補完、初回読み込みと再利用を照合した。
     - [x] **6-16-1-6（util）**　[形状別の定義を `__init__.py` に統合](bd_ctrl_shp_editor.md#工程6-16-1-6-形状別の定義の統合)し、各形状の `definition.py` を廃止した。共通の `ctrl_shp/definition.py` は維持した。
     - [x] **6-16-1-7（tools・util）**　[全32形状の互換性・型補完・再読み込み・性能を総合確認](testing.md#工程6-16-1-7-全32形状の互換性と性能の再確認)した。通常版・変形版の64型と生成画像を照合し、初回読み込み、Editorの表示、最初の変形版作成を分けて比較した。
-  - [ ] **6-16-2（util）**　Mayaビューポートの埋め込み用共通UI部品。`ModelEditorWidget` にカメラ、表示対象、表示設定、画像取得と破棄処理をまとめる。
+  - [x] **6-16-2（util）**　[埋め込みビュー](bd_ctrl_shp_editor.md#工程6-16-2-埋め込みビュー)の共通部品 `ModelEditorWidget` にカメラ、表示対象、表示設定、画像取得と破棄処理をまとめた。
   - [ ] **6-16-3（tools・util）**　開発メニューとbdCtrlShpIconEditorの起動・対象指定。
     - [ ] **6-16-3-1（util）**　[開発メニューの共通化](bd_ctrl_shp_editor.md#開発メニューと起動方法)。アクションがあるツールだけでCtrl＋Alt＋Shift＋右クリックに対応し、表示設定をMayaの年版ごとに共有する。
     - [ ] **6-16-3-2（tools）**　bdCtrlShpIconEditorの起動。bdCtrlShpEditorの「開発」メニューとスクリプトから同じウィンドウを開き、調整用ビューを組み込む。
