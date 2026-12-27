@@ -17,7 +17,7 @@ from bd_tools.bd_ctrl_shp_editor import (
     SearchTarget,
 )
 from bd_util.maya import ctrl_shp
-from bd_util.maya.ui import MayaAttributeRow
+from bd_util.maya.ui import MayaAttributeRow, ToolMenuBar
 from bd_util.ui import (
     AttributeRowSelection,
     CollapsibleGroup,
@@ -313,6 +313,7 @@ assert_type(editor.empty_groups(), tuple[Group, ...])
 assert_type(editor.remove_empty_groups(), None)
 
 window = bd_ctrl_shp_editor.show()
+assert_type(window.menu_bar, ToolMenuBar)
 assert_type(window, CtrlShpEditorWindow)
 assert_type(window.wheel_menu, UnfocusedWheelMenu)
 assert_type(window.filter_group, GroupBox)

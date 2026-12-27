@@ -1,5 +1,5 @@
 # coding: utf-8
-"""bd_toolsが開発reload時に再表示するdockable toolの識別情報。"""
+"""bd_toolsが開発reload時に再表示するツールの識別情報。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,12 @@ CTRL_SHP_EDITOR_REOPEN: tuple[str, str, str, str] = (
     "show",
 )
 CTRL_SHP_EDITOR_CONTROL_ID = "bdCtrlShpEditorWindow"
+CTRL_SHP_ICON_EDITOR_REOPEN: tuple[str, str, str, str] = (
+    "bd_tools",
+    "bd_ctrl_shp_icon_editor",
+    "bd_tools.bd_ctrl_shp_icon_editor.ui",
+    "show",
+)
 
 # MayaがuiScriptをまだ実行していないdockも、control名から調べられるようにする
 KNOWN_DOCK_TOOLS: tuple[tuple[tuple[str, str, str, str], str], ...] = (

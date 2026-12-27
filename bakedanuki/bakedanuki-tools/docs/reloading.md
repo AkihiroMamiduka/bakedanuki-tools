@@ -143,8 +143,13 @@ reloadする必要が生じたら、Mayaを再起動します。
 [子維持ツール](../python/bd_tools/bd_child_compensated_set/ui.py)、
 [姿勢維持ツール](../python/bd_tools/bd_rotation_preserving_pose/ui.py)、
 [bdCtrlShpEditor](../python/bd_tools/bd_ctrl_shp_editor/ui.py)、
-dockの識別情報は[reopen_targets.py](../python/bd_tools/_dev/reopen_targets.py)を
+[bdCtrlShpIconEditor](../python/bd_tools/bd_ctrl_shp_icon_editor/ui.py)、
+再表示対象の識別情報は[reopen_targets.py](../python/bd_tools/_dev/reopen_targets.py)を
 参照してください。
+
+bdCtrlShpIconEditorは独立した通常ウィンドウです。開いていたときだけ専用パネルを解放して
+新しいモジュールの `show()` で開き直します。閉じた直後に開き直したときは、
+古いウィンドウの遅延破棄で新しい再表示登録を解除しないよう、登録ごとにトークンを分けています。
 
 ## Development Guidance
 

@@ -511,6 +511,10 @@
 
 ### Added
 
+- `bdCtrlShpEditor` の[開発メニュー](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#開発メニューと起動方法)と
+  `bd_ctrl_shp_icon_editor.show()` から、標準の `persp` で構図を調整する
+  `bdCtrlShpIconEditor` を開けるようにしました。工程6-16-3-1対応の `bakedanuki-util` が必要です。
+  既存のシーンや設定の移行は不要です。
 - `bdCtrlShpEditor` の[Python API](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#工程5-5-editorから変形を操作する)に
   `capture_settings()`、`preview_deformable()`、`set_deformable()`、`deform_inputs()` を追加しました。
   `preview_shape()` と `set_shape()` でも `deformable` を明示できます。省略時の挙動は従来どおりです。

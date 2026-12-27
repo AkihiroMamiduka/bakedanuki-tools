@@ -20,6 +20,7 @@ from bd_util.maya.ui import (
     MayaFloatPlugsBinding,
     MayaIntPlugsBinding,
     MayaUiStateTracker,
+    ToolMenuBar,
     add_selection_highlighting_menu,
     create_ui_state_manager,
     create_unfocused_wheel_settings,
@@ -166,6 +167,16 @@ class _ValueDragEdit:
             self.edit.preview_steps(value, increments=self.increments)
 
 
+def _show_icon_editor() -> None:
+    """開発メニューから起動するときにだけアイコン撮影ツールを読み込む。"""
+    from .. import bd_ctrl_shp_icon_editor
+
+    try:
+        bd_ctrl_shp_icon_editor.show()
+    except (RuntimeError, ValueError) as error:
+        om.MGlobal.displayWarning(f"[bdCtrlShpIconEditor] {error}")
+
+
 class CtrlShpEditorWindow(MayaDockableWindow):
     """現在のリグのコントローラーを登録・選択し、形状を変更する。"""
 
@@ -185,8 +196,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._reopen_token = object()
 
         # リグをまたいで使う操作設定はウィンドウ上部にまとめる
-        self.menu_bar = qt.QMenuBar(self)
-        self.menu_bar.setNativeMenuBar(False)
+        self.menu_bar = ToolMenuBar(self)
         self.settings_menu = qt.QMenu("設定", self.menu_bar)
         self.menu_bar.addMenu(self.settings_menu)
         self.wheel_menu = UnfocusedWheelMenu(
@@ -194,6 +204,10 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             create_unfocused_wheel_settings(
                 PREFERENCES_SETTINGS_PATH, parent=self
             ),
+        )
+
+        self.menu_bar.add_development_action(
+            "bdCtrlShpIconEditor", _show_icon_editor
         )
 
         # リグの切替はフィルターの外に置き、単行の入力欄は共通の高さに揃える

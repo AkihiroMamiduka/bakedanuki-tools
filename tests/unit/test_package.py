@@ -36,7 +36,11 @@ def test_package_import_keeps_ui_dependencies_unloaded() -> None:
     script = """
 import sys
 import bd_tools
+from bd_tools import bd_ctrl_shp_icon_editor
 
+assert "show" in dir(bd_ctrl_shp_icon_editor)
+assert "bd_tools.bd_ctrl_shp_icon_editor.ui" not in sys.modules
+assert "bd_tools.bd_ctrl_shp_icon_editor.window" not in sys.modules
 assert not any(
     name == prefix or name.startswith(prefix + ".")
     for name in sys.modules

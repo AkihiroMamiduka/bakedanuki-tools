@@ -678,7 +678,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **6-16-2（util）**　[埋め込みビュー](bd_ctrl_shp_editor.md#工程6-16-2-埋め込みビュー)の共通部品 `ModelEditorWidget` にカメラ、表示対象、表示設定、画像取得と破棄処理をまとめた。
   - [ ] **6-16-3（tools・util）**　開発メニューとbdCtrlShpIconEditorの起動・対象指定。
     - [x] **6-16-3-1（util）**　[共通の開発メニュー](bd_ctrl_shp_editor.md#開発メニューと起動方法)を `ToolMenuBar` に実装した。開発用アクションがあるツールだけでCtrl＋Alt＋Shift＋右クリックに対応し、表示設定をMayaの年版ごとに共有する。
-    - [ ] **6-16-3-2（tools）**　bdCtrlShpIconEditorの起動。bdCtrlShpEditorの「開発」メニューとスクリプトから同じウィンドウを開き、調整用ビューを組み込む。
+    - [x] **6-16-3-2（tools）**　bdCtrlShpEditorの「開発」メニューとスクリプトから、標準の `persp` を使う同じ[調整用ウィンドウ](bd_ctrl_shp_editor.md#開発メニューと起動方法)を開けるようにした。
     - [ ] **6-16-3-3（tools・util）**　NodePickerによる撮影対象の指定。本体または親から設定の取得元を決め、Galleryとフォーカスを除く。
   - [ ] **6-16-4（tools・util）**　カメラ情報の取得と完成見本の比較。対象基準の撮影方向を求め、現在のアイコンと調整中の見本を16・32・64pxで並べる。
   - [ ] **6-16-5（tools・util）**　撮影情報の共有と[ファイルの更新](bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)。
