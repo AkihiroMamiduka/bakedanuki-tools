@@ -3549,7 +3549,7 @@ utilの `shapes/<形状>/definition.py` にまとめました。Editorは従来�
 | `shapes/_shape_definition.py` | 通常版・変形版をまとめる共通クラス `ShapeDefinition` を置く |
 | `shapes/<形状>/` | `cube/`、`color_corner_cube/` など形状ごとに `__init__.py`、`definition.py`、`icon.png`、`icon_capture_settings.json` を置き、両版で共有する |
 | `names.py`、`definition.py`、`icons.py` | 形状側で定義した名前、固有の設定と画像パスを明示的に集約・公開する。カテゴリと表示順は共通側で管理する |
-| `icon_capture/` | 撮影条件の取得・検証とJSONの読み書きを共通化した。正投影での撮影・画像加工は工程6-16-1-4で共通化する |
+| `icon_capture/` | 撮影条件の取得・検証、JSONの読み書き、正投影での撮影と透過画像・縮小見本の生成を受け持つ |
 
 Editorは引き続き `ctrl_shp.names.CUBE`、`ctrl_shp.icons.CUBE`、
 `ctrl_shp.shape_definition(name).icon_path` などの公開APIを使います。
@@ -3575,6 +3575,18 @@ assert restored == settings
 ```
 
 この操作で配布ファイルやシーンは変更されません。クリップボードを操作するUIは工程6-16-5で追加します。
+
+##### 撮影と完成見本の共通処理
+
+工程6-16-1-4で、配布用の生成スクリプトと開発用ウィンドウから同じ撮影処理を呼べるようにしました。
+`ctrl_shp.icon_capture.session(panel)` に、他の物体が映らない撮影専用のモデルパネルを渡します。
+ブロック内で `capture(settings)` を呼ぶと、通常版の一時ノードから64pxの透過画像が得られます。
+`ctrl_shp.icon_capture.preview_image(image, 32)` と `preview_image(image, 16)` で
+同じ画像から一覧とツリーの見本を作れます。見本ごとの再撮影やファイル保存は不要です。
+
+撮影ブロックでは一時的にUndoの記録が止まるため、画像を取得したらすぐに抜けます。
+標準の `persp` は構図の調整に使い、撮影用カメラと表示設定を通常のビューに適用しません。
+専用ビューの組み込みは工程6-16-2、見本を並べるUIは工程6-16-4で扱います。
 
 #### 撮影条件の取得元
 
