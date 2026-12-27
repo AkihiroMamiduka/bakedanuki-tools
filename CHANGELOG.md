@@ -9,6 +9,9 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の形状タイプ、形状一覧、各タブ、コントローラーリストから
+  [選択項目のハイライト](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#4-12-5-1-ビューポートの選択項目のハイライト切替)を
+  右クリックで切り替えられるようにしました。シーンや設定の移行は不要です。
 - `bdCtrlShpEditor` の「形状一覧」を右クリックし、[一覧表示とカテゴリ表示](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状一覧の表示形式と同期)を
   切り替えられるようにしました。カテゴリ表示では8つのカテゴリから選んだ形状を1行に並べます。
   初回は一覧表示で、次回からは前回の表示形式を使います。

@@ -13,6 +13,7 @@ from bd_util.maya.attr.connection import candidate_name
 from bd_util.maya.ui import (
     AttributePicker,
     NodePicker,
+    add_selection_highlighting_menu,
     maya_standard_control_height,
 )
 from bd_util.ui import StatusIndicator, qt
@@ -51,6 +52,9 @@ class DeformRow(qt.QWidget):
         self.can_restore = False
         self.node_picker = NodePicker(self, allow_pick_next=True)
         self.attribute_picker = AttributePicker(self)
+        self.attribute_picker.combo_box.setContextMenuPolicy(
+            qt.Qt.ContextMenuPolicy.NoContextMenu
+        )
         self.indicator = StatusIndicator(self, color=_DISCONNECTED)
         self.button = qt.QPushButton("接続", self)
         self.button.setFixedHeight(maya_standard_control_height(self.button))
@@ -88,17 +92,22 @@ class DeformRow(qt.QWidget):
         layout.addLayout(status)
         self.node_picker.committed.connect(self._commit_node)
         self.attribute_picker.committed.connect(self._commit_attribute)
-        if component:
-            line = self.node_picker.line_edit
-            line.setContextMenuPolicy(
-                qt.Qt.ContextMenuPolicy.CustomContextMenu
-            )
-            line.customContextMenuRequested.connect(self._node_menu)
+        line = self.node_picker.line_edit
+        line.setContextMenuPolicy(qt.Qt.ContextMenuPolicy.CustomContextMenu)
+        line.customContextMenuRequested.connect(self._node_menu)
 
     def _node_menu(self, point: qt.QPoint) -> None:
-        """通常のテキスト操作を残し、このノードを他成分へ渡す操作を追加する。"""
+        """文字編集と成分別のコピー操作を残して、末尾にビューの設定を加える。"""
         line = self.node_picker.line_edit
         menu = line.createStandardContextMenu()
+        if self.component:
+            self._add_copy_actions(menu)
+        add_selection_highlighting_menu(menu)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(line.mapToGlobal(point))
+
+    def _add_copy_actions(self, menu: qt.QMenu) -> None:
+        """成分別のときだけ、このノードを他成分へ渡す操作を加える。"""
         menu.addSeparator()
         for all_components, text in (
             (False, "未指定の成分にもこのノードを指定"),
@@ -108,8 +117,6 @@ class DeformRow(qt.QWidget):
             action.setEnabled(self.node_picker.node is not None)
             action.triggered.connect(self._copy_action(all_components))
             menu.addActions([action])
-        menu.aboutToHide.connect(menu.deleteLater)
-        menu.popup(line.mapToGlobal(point))
 
     def _copy_action(self, all_components: bool) -> Callable[[], None]:
         """選んだ方の範囲を固定してメニューから通知する。"""

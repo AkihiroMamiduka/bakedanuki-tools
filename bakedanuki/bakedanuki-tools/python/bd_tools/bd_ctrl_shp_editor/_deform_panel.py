@@ -37,6 +37,7 @@ class _Choice(qt.QComboBox):
         """末尾に混在用の項目を追加せず、実際に選べる値だけを並べる。"""
         super().__init__(parent)
         self.setAccessibleName(name)
+        self.setContextMenuPolicy(qt.Qt.ContextMenuPolicy.NoContextMenu)
         self.setPlaceholderText("混在")
         for text in labels:
             self.addItem(text)

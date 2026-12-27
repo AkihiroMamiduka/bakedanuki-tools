@@ -338,6 +338,27 @@ def test_next_selection_only_picks_source(window: CtrlShpEditorWindow) -> None:
     assert window.selected_controllers() == ("hand",)
 
 
+def test_highlight_menu_preserves_node_text_actions(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """一括のノード名欄では標準の文字編集に続けてビューの設定だけを加える。"""
+    _node(window, _MATRIX, "driver")
+    line = window.deform_panel.rows[_MATRIX].node_picker.line_edit
+    line.selectAll()
+    standard = line.createStandardContextMenu()
+    labels = [action.text() for action in standard.actions()]
+    standard.deleteLater()
+    line.customContextMenuRequested.emit(line.rect().center())
+    _events()
+    menu = qt.QApplication.activePopupWidget()
+    assert isinstance(menu, qt.QMenu)
+    assert [action.text() for action in menu.actions()[:-3]] == labels
+    assert menu.actions()[-3].text() == "選択項目のハイライト"
+    menu.close()
+    _events()
+    assert not qt.isValid(menu)
+
+
 def test_component_menu_and_undo(window: CtrlShpEditorWindow) -> None:
     """指定済みの成分を守るコピーと、既存属性で再接続するコピーを区別する。"""
     panel = window.deform_panel
@@ -355,7 +376,8 @@ def test_component_menu_and_undo(window: CtrlShpEditorWindow) -> None:
     menu = qt.QApplication.activePopupWidget()
     assert isinstance(menu, qt.QMenu)
     actions = {action.text(): action for action in menu.actions()}
-    assert "全ての成分にこのノードを指定" in actions
+    assert menu.actions()[-4].text() == "全ての成分にこのノードを指定"
+    assert menu.actions()[-3].text() == "選択項目のハイライト"
     actions["未指定の成分にもこのノードを指定"].trigger()
     menu.close()
     _events()

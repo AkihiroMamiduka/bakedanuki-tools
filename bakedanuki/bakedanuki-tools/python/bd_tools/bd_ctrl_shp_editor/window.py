@@ -20,6 +20,7 @@ from bd_util.maya.ui import (
     MayaFloatPlugsBinding,
     MayaIntPlugsBinding,
     MayaUiStateTracker,
+    add_selection_highlighting_menu,
     create_ui_state_manager,
     create_unfocused_wheel_settings,
     maya_standard_control_height,
@@ -348,6 +349,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             drag.finished.connect(partial(self._end_value_drag, panel, True))
             drag.cancelled.connect(partial(self._end_value_drag, panel, False))
         self.tabs.currentChanged.connect(self._sync_shape)
+        # 独自のメニューを持たない操作欄と余白の右クリックだけを受け取る
+        self.tabs.setContextMenuPolicy(
+            qt.Qt.ContextMenuPolicy.CustomContextMenu
+        )
+        self.tabs.customContextMenuRequested.connect(self._show_view_menu)
         self.shape_combo.activated.connect(self._apply_shape)
         self.shape_combo.choices_synced.connect(self.shape_icons.sync)
         self.shape_icons.activated.connect(self._apply_shape)
@@ -1383,8 +1389,15 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 return tree.collapseAll if tree.has_groups() else None
         return None
 
+    def _show_view_menu(self, position: qt.QPoint) -> None:
+        """タブの選択や入力値に触れず、表示中のビューの設定を開く。"""
+        menu = qt.QMenu(self.tabs)
+        add_selection_highlighting_menu(menu)
+        menu.setAttribute(qt.Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(self.tabs.mapToGlobal(position))
+
     def context_menu(self) -> qt.QMenu:
-        """ツリーと同じ実行条件で項目を並べ、右端に操作キーを表示する。"""
+        """ツリーの操作とショートカットを並べ、末尾にビューの設定を加える。"""
         tree = self.controller_tree
         menu = qt.QMenu(tree)
         add_action = cast(
@@ -1411,6 +1424,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             action.setEnabled(callback is not None)
             if callback is not None:
                 action.triggered.connect(callback)
+        add_selection_highlighting_menu(menu)
         return menu
 
     def _show_context_menu(self, position: qt.QPoint) -> None:

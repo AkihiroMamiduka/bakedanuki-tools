@@ -6132,6 +6132,8 @@ def _open_highlight_menu(widget: qt.QWidget) -> qt.QMenu:
 
 def _assert_highlight_section(menu: qt.QMenu) -> None:
     """最後のセクションがビューの個別切り替えと一括指定を持つことを調べる。"""
+    labels = [item.text() for item in menu.actions()]
+    assert labels.count("選択項目のハイライト") == 1
     section, active, views = menu.actions()[-3:]
     assert section.text() == "選択項目のハイライト"
     assert active.text().startswith("アクティブビュー")
@@ -6142,24 +6144,31 @@ def _assert_highlight_section(menu: qt.QMenu) -> None:
     assert [item.text() for item in submenu.actions()] == ["ON", "OFF"]
 
 
-def test_color_highlight_menu_on_rows_and_header(
+def test_highlight_menu_on_rows_and_header(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """カラータブだけで、属性行とグループ見出しの既存操作の後に追加する。"""
+    """形状、描画、カラー、フォーカスで属性行と見出しの末尾に追加する。"""
     _select_cubes(window)
-    for panel, name, group in (
-        (window.shape_attributes, "offset1P", "Axis"),
-        (window.draw_attributes, "drawWidth", "Draw"),
+    window.editor.set_focus("arm", "hand", enabled=True)
+    for index, panel, name, group in (
+        (0, window.shape_attributes, "offset1P", "Axis"),
+        (1, window.draw_attributes, "drawWidth", "Draw"),
+        (4, window.focus_tab.attributes, "offset1P", "Offset"),
     ):
-        if panel is window.draw_attributes:
-            _show_draw_tab(window)
-        for menu in (
-            panel.create_row_menu(name),
-            panel.groups[group].create_context_menu(),
-        ):
-            assert "選択項目のハイライト" not in [
-                item.text() for item in menu.actions()
-            ]
+        window.tabs.setCurrentIndex(index)
+        _events()
+        menu = _open_highlight_menu(panel.rows[name].name_label)
+        assert menu.actions()[-4].text() == "Step設定"
+        _assert_highlight_section(menu)
+        menu.close()
+        _events()
+        menu = panel.groups[group].create_context_menu()
+        assert menu.actions()[-4].text() == "初期値に戻す"
+        _assert_highlight_section(menu)
+        menu.deleteLater()
+    menu = window.focus_tab.deform_group.create_context_menu()
+    _assert_highlight_section(menu)
+    menu.deleteLater()
 
     _show_color_tab(window)
     panel = window.color_attributes
@@ -6180,6 +6189,50 @@ def test_color_highlight_menu_on_rows_and_header(
     menu = header.create_context_menu()
     assert menu.actions()[-4].text() == "初期値に戻す"
     _assert_highlight_section(menu)
+
+
+def test_highlight_menu_on_shape_type_tabs_and_tree(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """各タブの余白と形状タイプ、ツリーから形状や選択を変更せずに開く。"""
+    tree = window.controller_tree
+    menu = _open_highlight_menu(tree.viewport())
+    assert menu.actions()[-4].text() == "全て折りたたむ"
+    _assert_highlight_section(menu)
+    menu.close()
+    _events()
+
+    _select_cubes(window)
+    window.editor.set_deformable("arm", "hand", deformable=True)
+    _events()
+    before = window.editor.capture_settings("arm", "hand")
+    cmds.flushUndo()
+    for index in range(window.tabs.count()):
+        window.tabs.setCurrentIndex(index)
+        _events()
+        widgets = [window.tabs.currentWidget()]
+        if index == 0:
+            widgets.append(window.shape_combo)
+            widgets.append(window.shape_attributes.viewport())
+        if index == 3:
+            panel = window.deform_panel
+            widgets.append(window.deformable_check)
+            widgets.append(panel.type_combo)
+            widgets.append(
+                panel.rows["deformMatrix"].attribute_picker.combo_box
+            )
+        for widget in widgets:
+            menu = _open_highlight_menu(widget)
+            assert len(menu.actions()) == 3
+            _assert_highlight_section(menu)
+            menu.close()
+            _events()
+            assert not qt.isValid(menu)
+        assert window.tabs.currentIndex() == index
+
+    _assert_synced(window, "arm", "hand")
+    assert window.editor.capture_settings("arm", "hand") == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 @pytest.mark.parametrize("rgb", [False, True])
@@ -8584,6 +8637,8 @@ def test_tree_menu_actions(window: CtrlShpEditorWindow) -> None:
         _SELECT_ALL,
         "展開/全て展開",
         "展開/全て折りたたむ",
+        "選択項目のハイライト/アクティブビュー",
+        "選択項目のハイライト/全てのビュー",
     ]
     enabled = [name for name, action in actions.items() if action.isEnabled()]
     assert enabled == ["グループ/作成"]
@@ -8615,6 +8670,8 @@ def test_tree_menu_actions(window: CtrlShpEditorWindow) -> None:
         _SELECT_ALL: "Ctrl+A",
         "展開/全て展開": "Ctrl+E",
         "展開/全て折りたたむ": "Ctrl+Shift+E",
+        "選択項目のハイライト/アクティブビュー": "",
+        "選択項目のハイライト/全てのビュー": "",
     }
     for action in actions.values():
         if not action.shortcut().isEmpty():

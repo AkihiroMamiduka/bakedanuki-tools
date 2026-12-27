@@ -175,9 +175,10 @@ class ShapeGroup(CollapsibleGroup):
         return [box for box in super()._siblings() if not box.isHidden()]
 
     def create_context_menu(self) -> qt.QMenu:
-        """親クラスの展開メニューを残し、末尾に各グループの項目を追加する。"""
+        """展開とグループ固有の操作に続けてビューの設定を加える。"""
         menu = super().create_context_menu()
         self._extend_menu(menu)
+        add_selection_highlighting_menu(menu)
         return menu
 
 
@@ -1010,7 +1011,7 @@ class ShapeAttributes(qt.QScrollArea):
         cast(Callable[[qt.QAction], None], getattr(menu, "addAction"))(action)
 
     def _extend_group_menu(self, group: str, menu: qt.QMenu) -> None:
-        """グループ全体の初期化と、カラータブでのハイライト操作を追加する。"""
+        """グループの属性全体を初期値に戻す操作を追加する。"""
         self._close_menu()
         self._menu = menu
         # 代表の属性名は表示更新に使い、初期化する属性は本体ごとに解決する
@@ -1025,11 +1026,9 @@ class ShapeAttributes(qt.QScrollArea):
             "初期値に戻す",
             partial(self.edit_requested.emit, names, GroupReset(group)),
         )
-        if self._category == "color":
-            add_selection_highlighting_menu(menu)
 
     def create_row_menu(self, name: str) -> qt.QMenu:
-        """右クリックした行を含む選択に対する属性操作とStep設定を作る。"""
+        """右クリックした行を含む選択の操作とStep設定、ビューの設定を作る。"""
         self._close_menu()
         self.selection.select_for_menu(name)
         menu = qt.QMenu(self)
@@ -1075,8 +1074,7 @@ class ShapeAttributes(qt.QScrollArea):
             self.step_profile.clear,
             enabled=bool(saved),
         )
-        if self._category == "color":
-            add_selection_highlighting_menu(menu)
+        add_selection_highlighting_menu(menu)
         return menu
 
     def _show_color_menu(self, position: qt.QPoint) -> None:

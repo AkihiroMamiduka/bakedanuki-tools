@@ -16,7 +16,10 @@ from bd_util.maya.ctrl_shp import (
     shape_categories,
     shape_definition,
 )
-from bd_util.maya.ui import maya_standard_control_height
+from bd_util.maya.ui import (
+    add_selection_highlighting_menu,
+    maya_standard_control_height,
+)
 from bd_util.ui import (
     CollapsibleGroup,
     SearchableComboBox,
@@ -106,6 +109,8 @@ class ShapeComboBox(SearchableComboBox):
         """選択可能な形状だけを登録し、未選択の状態で開始する。"""
         super().__init__(parent)
         self.setAccessibleName("形状タイプ")
+        # 閉じた選択欄の右クリックはタブの共通メニューに渡す
+        self.setContextMenuPolicy(qt.Qt.ContextMenuPolicy.NoContextMenu)
         for shape in _SHAPES:
             self.addItem(str(shape))
         self.set_wheel_editing_without_focus(False)
@@ -289,7 +294,7 @@ class ShapeIcons(CollapsibleGroup):
         self._update_layout()
 
     def create_context_menu(self) -> qt.QMenu:
-        """見出しとアイコン、余白から同じ表示形式を選択できるようにする。"""
+        """見出し、アイコン、余白に共通の表示形式とビューの操作を加える。"""
         menu = super().create_context_menu()
         add_menu_section(menu, "表示形式")
         add_action = cast(
@@ -297,6 +302,7 @@ class ShapeIcons(CollapsibleGroup):
         )
         add_action(self.list_action)
         add_action(self.category_action)
+        add_selection_highlighting_menu(menu)
         return menu
 
     def contextMenuEvent(self, event: qt.QtGui.QContextMenuEvent) -> None:

@@ -300,7 +300,7 @@ def test_categories_follow_shape_and_targets_but_keep_manual_browsing(
 def test_shape_display_menu_and_preference(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """見出し、アイコン、余白で表示を切り替え、開閉状態とは別に復元する。"""
+    """見出し、アイコン、余白、カテゴリで表示を切り替え、再起動後も復元する。"""
     cmds.select("arm", replace=True)
     _check(window, "None")
     group = window.shape_icons
@@ -314,6 +314,8 @@ def test_shape_display_menu_and_preference(
         (header, group.category_action),
         (group.buttons["Line"], group.list_action),
         (group.content_widget, group.category_action),
+        (group.categories.button(1), group.list_action),
+        (header, group.category_action),
     ):
         point = qt.QPoint(1, 1)
         event = qt.QtGui.QContextMenuEvent(
@@ -325,10 +327,13 @@ def test_shape_display_menu_and_preference(
         _events()
         menu = qt.QApplication.activePopupWidget()
         assert isinstance(menu, qt.QMenu)
-        assert [a.text() for a in menu.actions()[-3:]] == [
+        assert [a.text() for a in menu.actions()[-6:]] == [
             "表示形式",
             "一覧表示",
             "カテゴリ表示",
+            "選択項目のハイライト",
+            "アクティブビュー",
+            "全てのビュー",
         ]
         assert action in menu.actions() and not action.isChecked()
         action.trigger()
