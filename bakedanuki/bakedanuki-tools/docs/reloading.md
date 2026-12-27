@@ -27,6 +27,19 @@ Windowの破棄から再表示までまとめて実行します。
 bd_tools.reload_package(clear_pycache=True)
 ```
 
+### bdCtrlShpEditorで形状を置換した後の再読み込み
+
+`bd_tools.reload_package(reload_util=True)` でPython側を更新しても、
+Mayaに登録済みの `bdUtilCommands` は自動で再登録されません。
+古いコマンドを残したまま再び置換すると、旧版のクラスと再読み込み後のクラスが混在し、
+「置換元がシェイプではありません。」や `Unsupported node type` が出ることがあります。
+toolsだけを変更した場合は `bd_tools.reload_package()` を使います。
+
+utilも更新する場合、作業中のシーンは保存し、Mayaを再起動すると確実です。
+開発用の使い捨てシーンでは、utilの `docs/maya/mpx_command.md` にある
+「開発中のplug-in再読み込み」に従い、先にコマンドプラグインを解除する方法もあります。
+この手順ではUndo履歴が消えます。Editorが自動で履歴を消すことはありません。
+
 ## ヘルプ対応表の再読み込み
 
 `bd_tools.help`は初回読込時に同梱`pages.json`を検証し、読み取り専用の`PAGES`へ
