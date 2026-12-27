@@ -1140,7 +1140,8 @@ utilの形状定義を一覧・カテゴリ・ツリーで共有します。
   Editorがutilの配布画像を16pxに縮小して使い回します。形状アイコンと色見本を
   名前と同じ列の `DecorationRole` にまとめ、版を含む形状名をツールチップに移しました。
   形状名の長さに応じた列幅の再計算は不要です。
-- ColorCornerCubeの区切りと描画はutilの通常版・変形版のノード側で変更します。
+- ColorCornerCubeの両版で、utilがChannel Boxの区切りと`ctrl_shp.attribute_groups()`の順序を揃えます。
+  Editorは共通の属性定義から[Corner](bd_ctrl_shp_editor.md#colorcornercubeの通常版と変形版)の表示と初期化対象を決めます。
 
 [アイコン撮影](bd_ctrl_shp_editor.md#工程6-16-アイコン撮影環境の整備)では、
 `bd_util.maya.ui` の `ModelEditorWidget` が埋め込みビューの生成、表示設定、画像取得と破棄を担当します。

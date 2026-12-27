@@ -93,6 +93,7 @@ def test_all_shape_layouts_and_bindings(window: CtrlShpEditorWindow) -> None:
         )
         _events()
         assert tuple(panel.groups) == tuple(g.name for g in groups)
+        assert ("Corner" in panel.groups) == (shape == "ColorCornerCube")
         assert tuple(panel.rows) == tuple(
             a.name for g in groups for a in g.attributes
         ), shape
@@ -120,6 +121,84 @@ def test_all_shape_layouts_and_bindings(window: CtrlShpEditorWindow) -> None:
                 cmds.getAttr(name + "BDMainShape.rootSize")
                 == size.spin_box.value()
             )
+
+
+def test_corner_width_layout_and_memory(window: CtrlShpEditorWindow) -> None:
+    """両版の幅と、Corner固有の開閉状態・Stepを別の形状を経て復元する。"""
+    panel = window.shape_attributes
+    _choose(window, "ColorCornerCube")
+    corner = panel.groups["Corner"]
+    assert tuple(panel.groups)[:5] == (
+        "Axis",
+        "Offset",
+        "Scale",
+        "Corner",
+        "Fin",
+    )
+    assert panel.groups["Scale"].y() < corner.y() < panel.groups["Fin"].y()
+    row = panel.rows["cornerWidth"]
+    layout = corner.content_widget.layout()
+    assert isinstance(layout, qt.QVBoxLayout)
+    assert layout.count() == 1 and layout.indexOf(row) == 0
+    width = row.editor
+    assert isinstance(width, FloatValueStepSpinBox)
+    width.step_spin_box.setValue(0.025)
+    width.spin_box.setValue(0.375)
+    window.editor.set_values("arm", values={"cornerWidth": 0.125})
+    _events()
+
+    # 非表示の区画を一括展開の対象から外し、復帰するまで監視を再開しない
+    corner.set_expanded(False)
+    _choose(window, "ColorCube")
+    assert "Corner" not in panel.groups and corner.isHidden()
+    assert "cornerWidth" not in panel.rows and row.binding.is_disposed
+    panel.groups["Axis"].expand_all()
+    _choose(window, "ColorCornerCube")
+    assert not corner.is_expanded() and corner.isVisible()
+    assert row.binding.is_disposed
+    corner.set_expanded(True)
+    _events()
+    assert panel.rows["cornerWidth"].editor is width
+    assert width.spin_box.value() == 0.375
+    assert width.step_spin_box.value() == 0.025
+    assert cmds.getAttr("armBDMainShape.cornerWidth") == 0.125
+    assert cmds.getAttr("handBDMainShape.cornerWidth") == 0.375
+
+
+def test_corner_width_group_reset(window: CtrlShpEditorWindow) -> None:
+    """AxisとCornerを別々に初期化し、通常版・変形版とも同じ履歴で戻す。"""
+    _choose(window, "ColorCornerCube")
+    window.editor.set_values(
+        "arm", "hand", values={"axisSwap": True, "cornerWidth": 0.375}
+    )
+    _events()
+    groups = window.shape_attributes.groups
+
+    def reset(group: str) -> None:
+        """区画の見出しからグループ初期化を実行する。"""
+        menu = groups[group].create_context_menu()
+        next(a for a in menu.actions() if a.text() == "初期値に戻す").trigger()
+        _events()
+
+    def check(swap: bool, width: float) -> None:
+        """各本体の実属性で初期化の範囲を照合する。"""
+        for body in ("armBDMainShape", "handBDMainShape"):
+            assert cmds.getAttr(body + ".axisSwap") == swap
+            assert cmds.getAttr(body + ".cornerWidth") == width
+
+    groups["Corner"].set_expanded(False)
+    cmds.flushUndo()
+    reset("Axis")
+    check(False, 0.375)
+    cmds.undo()
+    _events()
+    check(True, 0.375)
+    reset("Corner")
+    check(True, 0.2)
+    cmds.undo()
+    _events()
+    check(True, 0.375)
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
 @pytest.mark.parametrize("intermediate", ["Cube", "Gear", "None"])

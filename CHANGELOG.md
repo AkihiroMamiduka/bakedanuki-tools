@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の [ColorCornerCube](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#colorcornercubeの通常版と変形版) で、
+  通常版・変形版ともに Corner Width を Scale と Fin の間の独立した Corner に移しました。
+  幅を初期化する場合は Corner を指定します。従来のシーンと Step 設定はそのまま使えます。
+  対応する `bakedanuki-util` の Python と `bdUtilNodes.mll` を一緒に更新してください。
 - `bdCtrlShpEditor` のコントローラーリストを[形状アイコン、色見本、名前の1列表示](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#ツリーのアイコンと色見本)に変更しました。
   変形版はアイコン右下の印で区別できます。版を含む形状名は行のツールチップで確認できます。
   シーンや個人設定の移行は不要です。

@@ -662,7 +662,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **6-15-5（tools）**　形状選択欄、各タブ、ツリーの右クリックから[選択項目のハイライト](testing.md#工程6-15-5-選択項目のハイライトメニュー)を切り替えられるようにした。
   - [x] **6-15-6（util・tools）**　「カラー」を「表示」に改名し、色を保って[Display Typeを変更](testing.md#工程6-15-6-表示タブとdisplay-type)し、形状の置換・再作成後も復元できるようにした。
   - [x] **6-15-7（tools）**　[コントローラーリストの形状アイコン表示](testing.md#工程6-15-7-コントローラーリストの形状アイコン表示)に対応した。16pxのアイコン、色見本、名前の順に並べ、変形版に印を付けた。
-  - [ ] **6-15-8（util・tools）**　ColorCornerCubeのCornerグループの独立。両版のノードと属性定義で `cornerWidth` をScaleとFinの間の独立区画に移す。
+  - [x] **6-15-8（util・tools）**　[ColorCornerCubeのCornerグループ](bd_ctrl_shp_editor.md#colorcornercubeの通常版と変形版)を独立させた。両版のノードと属性定義で `cornerWidth` をScaleとFinの間に移した。
   - [ ] **6-15-9（util）**　ColorCornerCubeのLine時の両面描画。両版で角の塗りだけを両面化し、Fill時の片面描画を維持する。
   - [ ] **6-15-10（tools・util）**　総合確認・性能比較。3版のMayaで選択・置換・描画・履歴を確認し、工程6-14-6の条件で比較する。
 - [ ] **6-16. [アイコン撮影環境の整備](bd_ctrl_shp_editor.md#工程6-16-アイコン撮影環境の整備)**
