@@ -25,6 +25,14 @@ _DISCONNECTED = "#D65C5C"
 _MIXED = "#D99A47"
 
 
+def _add_actions(menu: qt.QMenu, actions: list[qt.QAction]) -> None:
+    """Maya 2027の型定義で未解決のaddActionsの引数を明示する。"""
+    add_actions = cast(
+        Callable[[list[qt.QAction]], None], getattr(menu, "addActions")
+    )
+    add_actions(actions)
+
+
 class DeformRow(qt.QWidget):
     """代表の指定と全件の接続状態を分け、ユーザーの確定操作だけを通知する。"""
 
@@ -64,7 +72,7 @@ class DeformRow(qt.QWidget):
         self._menu = qt.QMenu(self)
         self._connect = qt.QAction("接続", self._menu)
         disconnect = qt.QAction("切断", self._menu)
-        self._menu.addActions([self._connect, disconnect])
+        _add_actions(self._menu, [self._connect, disconnect])
         self._connect.triggered.connect(
             lambda: self.toggle_requested.emit(True)
         )
@@ -116,7 +124,7 @@ class DeformRow(qt.QWidget):
             action = qt.QAction(text, menu)
             action.setEnabled(self.node_picker.node is not None)
             action.triggered.connect(self._copy_action(all_components))
-            menu.addActions([action])
+            _add_actions(menu, [action])
 
     def _copy_action(self, all_components: bool) -> Callable[[], None]:
         """選んだ方の範囲を固定してメニューから通知する。"""

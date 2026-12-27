@@ -774,12 +774,8 @@ class ShapeAttributes(qt.QScrollArea):
     def focusNextPrevChild(self, next: bool) -> bool:
         """Tabでは表示順に移動し、入力欄の無効化ではスクロール位置を保つ。"""
         # 置換で旧シェイプの行が順に無効になると、Qtは末尾まで次の欄を探す
-        current = cast(qt.QWidget | None, qt.QApplication.focusWidget())
-        if (
-            current is not None
-            and not current.isEnabled()
-            and self.isAncestorOf(current)
-        ):
+        current = qt.QApplication.focusWidget()
+        if current and not current.isEnabled() and self.isAncestorOf(current):
             self.setFocus(qt.Qt.FocusReason.OtherFocusReason)
             return True
 
