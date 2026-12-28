@@ -709,7 +709,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **6-17-7**　Maya 2025・2026・2027で正常時と失敗時、設定の分離、既存コマンドとUIの動作を総合確認する。
 - [ ] **6-18. [UIの整理と属性グループの改善](bd_ctrl_shp_editor.md#工程6-18-uiの整理と属性グループの改善)**
   - [x] **6-18-1**　形状カテゴリ「設定」を「その他」に改め、軸カラーのScale固定表示と変形・フォーカスの仕切り線を整える。
-  - [ ] **6-18-2**　折りたたみ機能のない `SectionGroup` を追加し、`CollapsibleGroup` と見出しの描画を共有する。
+  - [x] **6-18-2**　折りたたみ機能のない `SectionGroup` を追加し、`CollapsibleGroup` と見出しの描画を共有する。
   - [ ] **6-18-3**　表示タブの Draw Override 内に Color・Display の区分を設ける。
   - [ ] **6-18-4**　代表がjointの場合に Joint グループを追加し、親の `drawStyle` を編集する。
   - [ ] **6-18-5**　Guide Line・Offset Line・Color の有効条件と無効時の説明を整える。
