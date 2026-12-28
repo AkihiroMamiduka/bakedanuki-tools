@@ -10,6 +10,7 @@ import pytest
 from maya import cmds
 
 from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, Editor, Group
+from bd_util.maya.ui import maya_standard_control_height
 from bd_util.ui import FloatValueStepSpinBox, qt
 
 _scene = cast(Callable[..., str], cmds.file)
@@ -70,6 +71,47 @@ def window() -> Iterator[CtrlShpEditorWindow]:
         _events()
 
 
+def test_fit_controls_inside_offset(window: CtrlShpEditorWindow) -> None:
+    """Offset先頭の方式と取得ボタンを、1行空けた属性欄と一緒に開閉する。"""
+    tab = window.focus_tab
+    group = tab.attributes.groups["Offset"]
+    content = group.content_widget
+    combo = tab.fit_combo
+    button = tab.fit_button
+    first = tab.attributes.rows["offset1P"]
+    assert combo.isVisible() and combo.isEnabled()
+    assert button.isVisible() and button.isEnabled()
+    assert button.text() == "取得"
+    assert combo.currentData() == "shape"
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "現在の形状から",
+        "ローカル原点を中心に",
+        "原点を中心に形状全体を含める",
+    ]
+
+    # 同じ行の左側で方式を選び、右側で実行する
+    assert content.isAncestorOf(combo) and content.isAncestorOf(button)
+    assert content.isAncestorOf(first)
+    left = combo.mapTo(content, qt.QPoint())
+    right = button.mapTo(content, qt.QPoint())
+    assert left.y() == right.y()
+    assert left.x() + combo.width() <= right.x()
+    bottom = left.y() + max(combo.height(), button.height())
+    gap = first.mapTo(content, qt.QPoint()).y() - bottom
+    assert gap >= maya_standard_control_height(first)
+
+    # 調整枠の表示はOffsetの開閉に影響されず、方式は再展開しても残る
+    combo.setCurrentIndex(1)
+    group.set_expanded(False)
+    _events()
+    assert not combo.isVisible() and not button.isVisible()
+    assert tab.show_check.isVisible()
+    group.set_expanded(True)
+    _events()
+    assert combo.isVisible() and button.isVisible()
+    assert combo.currentData() == "center"
+
+
 def test_fit_before_deformation(window: CtrlShpEditorWindow) -> None:
     """親の移動も本体と共通の変形も含めず、三つの取得方法を使い分ける。"""
     tab = window.focus_tab
@@ -79,25 +121,22 @@ def test_fit_before_deformation(window: CtrlShpEditorWindow) -> None:
     for shape in ("armBDMainShape", _ARM):
         cmds.connectAttr("driver.matrix", shape + ".deformMatrix")
     _events()
-    button = tab.fit_button
-    assert button.isVisible() and button.isEnabled()
-    assert button.text() == "現在の形状から取得"
-    menu = button.menu()
-    assert menu is not None
-    actions = {item.text(): item for item in menu.actions()}
-
-    # それぞれの操作で各フォーカスの範囲と代表の値欄が同時に更新される
-    for operation, arm, hand in (
-        (button.click, (1.0, 5.0), (2.0, 3.0)),
-        (actions["ローカル原点を中心に取得"].trigger, (3.0, 3.0), (2.5, 2.5)),
-        (
-            actions["原点を中心に形状全体を含める"].trigger,
-            (5.0, 5.0),
-            (3.0, 3.0),
-        ),
+    before = window.editor.get_values("arm", "hand", role="focus")
+    for index, mode, arm, hand in (
+        (1, "center", (3.0, 3.0), (2.5, 2.5)),
+        (2, "contain", (5.0, 5.0), (3.0, 3.0)),
+        (0, "shape", (1.0, 5.0), (2.0, 3.0)),
     ):
+        # 方式を変えただけでは両方の範囲もUndo履歴も変えない
         cmds.flushUndo()
-        operation()
+        tab.fit_combo.setCurrentIndex(index)
+        _events()
+        assert tab.fit_combo.currentData() == mode
+        assert window.editor.get_values("arm", "hand", role="focus") == before
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+        # 「取得」で各フォーカスの範囲と代表の値欄が同時に更新される
+        tab.fit_button.click()
         _events()
         for name, expected in ((_ARM, arm), (_HAND, hand)):
             assert cmds.getAttr(name + ".offset1N") == expected[0]
@@ -110,7 +149,8 @@ def test_fit_before_deformation(window: CtrlShpEditorWindow) -> None:
         _events()
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
         assert offset.spin_box.value() == 0.5
-        assert cmds.getAttr(_HAND + ".offset1P") == 0.5
+        assert window.editor.get_values("arm", "hand", role="focus") == before
+        assert tab.fit_combo.currentData() == mode
 
 
 def test_copy_menu_and_sync(window: CtrlShpEditorWindow) -> None:

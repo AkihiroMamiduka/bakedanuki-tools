@@ -1049,9 +1049,9 @@ UIで選んだ操作は、スクリプトからも同じ編集インスタンス
 工程5-13では、`FocusTab` から以下の2つの操作を個別に実行できます。
 選択や表示の更新だけで本体の境界を計算したり、変形設定を同期したりすることはありません。
 
-- [範囲取得](bd_ctrl_shp_editor.md#変形前の範囲を取得する)では、`Editor.fit_focus()` が
-  対象の親と取得方法を `ctrl_shp.fit_focus()` に渡します。`bdUtilNodes.mll` の
-  `bdCtrlShpBaseBounds` が、通常版・変形版Cubeの静的な描画形状から変形前のローカル境界を
+- [範囲取得](bd_ctrl_shp_editor.md#変形前の範囲を取得する)では、「取得」を押したときだけ
+  `Editor.fit_focus()` が対象の親と取得方法を `ctrl_shp.fit_focus()` に渡します。`bdUtilNodes.mll` の
+  `bdCtrlShpBaseBounds` が、通常版・変形版の全32形状の静的な描画形状から変形前のローカル境界を
   cm単位で返します。utilは既存のフォーカスの軸に合わせて6面の距離を計算し、全て編集可能な親だけを
   まとめて更新します。変更・据え置き・除外とその理由は `AttributeEditResult` で返します。
 - [変形設定のコピー](bd_ctrl_shp_editor.md#本体の変形設定をコピー)では、
@@ -1294,6 +1294,12 @@ Display Type と Joint の Draw Style をまとめてドラッグした場合は
 表示タブでは `overrideDisplayType` の既存の Binding を使います。代表が同じままタブに戻ったときも
 表示中の区画の条件を再確認します。入力を無効にするときは、未確定の入力を破棄して対象の行を
 属性選択と一括編集から外します。シーンの値とグループの開閉状態は維持します。
+
+工程6-18-6では、`FocusTab` が作る取得欄を `ShapeAttributes` の Offset の先頭に置き、
+遅延生成する属性行のレイアウトと分けています。変形タブと共通の `PanelChoice` が
+未フォーカス時のホイール設定を受け取ります。`UiStateManager.register_combo_box()` に
+`focus_fit_mode` を登録し、方式の識別子（`shape`・`center`・`contain`）を個人設定に保存します。
+設定がない場合や未知の識別子の場合は先頭の `shape` が選ばれます。
 
 コピーでは既存の `Editor.capture_settings()` を起点に、別プロセスでも解決できる情報を渡します。
 Mayaの実体ハンドルやウィジェットには依存させません。工程6-21で扱うのは1件のシェイプ設定で、

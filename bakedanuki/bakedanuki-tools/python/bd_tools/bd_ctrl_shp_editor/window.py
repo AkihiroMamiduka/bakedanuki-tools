@@ -433,6 +433,9 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.ui_state.register_float_step_profile(
                 "focus_steps", self.focus_tab.attributes.step_profile
             )
+            self.ui_state.register_combo_box(
+                "focus_fit_mode", self.focus_tab.fit_combo
+            )
             self.ui_state.register_checkable_action(
                 "shape_icons_expanded", self.shape_icons.toggle_action
             )
@@ -463,6 +466,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """形状タイプと未表示のタブを含む全パネルに実効値を渡す。"""
         self.shape_combo.set_wheel_editing_without_focus(enabled)
         self.deform_panel.set_wheel_editing_without_focus(enabled)
+        self.focus_tab.fit_combo.set_wheel_editing_without_focus(enabled)
         self.focus_tab.deform_panel.set_wheel_editing_without_focus(enabled)
         for panel in self._panels:
             panel.set_wheel_editing_without_focus(enabled)
@@ -519,6 +523,8 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             self.deformable_check,
             self.focus_tab.check,
             self.focus_tab.show_check,
+            self.focus_tab.fit_combo,
+            self.focus_tab.fit_button,
             self.focus_tab.order_button,
             self.focus_tab.deformable_check,
         ):

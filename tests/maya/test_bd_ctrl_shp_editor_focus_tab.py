@@ -516,10 +516,12 @@ def test_focus_filters_empty_and_locked(window: CtrlShpEditorWindow) -> None:
 def test_focus_preferences_after_reopening(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """フォーカスだけの開閉とStepを保存し、再表示後も本体の設定と分ける。"""
+    """取得方式を実行せずに保存し、開閉とStepも本体と分けて復元する。"""
     tab = window.focus_tab
     _click(tab.check)
     _click(tab.deformable_check)
+    tab.fit_combo.setCurrentIndex(2)
+    assert tab.fit_combo.currentData() == "contain"
     tab.attributes.groups["Axis"].set_expanded(False)
     tab.deform_group.set_expanded(False)
     assert not tab.deform_panel.rows
@@ -544,6 +546,7 @@ def test_focus_preferences_after_reopening(
         reopened.tabs.setCurrentIndex(4)
         _events()
         focus = reopened.focus_tab
+        assert focus.fit_combo.currentData() == "contain"
         assert not focus.attributes.groups["Axis"].is_expanded()
         assert not focus.deform_group.is_expanded()
         assert not focus.deform_panel.rows

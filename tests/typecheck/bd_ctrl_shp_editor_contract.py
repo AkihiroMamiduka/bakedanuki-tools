@@ -351,6 +351,8 @@ assert_type(window.shape_attributes.create_row_menu("offset1P"), qt.QMenu)
 assert_type(window.focus_tab.attributes.role, ctrl_shp.ShapeRole)
 assert_type(window.focus_tab.attributes.rows["offset1P"], MayaAttributeRow)
 assert_type(window.focus_tab.attributes.step_profile, FloatStepProfile)
+fit_combo: qt.QComboBox = window.focus_tab.fit_combo
+assert_type(window.focus_tab.fit_button, qt.QPushButton)
 tree: TreeWidget = window.controller_tree
 assert_type(window.controller_tree.can_select_all(), bool)
 assert_type(window.controller_tree.selectAll(), None)

@@ -11,11 +11,12 @@ from maya.api import OpenMaya as om
 
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ctrl_shp.deformation import COMPONENTS
-from bd_util.maya.ui import MayaCallbackRegistry, maya_standard_control_height
-from bd_util.ui import GroupBox, apply_standard_control_style, qt
+from bd_util.maya.ui import MayaCallbackRegistry
+from bd_util.ui import GroupBox, qt
 
 from ._deform_inputs import EditorDeformInputs
 from ._deform_row import DeformRow
+from ._panel_choice import PanelChoice
 
 __all__ = ["DeformPanel"]
 
@@ -27,34 +28,6 @@ _MODES: tuple[Literal["compound", "components"], ...] = (
 )
 _ERRORS = (RuntimeError, ValueError, TypeError)
 _ReadStates = Callable[[], tuple[ctrl_shp.DeformInputState, ...]]
-
-
-class _Choice(qt.QComboBox):
-    """混在を未確定表示で示し、ホイール操作にはツールの実効設定を使う。"""
-
-    def __init__(
-        self, name: str, labels: tuple[str, ...], parent: qt.QWidget
-    ) -> None:
-        """末尾に混在用の項目を追加せず、実際に選べる値だけを並べる。"""
-        super().__init__(parent)
-        self.setAccessibleName(name)
-        self.setContextMenuPolicy(qt.Qt.ContextMenuPolicy.NoContextMenu)
-        self.setPlaceholderText("混在")
-        for text in labels:
-            self.addItem(text)
-        apply_standard_control_style(
-            self, height=maya_standard_control_height(self)
-        )
-
-    def wheelEvent(self, e: qt.QtGui.QWheelEvent) -> None:
-        """未フォーカス時のホイール編集が無効なら親へスクロールを渡す。"""
-        if (
-            self.hasFocus()
-            or self.focusPolicy() == qt.Qt.FocusPolicy.WheelFocus
-        ):
-            super().wheelEvent(e)
-        else:
-            e.ignore()
 
 
 class DeformPanel(qt.QWidget):
@@ -82,8 +55,16 @@ class DeformPanel(qt.QWidget):
         choices = qt.QGridLayout()
         choices.setColumnStretch(1, 1)
         layout.addLayout(choices)
-        self.type_combo = _Choice("変形タイプ", _TYPE_LABELS, self)
-        self.mode_combo = _Choice("接続方式", ("一括", "成分別"), self)
+        # 混在は未選択時だけ表示し、実際に選べる値だけを並べる
+        self.type_combo = PanelChoice("変形タイプ", self)
+        self.mode_combo = PanelChoice("接続方式", self)
+        for combo, labels in (
+            (self.type_combo, _TYPE_LABELS),
+            (self.mode_combo, ("一括", "成分別")),
+        ):
+            combo.setPlaceholderText("混在")
+            for text in labels:
+                combo.addItem(text)
         self._mode_label = qt.QLabel("接続方式", self)
         choices.addWidget(qt.QLabel("変形タイプ", self), 0, 0)
         choices.addWidget(self.type_combo, 0, 1)
@@ -106,11 +87,8 @@ class DeformPanel(qt.QWidget):
 
     def set_wheel_editing_without_focus(self, enabled: bool) -> None:
         """タイプと方式のコンボボックスに設定を反映する。"""
-        policy = qt.Qt.FocusPolicy
         for combo in (self.type_combo, self.mode_combo):
-            combo.setFocusPolicy(
-                policy.WheelFocus if enabled else policy.StrongFocus
-            )
+            combo.set_wheel_editing_without_focus(enabled)
 
     def sync(
         self,

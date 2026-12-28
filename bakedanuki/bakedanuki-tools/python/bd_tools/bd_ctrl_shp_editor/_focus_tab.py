@@ -20,6 +20,7 @@ from bd_util.ui import (
 
 from ._deform_check import DeformableCheck, TargetCheck
 from ._deform_panel import DeformPanel
+from ._panel_choice import PanelChoice
 from ._shape_attributes import ShapeAttributes, ShapeGroup
 from ._shape_combo import main_deformable, preview_reasons
 from .editor import ControllerQuery, Editor
@@ -29,12 +30,12 @@ __all__ = ["FocusTab"]
 _FIT_OPTIONS: tuple[tuple[ctrl_shp.FocusFitMode, str, str], ...] = (
     (
         "shape",
-        "現在の形状から取得",
+        "現在の形状から",
         "変形前の位置と大きさをそのまま使います。",
     ),
     (
         "center",
-        "ローカル原点を中心に取得",
+        "ローカル原点を中心に",
         "幅を保ったまま中心を原点に移します。",
     ),
     (
@@ -74,8 +75,35 @@ class FocusTab(qt.QWidget):
         layout.addWidget(self.check)
         layout.addWidget(HorizontalSeparator(self))
 
+        # 方式の選択と復元ではシーンに触れず、「取得」でだけ反映する
+        fit_row = qt.QWidget(self)
+        fit_layout = qt.QHBoxLayout(fit_row)
+        fit_layout.setContentsMargins(0, 0, 0, 0)
+        fit_layout.setSpacing(4)
+        self.fit_combo = PanelChoice("フォーカス範囲の取得方法", fit_row)
+        for index, (mode, label, hint) in enumerate(_FIT_OPTIONS):
+            self.fit_combo.addItem(label, mode)
+            self.fit_combo.setItemData(
+                index, hint, qt.Qt.ItemDataRole.ToolTipRole
+            )
+        self.fit_button = qt.QPushButton("取得", fit_row)
+        self.fit_button.setFixedHeight(
+            maya_standard_control_height(self.fit_button)
+        )
+        self.fit_button.setToolTip(
+            "選択した方法で、各本体の変形前の範囲を取得します。"
+        )
+        self.fit_button.clicked.connect(self._fit)
+        # 最長の方式名を表示しつつ、取得ボタンにも押しやすい幅を確保する
+        fit_layout.addWidget(self.fit_combo, 3)
+        fit_layout.addWidget(self.fit_button, 1)
+
         self.attributes = ShapeAttributes(
-            self, "focus", FloatStepProfile(self), can_negate
+            self,
+            "focus",
+            FloatStepProfile(self),
+            can_negate,
+            offset_header=fit_row,
         )
         layout.addWidget(self.attributes, 1)
         page = self.attributes.widget()
@@ -92,14 +120,8 @@ class FocusTab(qt.QWidget):
         )
         order_layout.addWidget(self.order_button)
         rows.insertWidget(0, self._order)
-        controls = qt.QWidget(page)
-        frame_layout = qt.QHBoxLayout(controls)
-        frame_layout.setContentsMargins(0, 0, 0, 0)
-        self.show_check = TargetCheck("調整用の枠を表示する", controls)
-        self.fit_button = self._fit_button(controls)
-        frame_layout.addWidget(self.show_check, 1)
-        frame_layout.addWidget(self.fit_button)
-        rows.insertWidget(1, controls)
+        self.show_check = TargetCheck("調整用の枠を表示する", page)
+        rows.insertWidget(1, self.show_check)
 
         # 変形グループもAxis・Offsetと同じ一括開閉の対象にする
         self.deform_group = ShapeGroup("変形", page, self._extend_deform_menu)
@@ -118,33 +140,12 @@ class FocusTab(qt.QWidget):
         self.deformable_check.clicked.connect(self._deform)
         self.show_check.clicked.connect(self._show_frame)
 
-    def _fit_button(self, parent: qt.QWidget) -> qt.QToolButton:
-        """通常の取得は1クリックで実行し、原点中心の2方式も選べるようにする。"""
-        button = qt.QToolButton(parent)
-        button.setText(_FIT_OPTIONS[0][1])
-        button.setToolTip(
-            "各本体の変形前の範囲を取得します。\n"
-            "右の▼からローカル原点を中心にする方法も選べます。"
-        )
-        button.setFixedHeight(maya_standard_control_height(button))
-        button.setPopupMode(qt.QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        button.clicked.connect(partial(self._fit, "shape"))
-        menu = qt.QMenu(button)
-        menu.setToolTipsVisible(True)
-        for mode, label, hint in _FIT_OPTIONS:
-            action = qt.QAction(label, menu)
-            action.setToolTip(hint)
-            action.triggered.connect(partial(self._fit, mode))
-            cast(Callable[[qt.QAction], None], getattr(menu, "addAction"))(
-                action
-            )
-        button.setMenu(menu)
-        return button
-
-    def _fit(
-        self, mode: ctrl_shp.FocusFitMode, _checked: bool = False
-    ) -> None:
+    def _fit(self) -> None:
         """全親の範囲を一緒に確定し、保護した親ごとに警告を一度だけ表示する。"""
+        index = self.fit_combo.currentIndex()
+        if index < 0 or not self.fit_button.isVisible():
+            return
+        mode = _FIT_OPTIONS[index][0]
 
         def apply(editor: Editor) -> None:
             """現在の代表が同じ場合も変更した距離を読み直す。"""
@@ -377,7 +378,7 @@ class FocusTab(qt.QWidget):
     def _hide_details(self) -> None:
         """OFFや混在時には属性と接続の両方を非表示にし、監視も外す。"""
         self._has_deformable_main = False
-        self.fit_button.menu().close()
+        self.fit_combo.hidePopup()
         self.attributes.clear_selection()
         self.deform_panel.clear()
 

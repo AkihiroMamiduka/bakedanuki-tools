@@ -713,7 +713,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **6-18-3**　[表示タブの Draw Override](bd_ctrl_shp_editor.md#表示タブの構成) 内を Color・Display に分け、区画ごとに初期化できるようにする。
   - [x] **6-18-4**　代表が本体を持つ joint の場合に [Joint グループ](bd_ctrl_shp_editor.md#joint-の-draw-style)を追加し、親の `drawStyle` を編集する。
   - [x] **6-18-5**　[Guide Line・Offset Line・Color の編集可否](bd_ctrl_shp_editor.md#グループの有効条件)を代表に合わせ、無効な理由を見出しに表示する。
-  - [ ] **6-18-6**　フォーカス範囲の取得操作を Offset 内へ移し、方式の選択と取得を分ける。
+  - [x] **6-18-6**　[フォーカス範囲の取得](bd_ctrl_shp_editor.md#フォーカス範囲の取得)を Offset 内へ移し、方式の選択と取得を分ける。
   - [ ] **6-18-7**　複数選択、監視範囲、Undo／Redo、操作時の応答を総合確認する。
 - [ ] **6-19. [Offsetのマッチ機能](bd_ctrl_shp_editor.md#工程6-19-offsetのマッチ機能)**
   - [ ] **6-19-1**　各形状とフォーカスの基準平面、軸の向き、静的な調整と変形入力を整理し、座標変換を検証する。

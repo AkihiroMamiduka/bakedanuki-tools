@@ -1479,6 +1479,36 @@ def test_shape_combo_wheel_stops_at_last_shape(
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def test_focus_fit_wheel_only_changes_mode(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """未フォーカス時のホイール設定に従い、方式を変えても取得は実行しない。"""
+    _select_cubes(window)
+    window.editor.set_values("arm", values={"offset1P": 5.0})
+    window.editor.set_focus("arm", "hand", enabled=True)
+    window.tabs.setCurrentIndex(4)
+    window.activateWindow()
+    window.search_edit.setFocus()
+    _events()
+    combo = window.focus_tab.fit_combo
+    assert combo.isVisible() and not combo.hasFocus()
+    cmds.flushUndo()
+
+    # 選択欄を閉じたまま共通の設定を切り替え、フォーカスの有無も試す
+    window.wheel_menu.override_actions[False].trigger()
+    _wheel(combo, -120)
+    assert combo.currentData() == "shape"
+    window.wheel_menu.override_actions[True].trigger()
+    _wheel(combo, -120)
+    assert combo.currentData() == "center"
+    window.wheel_menu.override_actions[False].trigger()
+    combo.setFocus()
+    _wheel(combo, -120)
+    assert combo.currentData() == "contain"
+    assert cmds.getAttr("armBDFocusBBShape.offset1P") == 0.5
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_wheel_settings_between_tools(window: CtrlShpEditorWindow) -> None:
     """両画面の共通チェックと個別の入力方針をイベント待ちなしで同期する。"""
     _select_cubes(window)

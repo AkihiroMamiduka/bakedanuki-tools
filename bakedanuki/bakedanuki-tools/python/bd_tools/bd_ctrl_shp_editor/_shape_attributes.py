@@ -257,8 +257,9 @@ class ShapeAttributes(qt.QScrollArea):
         can_negate: Callable[[tuple[str, ...], tuple[str, ...]], bool],
         *,
         header: qt.QWidget | None = None,
+        offset_header: qt.QWidget | None = None,
     ) -> None:
-        """属性と一緒にスクロールする先頭の欄は、属性の表示対象がなくても残す。"""
+        """ページ先頭の欄は常に残し、Offset 内の操作欄は属性と一緒に開閉する。"""
         super().__init__(parent)
         self._category = category
         self._visibility_driver = _VISIBILITY_DRIVERS.get(category)
@@ -349,6 +350,14 @@ class ShapeAttributes(qt.QScrollArea):
             self.page_layout.addWidget(box)
             self._all_groups[name] = box
             rows = _row_layout(box.content_widget)
+            if name == "Offset" and offset_header is not None:
+                # 遅延生成した属性行を先頭に挿入しても、取得欄と1行分の余白を保つ
+                fields = qt.QVBoxLayout()
+                fields.setSpacing(rows.spacing())
+                rows.setSpacing(maya_standard_control_height(offset_header))
+                rows.addWidget(offset_header)
+                rows.addLayout(fields)
+                rows = fields
             self._layouts[name] = rows
             if name == "DrawOverride":
                 self._add_override_sections(box.content_widget, rows)

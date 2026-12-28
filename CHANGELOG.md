@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[フォーカス範囲の取得](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#変形前の範囲を取得する)を
+  Offset の先頭へ移しました。方式を選んで「取得」を押すと反映されます。前回選んだ方式を
+  個人設定に保存します。初回は「現在の形状から」で、シーンや既存設定の移行は不要です。
+  Python から従来の `focus_tab.fit_button.menu()` を操作していた場合は、`Editor.fit_focus()` に
+  `mode` を指定してください。
+
 - `bdCtrlShpEditor` で[Guide Line・Offset Line・Color の編集可否](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#グループの有効条件)を
   最後に選択したコントローラーの設定に合わせて切り替えます。編集できない間も値は残り、
   見出しにカーソルを合わせると理由と有効にする方法を確認できます。
