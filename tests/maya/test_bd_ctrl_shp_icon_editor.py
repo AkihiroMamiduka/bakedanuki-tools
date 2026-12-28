@@ -129,6 +129,29 @@ def test_menu_and_script_share_one_window(editor: CtrlShpEditorWindow) -> None:
     )
 
 
+def test_action_groups_restore_independently(
+    editor: CtrlShpEditorWindow,
+) -> None:
+    """初回は両方を開き、開き直したときは最後に表示した操作だけを展開する。"""
+    from bd_tools import bd_ctrl_shp_icon_editor as icons
+
+    preview = icons.show().preview
+    qt.QApplication.processEvents()
+    assert preview.settings_group.is_expanded()
+    assert preview.capture_group.is_expanded()
+    for settings_open in (False, True):
+        preview.settings_group.set_expanded(settings_open)
+        preview.capture_group.set_expanded(not settings_open)
+        icons.close()
+        preview = icons.show().preview
+        qt.QApplication.processEvents()
+        assert preview.settings_group.is_expanded() == settings_open
+        assert preview.capture_group.is_expanded() != settings_open
+        assert preview.copy_button.isVisible() == settings_open
+        assert preview.publish_button.isVisible() != settings_open
+        assert preview.message.isVisible() and preview.sample[-1].isVisible()
+
+
 def test_close_and_reopen_before_deferred_delete(
     editor: CtrlShpEditorWindow,
 ) -> None:
@@ -392,7 +415,7 @@ def test_save_current_settings(
     """更新待ちの最新値を検証して保存し、対象の切り替えにも追従する。"""
     preview = source_window.preview
     button = preview.save_button
-    assert button.text() == "撮影設定を保存" and not button.isEnabled()
+    assert button.text() == "保存する" and not button.isEnabled()
     _enter(source_window, "arm")
     assert button.isEnabled()
     source_window.refresh_preview()
@@ -699,14 +722,18 @@ def test_recapture_keeps_saved_settings_and_new_source(
     preview.recapture_button.click()
     _check_file_buttons(source_window, enabled=False)
 
-    # 別の対象を指定しても、撮影中はファイルを更新できない
+    # 対象を変えて見本を更新しても、進捗は元の形状名のまま表示する
     _enter(source_window, "hand")
+    source_window.refresh_preview()
+    assert preview.message.text() == "Cube を再撮影中…"
+    _check_file_buttons(source_window, enabled=False)
     current = [label.pixmap().cacheKey() for label in preview.current]
     preview.publish_button.click()
     _wait_for_retake(source_window)
     assert [label.pixmap().cacheKey() for label in preview.current] == current
     assert retakes == ["Cube"] and not saves and not warnings
     assert source_window.capture_settings().shape_type == "Circle"
+    assert "方位角" in preview.message.text()
 
 
 def test_publish_requires_save_and_allows_retry(
@@ -740,6 +767,7 @@ def test_publish_requires_save_and_allows_retry(
     assert retakes == ["Circle"]
     assert [label.pixmap().cacheKey() for label in preview.current] == old
     assert len(warnings) == 1 and "capture failed" in warnings[0]
+    assert preview.recapture_button.text() in warnings[0]
     assert "Circle" in warnings[0] and "保存しました" in warnings.pop()
 
     # 再試行では同じ設定を重複して保存しない
@@ -911,17 +939,99 @@ def test_source_type_above_viewport(
 ) -> None:
     """指定欄とビューの間に、取得元の実際のノード型を中央揃えで表示する。"""
     label = source_window.source_type_label
-    assert not label.text() and not source_window.preview_button.isEnabled()
+    assert (
+        not label.text() and not source_window.preview.copy_button.isEnabled()
+    )
     _enter(source_window, "arm")
     qt.QApplication.processEvents()
     assert label.text() == "bdCtrlShp_DeformableCube"
     assert label.alignment() & qt.Qt.AlignmentFlag.AlignHCenter
-    assert label.isVisible() and source_window.preview_button.isEnabled()
+    assert label.isVisible() and source_window.preview.copy_button.isEnabled()
     picker = source_window.source_picker
     assert picker.mapTo(source_window, qt.QPoint()).y() < label.y()
     assert label.y() + label.height() <= source_window.viewport.y()
     _enter(source_window, "hand")
     assert label.text() == "bdCtrlShp_Circle"
+
+
+def test_preview_status_and_group_layout(
+    source_window: CtrlShpIconEditorWindow,
+) -> None:
+    """ビュー直下の1行に撮影方向を示し、比較画像の下で操作を2列に揃える。"""
+    _enter(source_window, "arm")
+    source_window.refresh_preview()
+    qt.QApplication.processEvents()
+    preview = source_window.preview
+    message = preview.message
+    assert message.alignment() & qt.Qt.AlignmentFlag.AlignHCenter
+    assert message.mapTo(source_window, qt.QPoint()).y() == (
+        source_window.viewport.geometry().bottom() + 1 + 5
+    )
+    (divider,) = (
+        w
+        for w in preview.children()
+        if isinstance(w, qt.QFrame) and w.frameShape() == qt.QFrame.Shape.HLine
+    )
+    headings = [
+        w
+        for w in preview.children()
+        if isinstance(w, qt.QLabel) and w.text().endswith("px")
+    ]
+    assert [label.text() for label in headings] == ["16px", "32px", "64px"]
+    assert message.geometry().bottom() < divider.y()
+    assert divider.geometry().bottom() < min(label.y() for label in headings)
+    assert divider.isVisible() and divider.width() == message.width()
+    assert preview.sample[-1].geometry().bottom() < preview.settings_group.y()
+    assert preview.settings_group.toggle_action.text() == "撮影情報"
+    assert preview.capture_group.toggle_action.text() == "撮影"
+
+    # 操作ボタンを表示順に確認し、グループ間で列の位置がずれないことを確認する
+    rows = (
+        (preview.copy_button, preview.paste_button),
+        (preview.save_button, preview.load_button),
+        (preview.recapture_button, preview.publish_button),
+    )
+    assert [(left.text(), right.text()) for left, right in rows] == [
+        ("コピーする", "貼り付ける"),
+        ("保存する", "既存の設定を取得する"),
+        ("保存済みの設定で撮影", "設定を保存して撮影"),
+    ]
+    bottom = preview.settings_group.y()
+    for left, right in rows:
+        assert left.x() == preview.copy_button.x()
+        assert right.x() == preview.paste_button.x()
+        assert abs(left.width() - right.width()) <= 1
+        top = left.mapTo(preview, qt.QPoint()).y()
+        assert top == right.mapTo(preview, qt.QPoint()).y() > bottom
+        bottom = top + left.height()
+
+    # クリップボードとファイルの操作を2列にまたがる横線で区切る
+    content = preview.settings_group.content_widget
+    (line,) = (w for w in content.children() if isinstance(w, qt.QFrame))
+    assert line.isVisible() and line.frameShape() == qt.QFrame.Shape.HLine
+    assert line.geometry().left() == preview.copy_button.geometry().left()
+    assert line.geometry().right() == preview.paste_button.geometry().right()
+    assert preview.copy_button.geometry().bottom() < line.y()
+    assert line.geometry().bottom() < preview.save_button.y()
+    preview.settings_group.set_expanded(False)
+    assert not line.isVisible() and preview.publish_button.isVisible()
+    preview.settings_group.set_expanded(True)
+    qt.QApplication.processEvents()
+
+    # 進捗や複数行のエラーでもビューと見本の間隔を変えない
+    position = message.geometry()
+    divider_position = divider.geometry()
+    reason = "画像を取得できません。\n" + "詳細" * 50
+    preview.set_busy("Cube")
+    preview.clear_sample(reason)
+    qt.QApplication.processEvents()
+    assert message.text() == "Cube を再撮影中…"
+    assert message.geometry() == position
+    assert divider.geometry() == divider_position
+    preview.set_busy(None)
+    qt.QApplication.processEvents()
+    assert message.toolTip() == reason and "\n" not in message.text()
+    assert message.geometry() == position
 
 
 def test_preview_uses_relative_camera_and_single_capture(
@@ -946,7 +1056,7 @@ def test_preview_uses_relative_camera_and_single_capture(
 
     # 表示中の専用パネルで撮影し、同じ画像から3サイズを作る
     captures.clear()
-    source_window.preview_button.click()
+    source_window.refresh_preview()
     assert captures == [(source_window.viewport.panel, settings)]
     preview = source_window.preview
     qt.QApplication.processEvents()
@@ -978,6 +1088,8 @@ def test_auto_preview_after_adjustments(
         stop.start(450)
         loop.exec()
 
+    # 操作グループを両方閉じたままでも自動更新は続く
+    source_window.preview.settings_group.collapse_all()
     _enter(source_window, "arm")
     settle()
     assert len(captures) == 1
@@ -1033,7 +1145,7 @@ def test_preview_failure_and_recovery(
     # 未指定に戻した後は両方の画像を残さない
     _enter(source_window, "")
     assert not source_window.source_type_label.text()
-    assert not source_window.preview_button.isEnabled()
+    assert not source_window.preview.copy_button.isEnabled()
     assert all(label.pixmap().isNull() for label in preview.current)
     assert all(label.pixmap().isNull() for label in preview.sample)
 
@@ -1097,12 +1209,12 @@ def test_source_follows_body_through_undo(
     qt.QApplication.processEvents()
     assert source_window.source is None
     assert not source_window.source_type_label.text()
-    assert not source_window.preview_button.isEnabled()
+    assert not source_window.preview.copy_button.isEnabled()
     with pytest.raises(ValueError):
         source_window.capture_settings()
     cmds.undo()
     qt.QApplication.processEvents()
     assert source_window.source == original
     assert source_window.source_type_label.text() == "bdCtrlShp_DeformableCube"
-    assert source_window.preview_button.isEnabled()
+    assert source_window.preview.copy_button.isEnabled()
     assert source_window.capture_settings().shape_type == "Cube"

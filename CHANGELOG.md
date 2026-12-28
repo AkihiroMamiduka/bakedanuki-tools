@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpIconEditor` の[操作エリア](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影ツールの操作エリア)を
+  「撮影情報」と「撮影」に分け、開閉状態を個別に保存します。撮影方向と進捗はビュー直下に表示します。
+  見本は自動更新されます。「プレビューを更新」ボタンを廃止したため、`window.preview_button`
+  または `window.preview.button` をクリックしていたスクリプトは `window.refresh_preview()` を
+  呼び出してください。既存の撮影設定、アイコン、シーンの移行は不要です。
+
 - `bdCtrlShpEditor` の[形状アイコン](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状タイプとアイコン一覧)を
   `bakedanuki-util` の各形状のディレクトリに移しました。Pythonと各形状の `icon.png` を一緒に更新してください。
   旧パスを直接参照していた場合は `ctrl_shp.icons.CUBE` や `ctrl_shp.shape_definition(name).icon_path` を使ってください。
@@ -516,7 +522,7 @@
 - `bdCtrlShpIconEditor` で[更新したアイコンを即時反映](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#更新したアイコンの即時反映)するようになりました。
   撮影に成功した形状だけが、比較欄の上段と同じMayaで開いている `bdCtrlShpEditor` の
   形状一覧・カテゴリ・ツリーで切り替わります。既存設定やシーンの移行は不要です。
-- `bdCtrlShpIconEditor` に[保存済みの設定で再撮影、保存してアイコンを更新](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加しました。
+- `bdCtrlShpIconEditor` に[保存済みの設定で撮影、設定を保存して撮影](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加しました。
   工程6-16-5-3対応の `bakedanuki-util` が必要です。操作中のMayaと同じ年版で1形状だけを
   非同期に撮影します。既存設定の移行は不要です。開発版のファイル更新はUndoの対象外です。
 - `bdCtrlShpIconEditor` に[撮影設定を保存](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加しました。

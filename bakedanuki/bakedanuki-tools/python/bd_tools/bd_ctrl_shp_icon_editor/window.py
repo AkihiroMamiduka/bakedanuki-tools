@@ -9,8 +9,10 @@ from maya.api import OpenMaya as om
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import (
     MayaCallbackRegistry,
+    MayaUiStateTracker,
     ModelEditorWidget,
     NodePicker,
+    create_ui_state_manager,
     register_open_tool,
     unregister_open_tool,
 )
@@ -77,8 +79,17 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         layout.addWidget(self.source_type_label)
         layout.addWidget(self.viewport, 1)
         self.preview = Preview(self)
-        self.preview_button = self.preview.button
         layout.addWidget(self.preview)
+
+        # ウィンドウの配置と分けて、操作グループごとの開閉状態を復元する
+        state = create_ui_state_manager("bd_ctrl_shp_icon_editor/preferences")
+        state.register_checkable_action(
+            "settings_expanded", self.preview.settings_group.toggle_action
+        )
+        state.register_checkable_action(
+            "capture_expanded", self.preview.capture_group.toggle_action
+        )
+        self._state_tracker = MayaUiStateTracker.for_window(state, self)
 
         # カメラ操作や属性の連続変更が落ち着いてから、最新の条件で1回だけ撮影する
         self._watch = MayaCallbackRegistry(self)
@@ -87,7 +98,6 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._timer.setSingleShot(True)
         self._timer.setInterval(250)
         self._timer.timeout.connect(self._update_when_idle)
-        self.preview_button.clicked.connect(self.refresh_preview)
         self.preview.copy_button.clicked.connect(self._copy_settings)
         self.preview.paste_button.clicked.connect(self._paste_settings)
         self.preview.load_button.clicked.connect(self._load_settings)
@@ -201,7 +211,9 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         settings = self._refresh(force=False)
         if settings is None:
             qt.QMessageBox.warning(
-                self, "撮影設定を保存できません", self.preview.message.text()
+                self,
+                "撮影設定を保存できません",
+                self.preview.message.toolTip(),
             )
             return None
         try:
@@ -279,7 +291,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
             self,
             "アイコンを更新できません",
             f"{name} の再撮影に失敗しました。{status}\n"
-            "「保存済みの設定で再撮影」からやり直せます。\n\n"
+            "「保存済みの設定で撮影」からやり直せます。\n\n"
             f"{error}",
         )
 
@@ -429,6 +441,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
             self._job.completed.disconnect(self._capture_finished)
             self._job = None
         icon_updates.changed.disconnect(self.preview.refresh_icon)
+        self._state_tracker.dispose()
         self._watch.dispose()
         self.source_picker.dispose()
         self.viewport.dispose()

@@ -1151,7 +1151,7 @@ utilの形状定義を一覧・カテゴリ・ツリーで共有します。
   と表示切り替え項目を管理します。Mayaの年版ごとに共通設定を保存し、起動中の全ツールは追跡しません。
 - **bdCtrlShpEditor**　自身のメニューバーに撮影ツールの起動アクションを登録します。
   撮影ツールのモジュールは起動アクションの実行時に読み込みます。通常起動時には配布画像を使い、
-  調整用ビューやカメラを作りません。後続工程ではPNGの更新通知を受けたら該当形状の
+  調整用ビューやカメラを作りません。PNGの更新通知を受けたら該当形状の
   通常版・変形版のアイコンだけを作り直します。
 - **bdCtrlShpIconEditor**　メニューとスクリプトから同じ `show()` を呼び、
   `MayaWindowController` で1つの独立したウィンドウを管理します。
@@ -1162,10 +1162,17 @@ utilの形状定義を一覧・カテゴリ・ツリーで共有します。
   型名は実際の本体から、撮影条件は `settings_from_camera()` で取得します。
   カメラ・本体・親階層の属性変更をまとめ、`capture_preview()` で撮影した1枚から
   [3サイズの比較表示](bd_ctrl_shp_editor.md#構図の調整と完成見本)を作ります。
+  ビュー直下の1行では撮影中の形状名を優先します。進捗の表示中も最新の見本の
+  角度やエラーを保持し、終了時に表示します。
+  [撮影情報と撮影](bd_ctrl_shp_editor.md#撮影ツールの操作エリア)には共通の
+  `CollapsibleGroup` を使い、各 `toggle_action` を `bd_ctrl_shp_icon_editor/preferences`
+  に登録します。`MayaUiStateTracker.for_window()` で表示後に復元し、閉じるときに保存します。
+  開閉は見本の更新やファイル操作の可否に影響しません。
   クリップボードには `IconCaptureSettings.to_json()` のテキストをそのまま渡します。
   共有されたJSONと保存済みの設定のどちらも同じ形状であることと撮影できることを確認し、
   utilの `icon_capture.apply_settings()` に本体とカメラの同時編集、Undo／Redoを委ねます。
-  [撮影設定の保存](bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)は、対象の変更時と手動更新時に
+  [撮影設定の保存](bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)は、対象の変更時、
+  再撮影の開始・終了時、Pythonからの `refresh_preview()` 呼び出し時に
   `icon_capture.development_root()` で利用可否を確認します。ボタンを押した時点で本体とカメラを
   読み直し、見本と一致する条件を `icon_capture.save_settings()` に渡します。
   再撮影は `icon_capture.publish_command()` から得た引数を `QProcess` に直接渡します。
