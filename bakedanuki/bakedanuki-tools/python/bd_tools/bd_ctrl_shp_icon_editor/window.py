@@ -17,6 +17,7 @@ from bd_util.maya.ui import (
 from bd_util.ui import qt
 
 from .._dev.reopen_targets import CTRL_SHP_ICON_EDITOR_REOPEN
+from . import _sharing
 from ._preview import Preview
 
 __all__ = ["CtrlShpIconEditorWindow"]
@@ -85,6 +86,9 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._timer.setInterval(250)
         self._timer.timeout.connect(self._update_when_idle)
         self.preview_button.clicked.connect(self.refresh_preview)
+        self.preview.copy_button.clicked.connect(self._copy_settings)
+        self.preview.paste_button.clicked.connect(self._paste_settings)
+        self.preview.load_button.clicked.connect(self._load_settings)
         self.source_picker.changed.connect(self._source_changed)
 
         # 親の破棄でcloseEventを経由しない場合にも再表示の登録を外す
@@ -102,6 +106,66 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         if source is None:
             raise ValueError("撮影対象の bdCtrlShp 本体を指定してください。")
         return ctrl_shp.icon_capture.settings_from_camera(source, "|persp")
+
+    def _copy_settings(self) -> None:
+        """見本の更新待ちでも、クリック時点の構図を取得する。"""
+        try:
+            _sharing.copy_settings(self.capture_settings())
+        except (ValueError, RuntimeError) as error:
+            qt.QMessageBox.warning(
+                self, "撮影情報をコピーできません", str(error)
+            )
+            return
+        button = self.preview.copy_button
+        qt.QtWidgets.QToolTip.showText(
+            button.mapToGlobal(button.rect().topLeft()),
+            "撮影情報をコピーしました",
+            button,
+        )
+
+    def _paste_settings(self) -> None:
+        """同じ形状の通常版と変形版の間で撮影条件を受け渡す。"""
+        self._read_settings(saved=False)
+
+    def _load_settings(self) -> None:
+        """指定した本体の配布設定だけをその都度読み直す。"""
+        self._read_settings(saved=True)
+
+    def _read_settings(self, *, saved: bool) -> None:
+        """見本を作れることを確認してから、形状とカメラをまとめて更新する。"""
+        source = self.source
+        if source is None or self.is_disposed:
+            return
+        try:
+            node_type = om.MFnDependencyNode(source).typeName
+            name = ctrl_shp.ShapeNode(source, node_type).shape_type
+            if name is None:
+                raise ValueError("撮影対象の本体を指定してください。")
+            settings = (
+                ctrl_shp.icon_capture_settings(name)
+                if saved
+                else _sharing.pasted_settings()
+            )
+            if name != settings.shape_type:
+                raise ValueError(
+                    f"撮影対象は {name} です。"
+                    f"{settings.shape_type} の設定は使えません。"
+                )
+
+            # 見切れや撮影失敗のときは、シーンにも比較欄にも反映しない
+            capture = ctrl_shp.icon_capture
+            image = capture.capture_preview(self.viewport.panel, settings)
+            capture.apply_settings(source, "|persp", settings)
+        except (OSError, ValueError, RuntimeError, OverflowError) as error:
+            qt.QMessageBox.warning(
+                self, "撮影情報を読み込めません", str(error)
+            )
+            return
+
+        # 角度の別表現や格納精度の違いはシーンの実値に揃え、二重撮影を避ける
+        self._timer.stop()
+        self._last = self.capture_settings()
+        self.preview.set_sample(image, self._last)
 
     def _source_changed(self) -> None:
         """有効な本体だけを監視し、通常版と変形版を型名で区別する。"""

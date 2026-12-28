@@ -61,12 +61,32 @@ class Preview(qt.QWidget):
         self.button = qt.QPushButton("プレビューを更新", self)
         controls.addWidget(self.button)
         layout.addLayout(controls)
+        # 配布ファイルと同じ形式で、下段の撮影条件を共有する
+        actions = qt.QHBoxLayout()
+        self.copy_button = qt.QPushButton("撮影情報をコピーする", self)
+        self.paste_button = qt.QPushButton("撮影情報を貼り付ける", self)
+        self.load_button = qt.QPushButton(
+            "現在のアイコンの撮影設定を取得", self
+        )
+        self.copy_button.setToolTip(
+            "現在の向きと形状属性をJSONでコピーします。"
+        )
+        tip = "撮影対象の形状属性と persp に反映します。1回のUndoで戻せます。"
+        self.paste_button.setToolTip(tip)
+        self.load_button.setToolTip(tip)
+        actions.addWidget(self.copy_button)
+        actions.addWidget(self.paste_button)
+        actions.addWidget(self.load_button)
+        layout.addLayout(actions)
         self._missing_icon = False
         self.set_source(None)
 
     def set_source(self, definition: ctrl_shp.ShapeDefinition | None) -> None:
         """確定した対象に応じて配布画像を読み直し、以前の見本を消す。"""
         self.button.setEnabled(definition is not None)
+        self.copy_button.setEnabled(definition is not None)
+        self.paste_button.setEnabled(definition is not None)
+        self.load_button.setEnabled(definition is not None)
         for label in self.current:
             label.clear()
         self._missing_icon = False

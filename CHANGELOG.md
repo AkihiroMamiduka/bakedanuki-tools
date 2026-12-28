@@ -513,6 +513,10 @@
 
 ### Added
 
+- `bdCtrlShpIconEditor` に[撮影情報のコピー・貼り付けと既存設定の取得](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影情報の共有と再撮影)を追加しました。
+  読み込み時は同じ形状の本体と共有カメラ `persp` が変更されます。1回のUndoで両方を戻せます。
+  工程6-16-5-1対応の `bakedanuki-util` と `bdUtilCommands.py` が必要です。更新前のコマンドを
+  ロード済みの場合はシーンを保存してMayaを再起動してください。既存の撮影設定はそのまま使えます。
 - `bdCtrlShpIconEditor` にノード型名と[完成見本の比較](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#構図の調整と完成見本)を追加しました。
   `window.capture_settings()` の角度は本体を基準とした `|persp` の向きになります。以前の0度固定の
   設定が必要な場合は `ctrl_shp.icon_capture.settings_from_source()` を使えます。

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from math import isclose
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -236,6 +237,178 @@ def _enter(window: CtrlShpIconEditorWindow, text: str) -> None:
     line.editingFinished.emit()
 
 
+@pytest.fixture
+def clipboard(monkeypatch: pytest.MonkeyPatch) -> qt.QtCore.QMimeData:
+    """OSのクリップボードを変更せず、コピーしたテキストを次の画面へ渡す。"""
+    from bd_tools.bd_ctrl_shp_icon_editor import _sharing
+
+    data = qt.QtCore.QMimeData()
+    monkeypatch.setattr(_sharing, "_clipboard", lambda: data)
+    return data
+
+
+@pytest.fixture
+def warnings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """モーダルダイアログを表示せず、入力や取得に失敗した理由を記録する。"""
+    messages: list[str] = []
+
+    def warn(*args: object) -> qt.QMessageBox.StandardButton:
+        """警告本文を保存してダイアログを閉じる。"""
+        messages.append(str(args[2]))
+        return qt.QMessageBox.StandardButton.Ok
+
+    monkeypatch.setattr(qt.QMessageBox, "warning", warn)
+    return messages
+
+
+def test_sharing_requires_source(
+    source_window: CtrlShpIconEditorWindow,
+) -> None:
+    """本体の指定・削除・Undo・指定解除に合わせて共有操作を切り替える。"""
+    preview = source_window.preview
+    buttons = preview.copy_button, preview.paste_button, preview.load_button
+    assert not any(button.isEnabled() for button in buttons)
+    _enter(source_window, "arm")
+    assert all(button.isEnabled() for button in buttons)
+    cmds.delete("body")
+    qt.QApplication.processEvents()
+    assert not any(button.isEnabled() for button in buttons)
+    cmds.undo()
+    qt.QApplication.processEvents()
+    assert all(button.isEnabled() for button in buttons)
+    _enter(source_window, "")
+    assert not any(button.isEnabled() for button in buttons)
+
+
+def test_copy_and_paste_after_reopen(
+    source_window: CtrlShpIconEditorWindow,
+    clipboard: qt.QtCore.QMimeData,
+    captures: list[tuple[str, IconCaptureSettings]],
+    warnings: list[str],
+) -> None:
+    """更新待ちでも最新値をコピーし、別の画面で本体とカメラを一緒に戻す。"""
+    from bd_tools import bd_ctrl_shp_icon_editor as icons
+
+    _enter(source_window, "arm")
+    source_window.refresh_preview()
+    scalar = cast(Callable[[str, float], None], cmds.setAttr)
+    scalar("body.rootSize", 0.75)
+    scalar("|persp.rotateY", 70)
+    settings = source_window.capture_settings()
+    cmds.flushUndo()
+    source_window.preview.copy_button.click()
+    assert clipboard.text() == settings.to_json()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    icons.close()
+
+    # 変形版をコピーし、通常版に貼り付けても撮影情報は同じ
+    cmds.createNode("transform", name="other")
+    cmds.createNode("bdCtrlShp_Cube", name="otherShape", parent="other")
+    scalar("otherShape.rootSize", 0.5)
+    scalar("|persp.rotateY", -10)
+    reopened = icons.show()
+    _enter(reopened, "other")
+    before = reopened.capture_settings()
+    captures.clear()
+    reopened.preview.paste_button.click()
+    assert not warnings
+    assert captures == [(reopened.viewport.panel, settings)]
+    assert not reopened.preview.sample[-1].pixmap().isNull()
+    actual = reopened.capture_settings()
+    assert actual.attributes == settings.attributes
+    assert isclose(actual.azimuth, settings.azimuth, abs_tol=1e-6)
+    assert isclose(actual.elevation, settings.elevation, abs_tol=1e-6)
+    assert isclose(actual.roll, settings.roll, abs_tol=1e-6)
+    cmds.undo()
+    assert reopened.capture_settings() == before
+
+
+def test_load_existing_settings_on_each_click(
+    source_window: CtrlShpIconEditorWindow,
+    captures: list[tuple[str, IconCaptureSettings]],
+    warnings: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """変形版から通常版と共通のファイルを毎回読み直し、初期値も復元する。"""
+    from bd_util.maya import ctrl_shp
+
+    _enter(source_window, "arm")
+    path = tmp_path / "icon_capture_settings.json"
+    monkeypatch.setattr(
+        ctrl_shp.ShapeDefinition, "icon_capture_settings_path", path
+    )
+    for settings in (
+        ctrl_shp.IconCaptureSettings(
+            "Cube", 25, 10, attributes={"rootSize": 0.75}
+        ),
+        ctrl_shp.IconCaptureSettings("Cube", 40, 15),
+    ):
+        path.write_text(settings.to_json(), encoding="utf-8")
+        captures.clear()
+        source_window.preview.load_button.click()
+        assert not warnings
+        assert captures == [(source_window.viewport.panel, settings)]
+        actual = source_window.capture_settings()
+        assert actual.attributes == settings.attributes
+        assert isclose(actual.azimuth, settings.azimuth, abs_tol=1e-6)
+        assert path.read_text(encoding="utf-8") == settings.to_json()
+        assert cmds.isConnected("driver.matrix", "body.deformMatrix")
+    cmds.undo()
+    assert source_window.capture_settings().attributes == {"rootSize": 0.75}
+
+
+def test_rejected_settings_keep_scene_and_preview(
+    source_window: CtrlShpIconEditorWindow,
+    clipboard: qt.QtCore.QMimeData,
+    warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """解析・形状照合・ファイル取得・事前撮影で失敗しても元の見本と履歴を保つ。"""
+    from bd_util.maya import ctrl_shp
+
+    _enter(source_window, "arm")
+    source_window.refresh_preview()
+    preview = source_window.preview
+    image = preview.sample[-1].pixmap().cacheKey()
+    before = source_window.capture_settings()
+    cmds.flushUndo()
+
+    def unchanged() -> None:
+        """各操作で警告が1回だけ出て、変更が残っていないことを確認する。"""
+        assert len(warnings) == 1
+        assert warnings.pop()
+        assert source_window.capture_settings() == before
+        assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+        assert preview.sample[-1].pixmap().cacheKey() == image
+
+    for text in (
+        "",
+        "{",
+        ctrl_shp.IconCaptureSettings("Circle", 30, 20).to_json(),
+    ):
+        clipboard.setText(text)
+        preview.paste_button.click()
+        unchanged()
+    monkeypatch.setattr(
+        ctrl_shp.ShapeDefinition,
+        "icon_capture_settings_path",
+        tmp_path / "missing.json",
+    )
+    preview.load_button.click()
+    unchanged()
+
+    def fail(panel: str, settings: IconCaptureSettings) -> qt.QImage:
+        """有効な撮影設定でも画面に収まらない場合を再現する。"""
+        raise RuntimeError("形状が画面からはみ出しています。")
+
+    monkeypatch.setattr(ctrl_shp.icon_capture, "capture_preview", fail)
+    clipboard.setText(ctrl_shp.IconCaptureSettings("Cube", 55, 20).to_json())
+    preview.paste_button.click()
+    unchanged()
+
+
 def test_pick_source_and_read_current_settings(
     source_window: CtrlShpIconEditorWindow,
 ) -> None:
@@ -417,17 +590,9 @@ def test_drop_parent_uses_nearest_body(
 
 
 def test_invalid_source_preserves_previous_until_cleared(
-    source_window: CtrlShpIconEditorWindow, monkeypatch: pytest.MonkeyPatch
+    source_window: CtrlShpIconEditorWindow, warnings: list[str]
 ) -> None:
     """無効な指定には1回ずつ案内を出し、空入力のときだけ対象を解除する。"""
-    messages: list[str] = []
-
-    def warn(*args: object) -> qt.QMessageBox.StandardButton:
-        """モーダル表示を置き換え、対象を指定する案内を記録する。"""
-        messages.append(str(args[2]))
-        return qt.QMessageBox.StandardButton.Ok
-
-    monkeypatch.setattr(qt.QMessageBox, "warning", warn)
     _enter(source_window, "hand")
     original = source_window.source
     assert original is not None
@@ -437,7 +602,7 @@ def test_invalid_source_preserves_previous_until_cleared(
         assert source_window.source_picker.line_edit.text() == "ring"
         assert source_window.source_type_label.text() == "bdCtrlShp_Circle"
     _enter(source_window, "")
-    assert len(messages) == 3 and all("bdCtrlShp" in m for m in messages)
+    assert len(warnings) == 3 and all("bdCtrlShp" in m for m in warnings)
     assert source_window.source is None
     with pytest.raises(ValueError):
         source_window.capture_settings()
