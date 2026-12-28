@@ -78,6 +78,11 @@ class Preview(qt.QWidget):
         actions.addWidget(self.paste_button)
         actions.addWidget(self.load_button)
         layout.addLayout(actions)
+
+        # 配布ファイルを変更する操作は、撮影情報を共有する行と分ける
+        self.save_button = qt.QPushButton("撮影設定を保存", self)
+        self.save_button.setEnabled(False)
+        layout.addWidget(self.save_button)
         self._missing_icon = False
         self.set_source(None)
 

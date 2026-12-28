@@ -89,6 +89,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self.preview.copy_button.clicked.connect(self._copy_settings)
         self.preview.paste_button.clicked.connect(self._paste_settings)
         self.preview.load_button.clicked.connect(self._load_settings)
+        self.preview.save_button.clicked.connect(self._save_settings)
         self.source_picker.changed.connect(self._source_changed)
 
         # 親の破棄でcloseEventを経由しない場合にも再表示の登録を外す
@@ -116,11 +117,67 @@ class CtrlShpIconEditorWindow(qt.QWidget):
                 self, "撮影情報をコピーできません", str(error)
             )
             return
-        button = self.preview.copy_button
+        self._notify(self.preview.copy_button, "撮影情報をコピーしました")
+
+    def _notify(self, button: qt.QPushButton, text: str) -> None:
+        """次の作業を妨げないよう、操作したボタンのそばに結果を短く表示する。"""
         qt.QtWidgets.QToolTip.showText(
-            button.mapToGlobal(button.rect().topLeft()),
-            "撮影情報をコピーしました",
-            button,
+            button.mapToGlobal(button.rect().topLeft()), text, button
+        )
+
+    def _shape_name(self, source: om.MObject) -> ctrl_shp.ShapeName:
+        """撮影対象の実体から通常版・変形版に共通の形状名を得る。"""
+        node_type = om.MFnDependencyNode(source).typeName
+        name = ctrl_shp.ShapeNode(source, node_type).shape_type
+        if name is None:
+            raise ValueError("撮影対象の本体を指定してください。")
+        return name
+
+    def _update_save_button(self) -> None:
+        """対象や開発環境を確認できない場合はファイル更新だけを無効にする。"""
+        button = self.preview.save_button
+        button.setEnabled(False)
+        source = self.source
+        if source is None:
+            button.setToolTip("撮影対象を指定してください。")
+            return
+        try:
+            name = self._shape_name(source)
+            ctrl_shp.icon_capture.development_root(name)
+        except (OSError, ValueError, RuntimeError) as error:
+            button.setToolTip(
+                "開発用の bakedanuki-util を確認できないため、"
+                f"ファイルを更新できません。\n{error}"
+            )
+            return
+        button.setToolTip(
+            f"{name} の撮影設定を上書きします。アイコン画像は変更しません。"
+            "\nファイルの変更はMayaのUndoでは戻せません。"
+        )
+        button.setEnabled(True)
+
+    def _save_settings(self) -> None:
+        """見本を作れる最新の条件を、選択した形状の設定ファイルに保存する。"""
+        source = self.source
+        if source is None or self.is_disposed:
+            return
+        settings = self._refresh(force=False)
+        if settings is None:
+            qt.QMessageBox.warning(
+                self, "撮影設定を保存できません", self.preview.message.text()
+            )
+            return
+        try:
+            name = self._shape_name(source)
+            ctrl_shp.icon_capture.save_settings(name, settings)
+        except (OSError, ValueError, RuntimeError, OverflowError) as error:
+            self._update_save_button()
+            qt.QMessageBox.warning(
+                self, "撮影設定を保存できません", str(error)
+            )
+            return
+        self._notify(
+            self.preview.save_button, f"{name} の撮影設定を保存しました"
         )
 
     def _paste_settings(self) -> None:
@@ -137,10 +194,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         if source is None or self.is_disposed:
             return
         try:
-            node_type = om.MFnDependencyNode(source).typeName
-            name = ctrl_shp.ShapeNode(source, node_type).shape_type
-            if name is None:
-                raise ValueError("撮影対象の本体を指定してください。")
+            name = self._shape_name(source)
             settings = (
                 ctrl_shp.icon_capture_settings(name)
                 if saved
@@ -172,6 +226,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._timer.stop()
         self._watch.remove_many(self._watch.callback_ids)
         self._last = None
+        self._update_save_button()
         source = self.source
         if source is None:
             self.source_type_label.clear()
@@ -216,25 +271,27 @@ class CtrlShpIconEditorWindow(qt.QWidget):
 
     def refresh_preview(self) -> None:
         """現在の構図で再撮影する。失敗した場合は見本の代わりに理由を表示する。"""
+        self._update_save_button()
         self._refresh(force=True)
 
-    def _refresh(self, *, force: bool) -> None:
-        """パンなどで撮影条件が変わらなかった場合は前の見本を使う。"""
+    def _refresh(self, *, force: bool) -> ctrl_shp.IconCaptureSettings | None:
+        """同じ構図の見本を再利用し、保存時も更新待ちの編集まで反映する。"""
         self._timer.stop()
         if self.is_disposed or self.source is None:
-            return
+            return None
         try:
             settings = self.capture_settings()
-            if not force and settings == self._last:
-                return
-            image = ctrl_shp.icon_capture.capture_preview(
-                self.viewport.panel, settings
-            )
-            self.preview.set_sample(image, settings)
-            self._last = settings
-        except (RuntimeError, ValueError) as error:
+            if force or settings != self._last:
+                image = ctrl_shp.icon_capture.capture_preview(
+                    self.viewport.panel, settings
+                )
+                self.preview.set_sample(image, settings)
+                self._last = settings
+            return settings
+        except (RuntimeError, ValueError, OverflowError) as error:
             self._last = None
             self.preview.clear_sample(str(error))
+            return None
 
     def showEvent(self, event: qt.QtGui.QShowEvent) -> None:
         """最小化中にカメラが動いた場合も、復帰後に見本を更新する。"""

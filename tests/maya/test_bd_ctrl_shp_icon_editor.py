@@ -358,6 +358,134 @@ def test_load_existing_settings_on_each_click(
     assert source_window.capture_settings().attributes == {"rootSize": 0.75}
 
 
+@pytest.fixture
+def saves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> list[tuple[str, IconCaptureSettings]]:
+    """実際の開発ファイルに触れず、保存対象と書き込み内容を記録する。"""
+    from bd_util.maya import ctrl_shp
+
+    recorded: list[tuple[str, IconCaptureSettings]] = []
+
+    def root(shape_type: str) -> Path:
+        """テスト用のディレクトリを開発環境として返す。"""
+        return tmp_path
+
+    def save_settings(shape_type: str, settings: IconCaptureSettings) -> Path:
+        """保存を受け付けた形状のパスを返す。"""
+        recorded.append((shape_type, settings))
+        return tmp_path / shape_type / "icon_capture_settings.json"
+
+    capture = ctrl_shp.icon_capture
+    monkeypatch.setattr(capture, "development_root", root)
+    monkeypatch.setattr(capture, "save_settings", save_settings)
+    return recorded
+
+
+def test_save_current_settings(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    captures: list[tuple[str, IconCaptureSettings]],
+    warnings: list[str],
+) -> None:
+    """更新待ちの最新値を検証して保存し、対象の切り替えにも追従する。"""
+    preview = source_window.preview
+    button = preview.save_button
+    assert button.text() == "撮影設定を保存" and not button.isEnabled()
+    _enter(source_window, "arm")
+    assert button.isEnabled()
+    source_window.refresh_preview()
+    current = preview.current[-1].pixmap().cacheKey()
+
+    # 変形版の編集結果を通常版と共通の撮影設定に渡す
+    scalar = cast(Callable[[str, float], None], cmds.setAttr)
+    scalar("body.rootSize", 0.75)
+    scalar("|persp.rotateY", 45)
+    settings = source_window.capture_settings()
+    captures.clear()
+    cmds.flushUndo()
+    button.click()
+    assert captures == [(source_window.viewport.panel, settings)]
+    assert saves == [("Cube", settings)]
+    assert preview.current[-1].pixmap().cacheKey() == current
+    assert source_window.capture_settings() == settings
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    _enter(source_window, "hand")
+    button.click()
+    assert saves[1:] == [("Circle", source_window.capture_settings())]
+    assert not warnings
+    _enter(source_window, "")
+    assert not button.isEnabled()
+
+
+def test_distribution_disables_only_save(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    clipboard: qt.QtCore.QMimeData,
+    warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """開発版を確認できない場合も見本の比較と設定の共有を利用できる。"""
+    from bd_util.maya import ctrl_shp
+
+    def unavailable(shape_type: str) -> Path:
+        """配布先に生成スクリプトがない状態を再現する。"""
+        raise ValueError("生成スクリプトがありません。")
+
+    preview = source_window.preview
+    with monkeypatch.context() as patch:
+        patch.setattr(ctrl_shp.icon_capture, "development_root", unavailable)
+        _enter(source_window, "arm")
+        assert not preview.save_button.isEnabled()
+        assert "開発用の bakedanuki-util" in preview.save_button.toolTip()
+        preview.save_button.click()
+        source_window.refresh_preview()
+        assert not preview.sample[-1].pixmap().isNull()
+        assert preview.paste_button.isEnabled()
+        assert preview.load_button.isEnabled()
+        preview.copy_button.click()
+        assert clipboard.text() == source_window.capture_settings().to_json()
+        assert not saves and not warnings
+
+    # 対象を変更したら更新可否を改めて確認する
+    _enter(source_window, "hand")
+    assert preview.save_button.isEnabled()
+
+
+def test_save_failure_preserves_scene(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """撮影失敗と保存失敗のどちらでも警告し、シーンの設定と履歴を保つ。"""
+    from bd_util.maya import ctrl_shp
+
+    def failed_preview(panel: str, settings: IconCaptureSettings) -> qt.QImage:
+        """撮影範囲を超えた条件を再現する。"""
+        raise RuntimeError("見切れています。")
+
+    def failed_save(shape_type: str, settings: IconCaptureSettings) -> Path:
+        """環境確認後にファイルを更新できなくなった場合を再現する。"""
+        raise OSError("書き込みに失敗しました。")
+
+    _enter(source_window, "arm")
+    before = source_window.capture_settings()
+    button = source_window.preview.save_button
+    cmds.flushUndo()
+    with monkeypatch.context() as patch:
+        patch.setattr(ctrl_shp.icon_capture, "capture_preview", failed_preview)
+        button.click()
+        assert not saves
+        assert len(warnings) == 1 and "見切れ" in warnings.pop()
+    monkeypatch.setattr(ctrl_shp.icon_capture, "save_settings", failed_save)
+    button.click()
+    assert len(warnings) == 1 and "書き込み" in warnings.pop()
+    assert source_window.capture_settings() == before
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_rejected_settings_keep_scene_and_preview(
     source_window: CtrlShpIconEditorWindow,
     clipboard: qt.QtCore.QMimeData,

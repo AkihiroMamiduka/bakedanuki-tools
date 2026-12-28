@@ -513,6 +513,9 @@
 
 ### Added
 
+- `bdCtrlShpIconEditor` に[撮影設定を保存](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加しました。
+  工程6-16-5-2対応の `bakedanuki-util` が必要です。開発環境で指定した形状のJSONだけを更新します。
+  通常版と変形版は同じファイルを使用し、既存の設定はそのまま使えます。
 - `bdCtrlShpIconEditor` に[撮影情報のコピー・貼り付けと既存設定の取得](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影情報の共有と再撮影)を追加しました。
   読み込み時は同じ形状の本体と共有カメラ `persp` が変更されます。1回のUndoで両方を戻せます。
   工程6-16-5-1対応の `bakedanuki-util` と `bdUtilCommands.py` が必要です。更新前のコマンドを
