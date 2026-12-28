@@ -490,6 +490,8 @@
 
 ### Fixed
 
+- `bdCtrlShpIconEditor` で作成直後の変形版が見本に写り込む問題を修正しました。
+  工程6-16-5-10-1に対応した `bakedanuki-util` を使用してください。既存の撮影設定はそのまま使えます。
 - `bdCtrlShpIconEditor` を閉じると `cleanupModelPanelBar` で構文エラーが出る問題を修正しました。
   パネルの作成前に親レイアウトに名前を付け、終了処理が未定義の場合にも対応しました。
 - `bdCtrlShpEditor` で変形版の形状タイプを連続変更した後や `None` で削除した直後に、
