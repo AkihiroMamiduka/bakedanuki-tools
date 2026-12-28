@@ -124,7 +124,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         return self.source_picker.node
 
     def capture_settings(self) -> ctrl_shp.IconCaptureSettings:
-        """現在の静的な形状属性と、本体から見た標準カメラの向きを取得する。"""
+        """形状属性、Draw Style、本体から見た標準カメラの向きを取得する。"""
         source = self.source
         if source is None:
             raise ValueError("撮影対象の bdCtrlShp 本体を指定してください。")
@@ -304,7 +304,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._read_settings(saved=True)
 
     def _read_settings(self, *, saved: bool) -> None:
-        """見本を作れることを確認してから、形状とカメラをまとめて更新する。"""
+        """見本の撮影後に形状属性、Draw Style、カメラをまとめて更新する。"""
         source = self.source
         if source is None or self.is_disposed:
             return
@@ -390,7 +390,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._refresh(force=True)
 
     def _refresh(self, *, force: bool) -> ctrl_shp.IconCaptureSettings | None:
-        """同じ構図の見本を再利用し、保存時も更新待ちの編集まで反映する。"""
+        """撮影設定が同じ見本を再利用し、保存時も更新待ちの編集まで反映する。"""
         self._timer.stop()
         if self.is_disposed or self.source is None:
             return None

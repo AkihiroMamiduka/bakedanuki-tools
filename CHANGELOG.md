@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpIconEditor` で本体の[Draw Style](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定と描画の追加計画)を
+  見本、コピー、保存、読み込み、撮影に反映します。Fillを扱うには `bakedanuki-util` も更新してください。
+  既存の撮影設定は移行不要です。`drawStyle` のない設定を適用すると本体はLineに戻り、線幅は維持されます。
+
 - `bdCtrlShpIconEditor` の「撮影情報」を「撮影設定」に変更し、通知やエラーの表記も統一しました。
   4ツールで[共通の仕切り線](bakedanuki/bakedanuki-tools/docs/architecture.md#仕切り線の共通化)を使うため、
   `HorizontalSeparator` を含む `bakedanuki-util` と一緒に更新してください。開閉状態は引き継がれます。

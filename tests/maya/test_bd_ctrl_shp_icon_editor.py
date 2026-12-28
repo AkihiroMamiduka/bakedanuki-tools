@@ -347,8 +347,10 @@ def test_copy_and_paste_after_reopen(
     source_window.refresh_preview()
     scalar = cast(Callable[[str, float], None], cmds.setAttr)
     scalar("body.rootSize", 0.75)
+    scalar("body.drawStyle", 1)
     scalar("|persp.rotateY", 70)
     settings = source_window.capture_settings()
+    assert settings.attributes["drawStyle"] == 1
     cmds.flushUndo()
     source_window.preview.copy_button.click()
     assert notices == ["撮影設定をコピーしました"]
@@ -369,6 +371,7 @@ def test_copy_and_paste_after_reopen(
     assert not warnings
     assert captures == [(reopened.viewport.panel, settings)]
     assert not reopened.preview.sample[-1].pixmap().isNull()
+    assert cmds.getAttr("otherShape.drawStyle") == 1
     actual = reopened.capture_settings()
     assert actual.attributes == settings.attributes
     assert isclose(actual.azimuth, settings.azimuth, abs_tol=1e-6)
@@ -376,6 +379,7 @@ def test_copy_and_paste_after_reopen(
     assert isclose(actual.roll, settings.roll, abs_tol=1e-6)
     cmds.undo()
     assert reopened.capture_settings() == before
+    assert cmds.getAttr("otherShape.drawStyle") == 0
 
 
 def test_load_existing_settings_on_each_click(
@@ -393,12 +397,11 @@ def test_load_existing_settings_on_each_click(
     monkeypatch.setattr(
         ctrl_shp.ShapeDefinition, "icon_capture_settings_path", path
     )
-    for settings in (
-        ctrl_shp.IconCaptureSettings(
-            "Cube", 25, 10, attributes={"rootSize": 0.75}
-        ),
-        ctrl_shp.IconCaptureSettings("Cube", 40, 15),
-    ):
+    # Fillの設定を読み込んだ後、描画指定のない従来のJSONでLineに戻す
+    fill = ctrl_shp.IconCaptureSettings(
+        "Cube", 25, 10, attributes={"rootSize": 0.75, "drawStyle": 1}
+    )
+    for settings in (fill, ctrl_shp.IconCaptureSettings("Cube", 40, 15)):
         path.write_text(settings.to_json(), encoding="utf-8")
         captures.clear()
         source_window.preview.load_button.click()
@@ -409,8 +412,9 @@ def test_load_existing_settings_on_each_click(
         assert isclose(actual.azimuth, settings.azimuth, abs_tol=1e-6)
         assert path.read_text(encoding="utf-8") == settings.to_json()
         assert cmds.isConnected("driver.matrix", "body.deformMatrix")
+    assert cmds.getAttr("body.drawStyle") == 0
     cmds.undo()
-    assert source_window.capture_settings().attributes == {"rootSize": 0.75}
+    assert source_window.capture_settings().attributes == fill.attributes
 
 
 @pytest.fixture
@@ -455,6 +459,7 @@ def test_save_current_settings(
     # 変形版の編集結果を通常版と共通の撮影設定に渡す
     scalar = cast(Callable[[str, float], None], cmds.setAttr)
     scalar("body.rootSize", 0.75)
+    scalar("body.drawStyle", 1)
     scalar("|persp.rotateY", 45)
     settings = source_window.capture_settings()
     captures.clear()
@@ -462,6 +467,7 @@ def test_save_current_settings(
     button.click()
     assert captures == [(source_window.viewport.panel, settings)]
     assert saves == [("Cube", settings)]
+    assert settings.attributes == {"rootSize": 0.75, "drawStyle": 1}
     assert preview.current[-1].pixmap().cacheKey() == current
     assert source_window.capture_settings() == settings
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -957,9 +963,10 @@ def test_pick_source_and_read_current_settings(
     assert source_window.capture_settings().shape_type == "Cube"
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
-    # 指定後の編集にも追従し、変形入力と描画の設定は撮影設定に含めない
+    # 形状の編集に追従し、変形入力、線幅、表示色は撮影設定に含めない
     set_scalar = cast(Callable[[str, float], None], cmds.setAttr)
     set_scalar("body.rootSize", 2.5)
+    set_scalar("body.drawWidth", 57)
     set_scalar("body.overrideColor", 6)
     assert source_window.capture_settings().attributes == {"rootSize": 2.5}
     assert cmds.isConnected("driver.matrix", "body.deformMatrix")
@@ -1143,8 +1150,18 @@ def test_auto_preview_after_adjustments(
             (source_window.viewport.panel, source_window.capture_settings())
         ]
 
-    # パンでは撮影方向が変わらず、解除済みの対象も再撮影しない
+    # Draw Styleだけを変更しても見本を更新し、Lineは初期値として省略する
+    for style in (1, 0):
+        captures.clear()
+        scalar("body.drawStyle", style)
+        settle()
+        ((panel, settings),) = captures
+        assert panel == source_window.viewport.panel
+        assert settings.attributes.get("drawStyle") == (1 if style else None)
+
+    # 線幅とパンでは撮影条件が変わらず、解除済みの対象も再撮影しない
     captures.clear()
+    scalar("body.drawWidth", 57)
     scalar("|persp.translateX", 10.0)
     settle()
     assert not captures

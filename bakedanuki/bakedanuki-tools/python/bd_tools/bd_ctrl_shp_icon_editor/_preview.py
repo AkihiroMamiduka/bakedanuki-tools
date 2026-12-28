@@ -82,9 +82,12 @@ class Preview(qt.QWidget):
         self.save_button = qt.QPushButton("保存する", content)
         self.load_button = qt.QPushButton("既存の設定を取得する", content)
         self.copy_button.setToolTip(
-            "現在の向きと形状属性をJSONでコピーします。"
+            "現在の向き、形状属性、Draw Style をJSONでコピーします。"
         )
-        tip = "撮影対象の形状属性と persp に反映します。1回のUndoで戻せます。"
+        tip = (
+            "撮影対象の形状属性、Draw Style と persp に反映します。"
+            "\n1回のUndoで戻せます。"
+        )
         self.paste_button.setToolTip("クリップボードの撮影設定を" + tip)
         self.load_button.setToolTip("保存済みの撮影設定を" + tip)
         settings.addWidget(self.copy_button, 0, 0)
