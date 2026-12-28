@@ -1252,7 +1252,7 @@ toolsの `QProcess` が `mayapy.exe` で生成コマンドを呼び、コマン�
 #### 工程6-18から6-21の分担
 
 [追加の開発計画](roadmap.md#bdctrlshpeditorの開発計画)では、属性の判定・計算・設定適用を
-UIを開かずに実行できるようにします。以下は実装前の分担です。
+UIを開かずに実行できるようにします。各工程の担当を以下に示します。
 
 | 工程 | bakedanuki-util | bakedanuki-tools |
 | --- | --- | --- |

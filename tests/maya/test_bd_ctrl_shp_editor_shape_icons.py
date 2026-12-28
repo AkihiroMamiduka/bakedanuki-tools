@@ -338,7 +338,7 @@ def test_category_grid_reuses_icons_and_keeps_cell_positions(
         "矢印2D",
         "矢印3D",
         "軸カラー",
-        "設定",
+        "その他",
     ]
     positions = [categories.button(i).geometry() for i in range(8)]
     assert len({rect.x() for rect in positions}) == 4

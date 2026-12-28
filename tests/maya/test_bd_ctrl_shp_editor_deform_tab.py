@@ -11,7 +11,7 @@ import pytest
 from maya import cmds
 from maya.api import OpenMaya as om
 
-from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
+from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow, EditorDeformInputs
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ctrl_shp import _connections, operation
 from bd_util.ui import (
@@ -240,15 +240,24 @@ def test_axis_color_edits_only_scale(
     window.tabs.setCurrentIndex(3)
     _events()
     panel = window.deform_panel
-    assert panel.isVisible() and panel.type_combo.currentText() == "Scale"
-    assert not panel.type_combo.isEnabled()
+    combo = panel.type_combo
+    assert panel.isVisible() and combo.isEnabled()
+    assert combo.count() == 1 and combo.currentText() == "Scale"
+    assert "Scale固定" in combo.toolTip()
     assert not cmds.objExists("armBDMainShape.deformType")
     assert tuple(panel.rows) == ("deformScale",)
     _connect_scale(window)
     assert cmds.isConnected("driver.scale", "armBDMainShape.deformScale")
 
-    # Scale専用でも初回は一括接続から成分ごとに自動変換する
+    # 唯一の候補の表示番号 0 を Matrix として書き込まない
     cmds.flushUndo()
+    with patch.object(EditorDeformInputs, "set_type") as set_type:
+        _activate(combo, 0)
+        set_type.assert_not_called()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.isConnected("driver.scale", "armBDMainShape.deformScale")
+
+    # Scale専用でも初回は一括接続から成分ごとに自動変換する
     _activate(panel.mode_combo, 1)
     for axis in "XYZ":
         name = "deformScale" + axis
@@ -278,8 +287,11 @@ def test_scale_only_mixed_selection_filters_connections(
     window.tabs.setCurrentIndex(3)
     _events()
     panel = window.deform_panel
-    assert panel.type_combo.currentText() == "Matrix"
-    assert "軸カラー" in panel.type_combo.toolTip()
+    combo = panel.type_combo
+    labels = ("Matrix", "Scale", "Quat", "Rotate")
+    assert tuple(combo.itemText(i) for i in range(combo.count())) == labels
+    assert combo.currentText() == "Matrix"
+    assert "軸カラー" in combo.toolTip()
     row = panel.rows["deformMatrix"]
     assert (
         row.button.text() == "切断" and row.node_picker.node_name == "driver"
@@ -306,10 +318,17 @@ def test_scale_only_mixed_selection_filters_connections(
     _activate(panel.type_combo, 3)
     assert tuple(panel.rows) == ("deformRotate", "deformRotateOrder")
     _select("hand")
-    assert not panel.type_combo.isEnabled()
+    assert combo.isEnabled() and combo.count() == 1
+    assert combo.currentText() == "Scale"
     assert tuple(panel.rows) == ("deformScale",)
+
+    # 軸カラー単独から混在・通常の選択に戻すと、タイプの表示順と値が復元される
+    _select(*order)
+    assert tuple(combo.itemText(i) for i in range(combo.count())) == labels
+    assert combo.currentText() == "Rotate"
     _select("arm")
-    assert panel.type_combo.isEnabled() and not panel.type_combo.toolTip()
+    assert combo.isEnabled() and not combo.toolTip()
+    assert combo.count() == 4 and combo.currentText() == "Rotate"
     assert tuple(panel.rows) == ("deformRotate", "deformRotateOrder")
 
 

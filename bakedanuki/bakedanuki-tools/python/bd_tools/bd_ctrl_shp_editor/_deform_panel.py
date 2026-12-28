@@ -19,6 +19,7 @@ from ._deform_row import DeformRow
 
 __all__ = ["DeformPanel"]
 
+_TYPE_LABELS = ("Matrix", "Scale", "Quat", "Rotate")
 _GROUPS = ("deformMatrix", "deformScale", "deformQuat", "deformRotate")
 _MODES: tuple[Literal["compound", "components"], ...] = (
     "compound",
@@ -81,9 +82,7 @@ class DeformPanel(qt.QWidget):
         choices = qt.QGridLayout()
         choices.setColumnStretch(1, 1)
         layout.addLayout(choices)
-        self.type_combo = _Choice(
-            "変形タイプ", ("Matrix", "Scale", "Quat", "Rotate"), self
-        )
+        self.type_combo = _Choice("変形タイプ", _TYPE_LABELS, self)
         self.mode_combo = _Choice("接続方式", ("一括", "成分別"), self)
         self._mode_label = qt.QLabel("接続方式", self)
         choices.addWidget(qt.QLabel("変形タイプ", self), 0, 0)
@@ -169,8 +168,15 @@ class DeformPanel(qt.QWidget):
         if fixed:
             kinds.add(states[0].settings.deform_type)
         kind = kinds.pop() if len(kinds) == 1 else -1
-        self.type_combo.setEnabled(not fixed)
-        self.type_combo.setCurrentIndex(kind)
+        # 軸カラーだけのときは表示上の先頭が Scale になり、属性の番号とは異なる
+        labels = ("Scale",) if fixed else _TYPE_LABELS
+        combo = self.type_combo
+        if combo.count() != len(labels):
+            with qt.QtCore.QSignalBlocker(combo):
+                combo.clear()
+                for label in labels:
+                    combo.addItem(label)
+        combo.setCurrentIndex(0 if fixed else kind)
         self._group = _GROUPS[kind] if kind >= 0 else ""
         mixed = has_fixed and not fixed
         if fixed:
@@ -327,7 +333,9 @@ class DeformPanel(qt.QWidget):
             self._refresh()
 
     def _set_type(self, index: int) -> None:
-        """現在の配線を保ってタイプだけを変更する。"""
+        """Scale 固定の再選択は編集せず、変更可能なときだけタイプを指定する。"""
+        if self.type_combo.count() == 1:
+            return
         self._edit(
             lambda inputs: inputs.set_type(*self._names, deform_type=index)
         )

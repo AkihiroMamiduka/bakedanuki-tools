@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[形状・変形・フォーカスの表示](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状変形フォーカスの表示)を調整しました。
+  Gear のカテゴリ名を「その他」に変更し、縦スクロール時にも形状一覧の8列を収めやすくしました。
+  軸カラーの変形タイプは `Scale` だけを選べる状態で表示します。本体・フォーカスの有効化と
+  設定欄の間に仕切り線を追加しました。カテゴリ名の変更には工程6-18-1の `bakedanuki-util` も
+  併せて更新してください。シーンや個人設定の移行は不要です。
+
 - `bdCtrlShpIconEditor` の[撮影用Mayaの起動](bakedanuki/bakedanuki-tools/docs/architecture.md#工程6-17-mayaの別プロセス実行)に
   `bakedanuki-util` の共通APIを使用します。操作中と同じインストール先のMayaで撮影し、
   設定の保存と画像更新の手順は変わりません。工程6-17に対応したutilに更新してください。

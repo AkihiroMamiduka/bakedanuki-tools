@@ -63,6 +63,36 @@ def window() -> Iterator[CtrlShpEditorWindow]:
         _scene(new=True, force=True)
 
 
+def test_separators_below_enable_checks(window: CtrlShpEditorWindow) -> None:
+    """本体・フォーカス・枠の変形を切り替えてもチェック直下の線を保つ。"""
+    from bd_util.ui import HorizontalSeparator
+
+    def check_separator(check: qt.QCheckBox) -> None:
+        """同じ領域でチェックの直後に表示する横線を調べる。"""
+        layout = check.parentWidget().layout()
+        line = layout.itemAt(layout.indexOf(check) + 1).widget()
+        assert isinstance(line, HorizontalSeparator)
+        assert check.isVisible() and line.isVisible()
+        assert check.geometry().bottom() < line.y()
+        assert line.width() == check.width()
+
+    # 枠が存在しない間も先頭の線を残し、作成後は変形欄も確認する
+    tab = window.focus_tab
+    check_separator(tab.check)
+    _click(tab.check)
+    check_separator(tab.check)
+    check_separator(tab.deformable_check)
+    _click(tab.deformable_check)
+    check_separator(tab.deformable_check)
+
+    # 本体側の仕切りはスクロールする変形入力と独立している
+    window.tabs.setCurrentIndex(3)
+    _events()
+    check_separator(window.deformable_check)
+    _click(window.deformable_check)
+    check_separator(window.deformable_check)
+
+
 def test_toggle_restores_range_and_frame(window: CtrlShpEditorWindow) -> None:
     """OFF中は詳細を隠し、再作成とUndoの両方で軸、距離、枠の状態を戻す。"""
     tab = window.focus_tab
@@ -248,7 +278,7 @@ def test_copy_scale_only_to_focus(window: CtrlShpEditorWindow) -> None:
     copy.trigger()
     _events()
     assert panel.type_combo.currentText() == "Scale"
-    assert panel.type_combo.isEnabled()
+    assert panel.type_combo.isEnabled() and panel.type_combo.count() == 4
     assert panel.rows["deformScale"].node_picker.node_name == "driver"
     assert cmds.isConnected("driver.scale", _ARM + ".deformScale")
     assert not cmds.objExists(_BODY + ".deformType")

@@ -11,7 +11,12 @@ from maya.api import OpenMaya as om
 
 from bd_util.maya import ctrl_shp
 from bd_util.maya.ui import MayaCallbackRegistry, maya_standard_control_height
-from bd_util.ui import FloatStepProfile, add_menu_section, qt
+from bd_util.ui import (
+    FloatStepProfile,
+    HorizontalSeparator,
+    add_menu_section,
+    qt,
+)
 
 from ._deform_check import DeformableCheck, TargetCheck
 from ._deform_panel import DeformPanel
@@ -67,6 +72,7 @@ class FocusTab(qt.QWidget):
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setAlignment(qt.Qt.AlignmentFlag.AlignTop)
         layout.addWidget(self.check)
+        layout.addWidget(HorizontalSeparator(self))
 
         self.attributes = ShapeAttributes(
             self, "focus", FloatStepProfile(self), can_negate
@@ -104,6 +110,7 @@ class FocusTab(qt.QWidget):
         self.deformable_check = DeformableCheck(content, role="focus")
         self.deform_panel = DeformPanel(content, can_edit)
         deform.addWidget(self.deformable_check)
+        deform.addWidget(HorizontalSeparator(content))
         deform.addWidget(self.deform_panel)
         self.deform_group.toggle_action.toggled.connect(self._expand)
         self.check.clicked.connect(self._enable)

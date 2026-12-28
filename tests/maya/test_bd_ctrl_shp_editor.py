@@ -1462,7 +1462,7 @@ def test_shape_combo_wheel_requires_focus_and_never_deletes(
 def test_shape_combo_wheel_stops_at_last_shape(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """軸カラーから設定へ進み、末尾のGearでは先頭へ回り込まない。"""
+    """軸カラーから「その他」へ進み、末尾のGearでは先頭へ回り込まない。"""
     _select_cubes(window)
     window.wheel_menu.override_actions[True].trigger()
     combo = window.shape_combo

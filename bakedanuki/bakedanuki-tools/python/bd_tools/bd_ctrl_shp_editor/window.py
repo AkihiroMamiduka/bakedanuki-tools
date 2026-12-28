@@ -32,6 +32,7 @@ from bd_util.ui import (
     STANDARD_ATTRIBUTE_EDITOR_WIDTH,
     FloatStepProfile,
     GroupBox,
+    HorizontalSeparator,
     TreeReorderRequest,
     UnfocusedWheelMenu,
     ValueDragMode,
@@ -329,6 +330,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         deform_layout = qt.QVBoxLayout(deform_tab)
         deform_layout.setContentsMargins(6, 6, 6, 6)
         deform_layout.addWidget(self.deformable_check)
+        deform_layout.addWidget(HorizontalSeparator(deform_tab))
         scroll = qt.QScrollArea(deform_tab)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(qt.QFrame.Shape.NoFrame)

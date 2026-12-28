@@ -276,6 +276,8 @@ class ShapeIcons(CollapsibleGroup):
                 continue
             button = qt.QToolButton(icons)
             button.setIconSize(qt.QSize(32, 32))
+            # 縦スクロール時はスタイルの余白を縮め、画像と左右の枠を8列に収める
+            button.setMinimumWidth(button.iconSize().width() + 2)
             button.setFixedHeight(36)
             button.setSizePolicy(
                 qt.QSizePolicy.Policy.Expanding, qt.QSizePolicy.Policy.Fixed
