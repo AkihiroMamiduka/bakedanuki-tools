@@ -43,8 +43,9 @@ class PublishJob(qt.QtCore.QProcess):
         command = ctrl_shp.icon_capture.publish_command(name)
         super().__init__(qt.QApplication.instance())
         self.setObjectName(_JOB_NAME)
-        self.shape_type = name
+        self.shape_type: ctrl_shp.ShapeName = name
         self.saved = saved
+        self.display_error = ""
         self._command = command
         self.errorOccurred.connect(self._failed_to_start)
         self.finished.connect(self._finished)
@@ -65,6 +66,14 @@ class PublishJob(qt.QtCore.QProcess):
             self.exitStatus() == self.ExitStatus.NormalExit
             and self.exitCode() == 0
         ):
+            # 起動後の開発リロードで再生成された画面にも、現在の通知先から配る
+            from .._shared.ctrl_shp_icons import icon_updates
+
+            try:
+                icon_updates.reload(self.shape_type)
+            except (OSError, ValueError, RuntimeError) as error:
+                # ファイル更新後の読み込み失敗を、生成コマンドの失敗と区別する
+                self.display_error = str(error)
             self._complete("")
             return
 

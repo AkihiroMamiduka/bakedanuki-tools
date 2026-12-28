@@ -135,6 +135,119 @@ def test_icon_grid_and_both_shape_versions(
                 assert image.copy(8, 8, 8, 8) != ordinary.copy(8, 8, 8, 8)
 
 
+def test_refresh_icon_preserves_filtered_tree_and_category(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """選択中の通常版と検索対象外の変形版だけを更新し、印と色見本を保つ。"""
+    editor = window.editor
+    editor.set_shape("arm", shape_type="Cube")
+    editor.set_shape("hand", shape_type="Cube", deformable=True)
+    # standaloneではインデックスの色を取得できないため、RGBを直接設定する
+    editor.set_values(
+        "hand",
+        values={
+            "overrideEnabled": True,
+            "overrideRGBColors": True,
+            "overrideColorB": 1.0,
+        },
+    )
+    cmds.createNode("transform", name="armGuide", skipSelect=True)
+    editor.add_controllers("armGuide", parent=editor.create_group("Guide"))
+    editor.set_shape("armGuide", shape_type="Circle")
+    cmds.select("arm", replace=True)
+    window.refresh()
+    _check(window, "Cube")
+
+    # カテゴリ表示で通常版を選び、別形状の枝は閉じておく
+    group = window.shape_icons
+    group.category_action.trigger()
+    window.search_edit.setText("arm")
+    _events()
+    tree = window.controller_tree
+    arm, hand, folder = (tree.topLevelItem(i) for i in range(3))
+    folder.setExpanded(False)
+    assert hand.isHidden() and not folder.isHidden()
+    before = hand.icon(0).pixmap(32, 16).toImage()
+    assert before.pixelColor(25, 8).alpha()
+    tooltip = hand.toolTip(0)
+    other = folder.child(0).icon(0).cacheKey()
+    buttons = group.buttons
+    keys = {name: button.icon().cacheKey() for name, button in buttons.items()}
+    cmds.flushUndo()
+
+    # ファイルを変更せず、配布画像とは異なる単色の画像を渡す
+    image = qt.QImage(64, 64, qt.QImage.Format.Format_RGBA8888)
+    color = qt.QColor("#347eba")
+    image.fill(color)
+    window.refresh_icon("Cube", image)
+    _check(window, "Cube")
+    assert group.category_action.isChecked() and group.is_expanded()
+    cube = buttons["Cube"]
+    assert group.categories.current_index() == 2 and cube.isVisible()
+    updated = cube.icon().pixmap(32, 32).toImage()
+    assert updated.pixelColor(0, 0) == color
+    changed = [
+        name
+        for name, button in buttons.items()
+        if button.icon().cacheKey() != keys[name]
+    ]
+    assert changed == ["Cube"]
+    assert window.search_edit.text() == "arm" and hand.isHidden()
+    assert arm.isSelected() and tree.selection() == ("arm",)
+    assert cmds.ls(selection=True) == ["arm"]
+    assert not folder.isExpanded()
+    assert folder.child(0).icon(0).cacheKey() == other
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 検索を解除しても変形版には右下の印と元の色見本が残る
+    window.search_edit.clear()
+    group.list_action.trigger()
+    _events()
+    assert not hand.isHidden() and hand.toolTip(0) == tooltip
+    ordinary = arm.icon(0).pixmap(32, 16).toImage()
+    marked = hand.icon(0).pixmap(32, 16).toImage()
+    assert ordinary.pixelColor(0, 0) == marked.pixelColor(0, 0) == color
+    assert ordinary.pixelColor(12, 12) == color
+    assert marked.pixelColor(12, 12) == before.pixelColor(12, 12) != color
+    assert marked.copy(18, 1, 14, 14) == before.copy(18, 1, 14, 14)
+    assert cube.icon().pixmap(32, 32).toImage() == updated
+
+    # 更新後に別の行でCircleを使っても既存の画像を共有する
+    editor.set_shape("arm", shape_type="Circle")
+    _check(window, "Circle")
+    assert arm.icon(0).cacheKey() == other
+
+
+def test_refresh_icon_before_first_row(window: CtrlShpEditorWindow) -> None:
+    """一覧が非表示で対象行がなくても、後から登録する両版に新画像を使う。"""
+    group = window.shape_icons
+    assert not group.isVisible()
+    image = qt.QImage(64, 64, qt.QImage.Format.Format_RGBA8888)
+    color = qt.QColor("#d73961")
+    image.fill(color)
+    window.refresh_icon("Circle", image)
+    assert not group.isVisible()
+
+    # 更新時にツリーのキャッシュになかった形状を、通常版と変形版で追加する
+    editor = window.editor
+    for name in ("left", "right"):
+        cmds.createNode("transform", name=name, skipSelect=True)
+    editor.add_controllers("left", "right")
+    editor.set_shape("left", shape_type="Circle")
+    editor.set_shape("right", shape_type="Circle", deformable=True)
+    cmds.select("left", "right", replace=True)
+    window.refresh()
+    _check(window, "Circle")
+    assert group.isVisible() and group.list_action.isChecked()
+    button = group.buttons["Circle"]
+    assert button.icon().pixmap(32, 32).toImage().pixelColor(0, 0) == color
+    for index in (2, 3):
+        row = window.controller_tree.topLevelItem(index)
+        icon = row.icon(0).pixmap(32, 16).toImage()
+        assert icon.pixelColor(0, 0) == color
+        assert (icon.pixelColor(12, 12) != color) == (index == 3)
+
+
 def test_only_shape_type_stays_fixed_when_scrolling(
     window: CtrlShpEditorWindow,
 ) -> None:

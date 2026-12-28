@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, cast
 
 from maya.api import OpenMaya as om
@@ -59,6 +59,21 @@ def _blank() -> qt.QPixmap:
     pixmap = qt.QPixmap(DECORATION_SIZE)
     pixmap.fill(qt.Qt.GlobalColor.transparent)
     return pixmap
+
+
+def _base_icon(image: qt.QImage) -> qt.QIcon:
+    """両版に共通する形状画像を縮小し、右側を色見本のために空ける。"""
+    scaled = qt.QPixmap.fromImage(image).scaled(
+        _ICON_SIZE,
+        _ICON_SIZE,
+        qt.Qt.AspectRatioMode.KeepAspectRatio,
+        qt.Qt.TransformationMode.SmoothTransformation,
+    )
+    pixmap = _blank()
+    painter = qt.QPainter(pixmap)
+    painter.drawPixmap(0, 0, scaled)
+    painter.end()
+    return _icon(pixmap)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +145,7 @@ class _Target:
 
     parent: om.MObjectHandle
     shape: om.MObjectHandle | None = None
+    node_type: str | None = None
     callbacks: tuple[int, ...] = ()
     view: Appearance = Appearance("")
 
@@ -173,20 +189,30 @@ class TreeAppearance(qt.QObject):
             painter.setPen(qt.QColor("#173536"))
             painter.setBrush(qt.QColor("#4ce6cd"))
             painter.drawEllipse(10, 10, 5, 5)
+            painter.end()
+            self._icons[node_type] = _icon(pixmap)
         else:
-            source = qt.QPixmap(str(definition.icon_path))
-            image = source.scaled(
-                _ICON_SIZE,
-                _ICON_SIZE,
-                qt.Qt.AspectRatioMode.KeepAspectRatio,
-                qt.Qt.TransformationMode.SmoothTransformation,
-            )
-            pixmap = _blank()
-            painter = qt.QPainter(pixmap)
-            painter.drawPixmap(0, 0, image)
-        painter.end()
-        self._icons[node_type] = _icon(pixmap)
+            image = qt.QImage(str(definition.icon_path))
+            self._icons[node_type] = _base_icon(image)
         return self._icons[node_type]
+
+    def refresh_icon(self, name: ctrl_shp.ShapeName, image: qt.QImage) -> None:
+        """再撮影した形状の両版だけを更新し、行ごとの色と説明を維持する。"""
+        # 後から追加する行でも、変形版の印は新しい通常版に重ねる
+        definition = ctrl_shp.shape_definition(name)
+        self._icons[definition.node_type] = _base_icon(image)
+        self._icons.pop(definition.deformable_node_type, None)
+
+        # 非表示の行を含めて登録時の型で照合し、シーンを再照会しない
+        types = (definition.node_type, definition.deformable_node_type)
+        for key, target in self._targets.items():
+            node_type = target.node_type
+            if node_type is None or node_type not in types:
+                continue
+            target.view = replace(
+                target.view, icon=self._shape_icon(node_type)
+            )
+            self._apply(key, target.view)
 
     def sync(
         self,
@@ -256,11 +282,13 @@ class TreeAppearance(qt.QObject):
         target = self._targets[key]
         callbacks: list[int] = []
         target.shape = None
+        target.node_type = None
         label = shape_label(state)
         if len(state.main_shapes) == 1:
             main = state.main_shapes[0]
             shape = om.MObjectHandle(main.m_obj)
             target.shape = shape
+            target.node_type = main.node_type
             for handle in (target.parent, shape):
                 node = handle.object()
                 callbacks.append(

@@ -17,6 +17,7 @@ from bd_util.maya.ui import (
 from bd_util.ui import qt
 
 from .._dev.reopen_targets import CTRL_SHP_ICON_EDITOR_REOPEN
+from .._shared.ctrl_shp_icons import icon_updates
 from . import _sharing
 from ._preview import Preview
 from ._publish import PublishJob, active_job
@@ -97,6 +98,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
 
         # 開き直した場合は先の画面から始めた再撮影の完了だけを待つ
         self._started_here = False
+        icon_updates.changed.connect(self.preview.refresh_icon)
         self._job = active_job()
         if self._job is not None:
             self._job.completed.connect(self._capture_finished)
@@ -254,6 +256,14 @@ class CtrlShpIconEditorWindow(qt.QWidget):
             return
         if error:
             self._warn_capture(job.shape_type, job.saved, error)
+            return
+        if job.display_error:
+            qt.QMessageBox.warning(
+                self,
+                "アイコンを表示できません",
+                f"{job.shape_type} のファイル更新は完了しましたが、"
+                f"表示を更新できませんでした。\n\n{job.display_error}",
+            )
             return
         button = (
             self.preview.publish_button
@@ -418,6 +428,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         if self._job is not None:
             self._job.completed.disconnect(self._capture_finished)
             self._job = None
+        icon_updates.changed.disconnect(self.preview.refresh_icon)
         self._watch.dispose()
         self.source_picker.dispose()
         self.viewport.dispose()

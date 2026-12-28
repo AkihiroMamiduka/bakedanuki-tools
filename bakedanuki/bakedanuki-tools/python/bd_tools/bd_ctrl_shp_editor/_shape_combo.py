@@ -275,7 +275,6 @@ class ShapeIcons(CollapsibleGroup):
             if shape is None:
                 continue
             button = qt.QToolButton(icons)
-            button.setIcon(qt.QIcon(str(shape_definition(shape).icon_path)))
             button.setIconSize(qt.QSize(32, 32))
             button.setFixedHeight(36)
             button.setSizePolicy(
@@ -288,10 +287,17 @@ class ShapeIcons(CollapsibleGroup):
             button.setAccessibleName(shape)
             self._group.addButton(button, index)
             self.buttons[shape] = button
+            # 同じパスへ再撮影した画像を、開き直したときにも直接読み込む
+            image = qt.QImage(str(shape_definition(shape).icon_path))
+            self.refresh_icon(shape, image)
         self._visible_shapes: tuple[ShapeName, ...] = ()
         self.category_action.toggled.connect(self._update_layout)
         self.categories.activated.connect(self._update_layout)
         self._update_layout()
+
+    def refresh_icon(self, name: ShapeName, image: qt.QImage) -> None:
+        """一覧とカテゴリで共有するボタンは非表示でも画像だけを差し替える。"""
+        self.buttons[name].setIcon(qt.QIcon(qt.QPixmap.fromImage(image)))
 
     def create_context_menu(self) -> qt.QMenu:
         """見出し、アイコン、余白に共通の表示形式とビューの操作を加える。"""

@@ -554,6 +554,137 @@ def _wait_for_retake(window: CtrlShpIconEditorWindow) -> None:
     _check_file_buttons(window, enabled=True)
 
 
+def _write_icon(path: Path, color: str, size: int = 64) -> None:
+    """撮影結果の代わりに、テスト専用の単色PNGを同じパスへ書く。"""
+    image = qt.QImage(size, size, qt.QImage.Format.Format_RGBA8888)
+    image.fill(qt.QColor(color))
+    assert image.save(str(path))
+
+
+@pytest.fixture
+def cube_icon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Cubeの画像だけを差し替え、実際の配布ファイルは変更しない。"""
+    from bd_util.maya import ctrl_shp
+
+    path = tmp_path / "icon.png"
+    _write_icon(path, "#112233")
+    paths = {
+        name: ctrl_shp.shape_definition(name).icon_path
+        for name in ctrl_shp.shape_names()
+    }
+
+    def icon_path(definition: ctrl_shp.ShapeDefinition) -> Path:
+        """通常版と変形版の両方で同じ一時ファイルを参照する。"""
+        return path if definition.name == "Cube" else paths[definition.name]
+
+    monkeypatch.setattr(
+        ctrl_shp.ShapeDefinition, "icon_path", property(icon_path)
+    )
+    return path
+
+
+def test_update_reloads_only_current_icon(
+    source_window: CtrlShpIconEditorWindow,
+    editor: CtrlShpEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    retakes: list[str],
+    warnings: list[str],
+    cube_icon: Path,
+) -> None:
+    """同じパスのPNGが変わると、上段の3サイズと別画面のボタンも変わる。"""
+    _enter(source_window, "arm")
+    preview = source_window.preview
+    source_window.refresh_preview()
+    assert (
+        preview.current[-1].pixmap().toImage().pixelColor(0, 0).name()
+        == "#112233"
+    )
+    keys = [label.pixmap().cacheKey() for label in preview.sample]
+    other = editor.shape_icons.buttons["Circle"].icon().cacheKey()
+    settings = source_window.capture_settings()
+    cmds.flushUndo()
+
+    # 撮影中は元の画像を維持し、正常終了時だけ上段を入れ替える
+    preview.publish_button.click()
+    _write_icon(cube_icon, "#aabbcc")
+    assert (
+        preview.current[-1].pixmap().toImage().pixelColor(0, 0).name()
+        == "#112233"
+    )
+    _wait_for_retake(source_window)
+    assert saves == [("Cube", settings)] and retakes == ["Cube"]
+    for label in preview.current:
+        assert label.pixmap().toImage().pixelColor(0, 0).name() == "#aabbcc"
+    assert [label.pixmap().cacheKey() for label in preview.sample] == keys
+    icon = editor.shape_icons.buttons["Cube"].icon()
+    assert icon.pixmap(32, 32).toImage().pixelColor(0, 0).name() == "#aabbcc"
+    assert editor.shape_icons.buttons["Circle"].icon().cacheKey() == other
+    assert not warnings and source_window.capture_settings() == settings
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_editor_receives_update_after_capture_window_closed(
+    source_window: CtrlShpIconEditorWindow,
+    editor: CtrlShpEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    retakes: list[str],
+    warnings: list[str],
+    cube_icon: Path,
+) -> None:
+    """撮影画面を先に閉じても、編集画面だけで配布画像の更新を受け取れる。"""
+    from bd_tools import bd_ctrl_shp_icon_editor as icons
+    from bd_tools._shared.ctrl_shp_icons import icon_updates
+
+    _enter(source_window, "arm")
+    source_window.preview.recapture_button.click()
+    icons.close()
+    _flush()
+    assert not qt.isValid(source_window)
+    _write_icon(cube_icon, "#dd8322")
+
+    # 撮影画面の再表示や手動の更新を行わずに、画像の到着を待つ
+    loop = qt.QtCore.QEventLoop()
+    timeout = qt.QTimer()
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(loop.quit)
+    icon_updates.changed.connect(loop.quit)
+    try:
+        timeout.start(10000)
+        loop.exec()
+    finally:
+        timeout.stop()
+        icon_updates.changed.disconnect(loop.quit)
+    assert not warnings and not saves and retakes == ["Cube"]
+    icon = editor.shape_icons.buttons["Cube"].icon()
+    assert icon.pixmap(32, 32).toImage().pixelColor(0, 0).name() == "#dd8322"
+
+
+def test_invalid_result_preserves_last_image(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    retakes: list[str],
+    warnings: list[str],
+    cube_icon: Path,
+) -> None:
+    """生成成功後に不正なサイズの画像を読んでも、古い表示と再試行を保つ。"""
+    _enter(source_window, "arm")
+    preview = source_window.preview
+    old = [label.pixmap().cacheKey() for label in preview.current]
+    preview.recapture_button.click()
+    _write_icon(cube_icon, "#556677", 32)
+    _wait_for_retake(source_window)
+    assert len(warnings) == 1 and "64px" in warnings.pop()
+    assert [label.pixmap().cacheKey() for label in preview.current] == old
+    _write_icon(cube_icon, "#778899")
+    preview.recapture_button.click()
+    _wait_for_retake(source_window)
+    assert not saves and not warnings and retakes == ["Cube", "Cube"]
+    assert (
+        preview.current[-1].pixmap().toImage().pixelColor(0, 0).name()
+        == "#778899"
+    )
+
+
 def test_recapture_keeps_saved_settings_and_new_source(
     source_window: CtrlShpIconEditorWindow,
     saves: list[tuple[str, IconCaptureSettings]],
@@ -570,8 +701,10 @@ def test_recapture_keeps_saved_settings_and_new_source(
 
     # 別の対象を指定しても、撮影中はファイルを更新できない
     _enter(source_window, "hand")
+    current = [label.pixmap().cacheKey() for label in preview.current]
     preview.publish_button.click()
     _wait_for_retake(source_window)
+    assert [label.pixmap().cacheKey() for label in preview.current] == current
     assert retakes == ["Cube"] and not saves and not warnings
     assert source_window.capture_settings().shape_type == "Circle"
 
@@ -600,10 +733,12 @@ def test_publish_requires_save_and_allows_retry(
 
     # 新しい設定を保存した後の撮影失敗では、保存だけが完了している
     settings = source_window.capture_settings()
+    old = [label.pixmap().cacheKey() for label in preview.current]
     preview.publish_button.click()
     assert saves == [("Circle", settings)]
     _wait_for_retake(source_window)
     assert retakes == ["Circle"]
+    assert [label.pixmap().cacheKey() for label in preview.current] == old
     assert len(warnings) == 1 and "capture failed" in warnings[0]
     assert "Circle" in warnings[0] and "保存しました" in warnings.pop()
 
@@ -611,6 +746,7 @@ def test_publish_requires_save_and_allows_retry(
     preview.recapture_button.click()
     _wait_for_retake(source_window)
     assert retakes == ["Circle", "Circle"] and not warnings
+    assert [label.pixmap().cacheKey() for label in preview.current] != old
     assert saves == [("Circle", settings)]
 
 
@@ -669,14 +805,15 @@ def test_reload_during_retake(
     retakes: list[str],
     warnings: list[str],
     monkeypatch: pytest.MonkeyPatch,
+    cube_icon: Path,
 ) -> None:
-    """開発リロード後の別クラスからも実行中のコマンドを識別できる。"""
+    """開発リロード後は新しいクラスで再表示した画面にも成功した画像が届く。"""
     import bd_tools
     from bd_util.maya import ui
 
     # リロード後に自動で再表示される画面にも代替パネルを使う
     monkeypatch.setattr(ui, "ModelEditorWidget", _Viewport)
-    _enter(source_window, "hand")
+    _enter(source_window, "arm")
     source_window.preview.recapture_button.click()
     bd_tools.reload_package()
     from bd_tools import bd_ctrl_shp_icon_editor as icons
@@ -686,8 +823,11 @@ def test_reload_during_retake(
         assert not qt.isValid(source_window)
         reopened = icons.show()
         _enter(reopened, "arm")
+        _write_icon(cube_icon, "#abcdef")
         _wait_for_retake(reopened)
-        assert retakes == ["Circle"] and not warnings and not saves
+        updated = reopened.preview.current[-1].pixmap().toImage()
+        assert updated.pixelColor(0, 0).name() == "#abcdef"
+        assert retakes == ["Cube"] and not warnings and not saves
     finally:
         icons.dispose()
         _flush()

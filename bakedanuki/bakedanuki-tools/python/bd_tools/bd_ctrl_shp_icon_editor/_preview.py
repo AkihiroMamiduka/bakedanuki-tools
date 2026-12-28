@@ -98,6 +98,8 @@ class Preview(qt.QWidget):
             updates.addWidget(button)
         layout.addLayout(updates)
         self._missing_icon = False
+        self._description = ""
+        self._shape_name: str | None = None
         self.set_source(None)
 
     def set_busy(self, name: str | None) -> None:
@@ -108,6 +110,7 @@ class Preview(qt.QWidget):
 
     def set_source(self, definition: ctrl_shp.ShapeDefinition | None) -> None:
         """確定した対象に応じて配布画像を読み直し、以前の見本を消す。"""
+        self._shape_name = definition.name if definition is not None else None
         self.button.setEnabled(definition is not None)
         self.copy_button.setEnabled(definition is not None)
         self.paste_button.setEnabled(definition is not None)
@@ -125,8 +128,18 @@ class Preview(qt.QWidget):
             self._missing_icon = True
         self.clear_sample("プレビューを準備中…")
 
+    def refresh_icon(self, name: ctrl_shp.ShapeName, image: qt.QImage) -> None:
+        """現在も同じ形状を比較中なら、調整中の見本を保って上段だけを更新する。"""
+        if self._shape_name != name:
+            return
+        _display(self.current, image)
+        if self._missing_icon:
+            self._missing_icon = False
+            self._status(self._description)
+
     def _status(self, text: str) -> None:
         """配布画像が読めない場合も、調整中の見本を独立して表示する。"""
+        self._description = text
         if self._missing_icon:
             text = "配布画像を読み込めません。 " + text
         self.message.setText(text)

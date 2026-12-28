@@ -28,6 +28,9 @@ assert_type(window.preview.publish_button, qt.QPushButton)
 assert_type(window.preview.current, tuple[qt.QLabel, ...])
 assert_type(window.preview.sample, tuple[qt.QLabel, ...])
 assert_type(window.preview.message, qt.QLabel)
+assert_type(
+    window.preview.refresh_icon(ctrl_shp.names.CUBE, qt.QImage()), None
+)
 assert_type(window.refresh_preview(), None)
 assert_type(window.is_disposed, bool)
 assert_type(bd_ctrl_shp_icon_editor.close(), None)

@@ -42,6 +42,7 @@ from bd_util.ui import (
 )
 
 from .._dev.reopen_targets import CTRL_SHP_EDITOR_REOPEN
+from .._shared.ctrl_shp_icons import icon_updates
 from ._deform_check import DeformableCheck
 from ._deform_panel import DeformPanel
 from ._focus_tab import FocusTab
@@ -400,6 +401,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self.dock_closed.connect(self._shutdown)
         self.dock_about_to_dispose.connect(self._shutdown)
         self._callbacks = MayaCallbackRegistry(self)
+        icon_updates.changed.connect(self.refresh_icon)
         try:
             self._watch_scene()
             self.refresh()
@@ -429,6 +431,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         except Exception:
             self._shutdown()
             raise
+
+    def refresh_icon(self, name: ctrl_shp.ShapeName, image: qt.QImage) -> None:
+        """シーンの再照会や選択の同期を行わず、指定形状の表示だけを差し替える。"""
+        if self.is_disposed:
+            return
+        self.shape_icons.refresh_icon(name, image)
+        self.controller_tree.appearance.refresh_icon(name, image)
 
     def _apply_wheel_editing(self, enabled: bool) -> None:
         """形状タイプと未表示のタブを含む全パネルに実効値を渡す。"""
@@ -1452,6 +1461,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         """設定の購読、保留中の表示更新とMayaの監視を終了する。"""
         if self.is_disposed:
             return
+        icon_updates.changed.disconnect(self.refresh_icon)
         self.wheel_menu.dispose()
         self.controller_tree.cancel_reorder()
         self._timer.stop()

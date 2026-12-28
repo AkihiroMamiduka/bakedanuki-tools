@@ -513,6 +513,9 @@
 
 ### Added
 
+- `bdCtrlShpIconEditor` で[更新したアイコンを即時反映](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#更新したアイコンの即時反映)するようになりました。
+  撮影に成功した形状だけが、比較欄の上段と同じMayaで開いている `bdCtrlShpEditor` の
+  形状一覧・カテゴリ・ツリーで切り替わります。既存設定やシーンの移行は不要です。
 - `bdCtrlShpIconEditor` に[保存済みの設定で再撮影、保存してアイコンを更新](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加しました。
   工程6-16-5-3対応の `bakedanuki-util` が必要です。操作中のMayaと同じ年版で1形状だけを
   非同期に撮影します。既存設定の移行は不要です。開発版のファイル更新はUndoの対象外です。
