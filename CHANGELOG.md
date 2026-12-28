@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` で[Guide Line・Offset Line・Color の編集可否](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#グループの有効条件)を
+  最後に選択したコントローラーの設定に合わせて切り替えます。編集できない間も値は残り、
+  見出しにカーソルを合わせると理由と有効にする方法を確認できます。
+  工程6-18-5の `bakedanuki-util` の Python も併せて更新してください。シーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の「表示」タブから、[親 joint の Draw Style](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#joint-の-draw-style)
   を編集できるようになりました。複数選択時は編集可能な joint にだけ適用し、本体の線と塗りの設定を
   維持します。Python の `Editor` では `role="joint"` を指定します。工程6-18-4の

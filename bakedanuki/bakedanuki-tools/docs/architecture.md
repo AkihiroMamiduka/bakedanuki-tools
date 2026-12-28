@@ -611,6 +611,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   直接入力には`Editor.set_values()`、上下操作とホイールによる増減には`Editor.add_values()`を使います。
 - **形状タブ**　`ctrl_shp.attribute_groups(shape_type)`のうち`category`が`"shape"`の定義だけを順に使います。
   表示名が「Guide Line」と「Offset Line」のグループも、内部では`GuideLine`と`OffsetLine`で識別します。
+  [補助線の有効条件](bd_ctrl_shp_editor.md#グループの有効条件)の計算は `bd_util.maya.ctrl_shp`、
+  代表の監視と見出しの説明は Editor が担当します。
   代表の`fin`・`part`・`wide`がONのグループで詳細行を表示します。`partMainSize`と`partSubSize`は、
   さらに`partType`が`AtEnds`の場合に表示します。他の本体で同じ行が非表示になる設定でも、
   互換性があり編集可能なら値を適用します。
@@ -621,7 +623,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   Sliderのドラッグ中は指定値をその都度反映し、`MayaEditSession`で一連の変更を1回のUndoにまとめます。
 - **表示タブ**　既存の `category="color"` と開閉設定を維持し、`DrawOverride` の
   `overrideEnabled` の下に [Color と Display](bd_ctrl_shp_editor.md#表示タブの構成) を配置します。
-  Display の `overrideDisplayType` はカラーモードにかかわらず表示する列挙行です。`MayaAttributeRow`の
+  Display の `overrideDisplayType` はカラーモードにかかわらず表示する列挙行です。代表の値が
+  Normal のときだけ Color を編集できます。無効なときも色見本を代表の値に同期します。`MayaAttributeRow`の
   `bool_labels`で`overrideRGBColors`を`BoolComboBox`に表示します。`overrideEnabled`と
   `overrideRGBColors`は値欄では個別に操作し、両方の属性名を選んで左ボタンで横にドラッグした場合だけ
   Bool同士として連動します。
@@ -645,7 +648,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   乗除算と正負反転では同じタブの数値行を単位を問わずまとめて編集します。
   「表示されている値に揃える」では代表の選択属性を行ごとに丸めずに取得します。
   「初期値に戻す」では、右クリックした場所に応じて選択行またはグループ全体の属性名を
-  `Editor.reset_values()`へ渡します。グループ全体の初期化には無効・非表示の行も含めます。
+  `Editor.reset_values()`へ渡します。無効な区画の見出しでは初期化を無効にします。
+  親グループ全体の初期化には、無効な Color や非表示の行も含めます。
 
 **個人設定**　`bd_ctrl_shp_editor/preferences/main`でグループの`toggle_action`を
 `UiStateManager.register_checkable_action()`に、`FloatStepProfile`を
@@ -1278,6 +1282,18 @@ UIを開かずに実行できるようにします。各工程の担当を以下
 親の値は本体の設定に含めず、`bdEditCtrlShpAttributes` の `-joint` 指定で親を編集します。
 Display Type と Joint の Draw Style をまとめてドラッグした場合は、役割ごとに処理を分け、
 両方の変更を1回の Undo にまとめます。
+
+工程6-18-5では、形状タブの `LineConditions` が `ctrl_shp.line_condition_attributes()` で
+開いている補助線の判定に必要な属性名を取得します。監視が必要な場合に限り、代表の本体に
+`MNodeMessage` のコールバックを1件登録します。関連する属性の変更通知をタイマーでまとめ、
+`ctrl_shp.line_is_effective()` で有効状態が変わった場合だけ、選択やドラッグの対象を更新します。
+条件を決める Wide や Transform が閉じていても、その入力行の Binding を作らず判定できます。
+補助線を閉じるとその区画の監視を止め、閉じた見出しにカーソルを合わせたときや初期化メニューを
+使うときは最新の状態を照会します。形状タブを離れたときは補助線用の監視と保留中の更新を解除します。
+
+表示タブでは `overrideDisplayType` の既存の Binding を使います。代表が同じままタブに戻ったときも
+表示中の区画の条件を再確認します。入力を無効にするときは、未確定の入力を破棄して対象の行を
+属性選択と一括編集から外します。シーンの値とグループの開閉状態は維持します。
 
 コピーでは既存の `Editor.capture_settings()` を起点に、別プロセスでも解決できる情報を渡します。
 Mayaの実体ハンドルやウィジェットには依存させません。工程6-21で扱うのは1件のシェイプ設定で、

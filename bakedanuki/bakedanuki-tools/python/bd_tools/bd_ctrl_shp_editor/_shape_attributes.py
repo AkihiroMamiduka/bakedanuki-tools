@@ -56,6 +56,7 @@ from bd_util.ui import (
 )
 
 from ._color_controls import RGB_NAMES, ColorControls
+from ._line_conditions import LINE_GROUPS, LineConditions
 from ._shape_combo import editable_main
 
 __all__ = ["ArithmeticEdit", "GroupReset", "ShapeAttributes", "ShapeGroup"]
@@ -64,6 +65,14 @@ _GROUP_TITLES = {
     "GuideLine": "Guide Line",
     "OffsetLine": "Offset Line",
     "DrawOverride": "Draw Override",
+}
+_DISABLED_REASONS = {
+    "GuideLine": "Wide を ON にして、Wide Width を 0 より大きくしてください。",
+    "OffsetLine": (
+        "形状の基準中心がローカル原点と一致しています。"
+        "Offset や Transform で中心を移動してください。"
+    ),
+    "Color": "色を編集するには、Display Type を Normal にしてください。",
 }
 _COLOR_MODES = ("インデックスカラー", "RGBカラー")
 _DISPLAY_LABELS = {
@@ -186,6 +195,18 @@ class ShapeGroup(CollapsibleGroup):
             name, parent, header_height=maya_standard_control_height(parent)
         )
         self._extend_menu = extend_menu
+        self.header_widget = self._menu_target
+        self.explain_folded: Callable[[], bool] | None = None
+
+    def eventFilter(self, watched: qt.QObject, event: qt.QEvent) -> bool:
+        """閉じた補助線は見出しにカーソルを置いたときだけ理由を読み直す。"""
+        if (
+            event.type() in (qt.QEvent.Type.Enter, qt.QEvent.Type.ToolTip)
+            and self.explain_folded is not None
+            and not self.is_expanded()
+        ):
+            self.explain_folded()
+        return super().eventFilter(watched, event)
 
     def _siblings(self) -> list[CollapsibleGroup]:
         """一括開閉でも別の形状で使う非表示の区画は変更しない。"""
@@ -213,6 +234,7 @@ class _ShapeSection(SectionGroup):
             name, parent, header_height=maya_standard_control_height(parent)
         )
         self._extend_menu = extend_menu
+        self.header_widget = self._menu_target
 
     def create_context_menu(self) -> qt.QMenu:
         """区画の初期化に続けてビューの設定を加える。"""
@@ -252,8 +274,15 @@ class ShapeAttributes(qt.QScrollArea):
         self._multiple_joints = False
         self._wheel_editing = False
         self.groups: dict[str, CollapsibleGroup] = {}
-        self._all_groups: dict[str, CollapsibleGroup] = {}
-        self.sections: dict[str, SectionGroup] = {}
+        self._all_groups: dict[str, ShapeGroup] = {}
+        self.sections: dict[str, _ShapeSection] = {}
+        self._active_tab = False
+        self._disabled_groups: set[str] = set()
+        self._lines = (
+            LineConditions(self, self._sync_visible_rows)
+            if category == "shape"
+            else None
+        )
         self._section_by_attr: dict[str, str] = {}
         self.rows: dict[str, MayaAttributeRow] = {}
         self._spare_rows: dict[str, MayaAttributeRow] = {}
@@ -313,6 +342,9 @@ class ShapeAttributes(qt.QScrollArea):
                 page,
                 partial(self._extend_group_menu, name),
             )
+            if name in LINE_GROUPS:
+                box.explain_folded = partial(self._explain_line, name)
+                box.header_widget.installEventFilter(box)
             box.toggle_action.toggled.connect(self._sync_visible_rows)
             self.page_layout.addWidget(box)
             self._all_groups[name] = box
@@ -434,6 +466,10 @@ class ShapeAttributes(qt.QScrollArea):
     def clear_selection(self) -> None:
         """入力先を先に無効にし、再利用する行から古いシェイプの監視を外す。"""
         self._names = ()
+        self._active_tab = False
+        if self._lines is not None:
+            self._lines.clear()
+        self._disabled_groups.clear()
         self.value_drag.set_rows({})
         self._drag_rows_pending = False
         self.slider_edit.finish()
@@ -459,8 +495,13 @@ class ShapeAttributes(qt.QScrollArea):
         active: bool,
     ) -> None:
         """表示するタブだけ新規に接続し、非表示のフォーカスは監視を解除する。"""
-        if not active and not self._names:
-            return
+        was_active = self._active_tab
+        self._active_tab = active
+        if not active:
+            if was_active and self._lines is not None:
+                self._lines.clear()
+            if not self._names:
+                return
         if not states or len(states) != len(names):
             self.clear_selection()
             return
@@ -522,6 +563,13 @@ class ShapeAttributes(qt.QScrollArea):
                     row.discard_pending_input()
                 self._names = names
                 self._sync_inputs()
+            if not was_active and self._category in ("shape", "color"):
+                # 再訪時は判定だけを再開し、有効状態が同じなら既存の行を再利用する
+                if (
+                    self._disabled_sections(self._expanded())
+                    != self._disabled_groups
+                ):
+                    self._sync_visible_rows()
             return
 
         # シェイプの入れ替えは同じ名前でも実体で区別し、共通の通知を共有する
@@ -550,6 +598,12 @@ class ShapeAttributes(qt.QScrollArea):
             return _LINE_ONLY if item == "Fill" else ()
         return () if item == "AtEnds" else _PART_END_SIZES
 
+    def _expanded(self) -> set[str]:
+        """現在の形状にある区画のうち、開いているものだけを返す。"""
+        return {
+            key for key, group in self.groups.items() if group.is_expanded()
+        }
+
     def _sync_rows(
         self, names: tuple[str, ...], *, new_path: str | None = None
     ) -> None:
@@ -559,9 +613,7 @@ class ShapeAttributes(qt.QScrollArea):
             return
         # 接続が完了するまで、入力欄から届いた通知はシーンに書き戻さない
         self._names = ()
-        expanded = {
-            key for key, group in self.groups.items() if group.is_expanded()
-        }
+        expanded = self._expanded()
         count = len(self.rows)
         path = new_path
         # 同時に接続する行では、同じシェイプの監視もまとめる
@@ -678,6 +730,10 @@ class ShapeAttributes(qt.QScrollArea):
                 binding.view_model.value.changed.connect(
                     self._sync_visible_rows
                 )
+            elif attr.name == "overrideDisplayType":
+                binding.view_model.value.changed.connect(
+                    self._display_type_changed
+                )
             elif attr.name == "overrideColor" or attr.name in RGB_NAMES:
                 binding.view_model.value.changed.connect(self._sync_color)
         except Exception:
@@ -759,10 +815,13 @@ class ShapeAttributes(qt.QScrollArea):
         """外部編集やUndoも含む確定値で選択枠と色見本を同期する。"""
         if not self._names or self.colors is None:
             return
-        if "overrideColor" in self._active_names:
+        # 無効な区画でも、表示中の色見本を代表の実値に同期する
+        index_row = self.rows.get("overrideColor")
+        red_row = self.rows.get("overrideColorR")
+        if index_row is not None and not index_row.binding.is_disposed:
             index = self.rows["overrideColor"].binding.view_model.value.value
             self.colors.index_palette.set_current_index(int(index))
-        elif "overrideColorR" in self._active_names:
+        elif red_row is not None and not red_row.binding.is_disposed:
             self.colors.set_rgb(
                 *(
                     float(self.rows[name].binding.view_model.value.value)
@@ -803,19 +862,82 @@ class ShapeAttributes(qt.QScrollArea):
             self.clear_selection()
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
 
+    @qt.Slot()
+    def _display_type_changed(self) -> None:
+        """非表示中やTemplateとReferenceの間では選択対象を組み直さない。"""
+        if self._active_tab and self._names:
+            if (
+                self._disabled_sections(self._expanded())
+                != self._disabled_groups
+            ):
+                self._sync_visible_rows()
+
+    def _explain_line(self, group: ctrl_shp.LineGroup) -> bool:
+        """見出しだけの状態でも、現在の代表で理由と初期化の可否を調べる。"""
+        shape = self._shape
+        if not self._names or shape is None or not shape.isValid():
+            return False
+        enabled = ctrl_shp.line_is_effective(
+            self._shape_type, group, shape.object()
+        )
+        self._set_reason(group, enabled)
+        return enabled
+
+    def _set_reason(self, group: str, enabled: bool) -> None:
+        """見出しは操作できるままにし、入力できない理由を表示する。"""
+        box = (
+            self.sections[group]
+            if group in self.sections
+            else self._all_groups[group]
+        )
+        message = "" if enabled else _DISABLED_REASONS[group]
+        box.setToolTip(message)
+        box.header_widget.setToolTip(message)
+
+    def _disabled_sections(self, expanded: set[str]) -> set[str]:
+        """開いた区画に必要な代表の条件だけを調べる。"""
+        if self._lines is not None and self._shape is not None:
+            if not self._active_tab:
+                return self._disabled_groups
+            return self._lines.sync(self._shape, self._shape_type, expanded)
+        if "DrawOverride" in expanded:
+            display = self.rows["overrideDisplayType"].binding
+            if display.view_model.value.value != 0:
+                return {"Color"}
+        return set()
+
     def _update_visible_rows(
         self, expanded: set[str], hidden: set[str]
     ) -> None:
-        """展開中のグループで表示する行だけを選択とドラッグの対象にする。"""
+        """表示中の行のうち、有効な区画だけを選択とドラッグの対象にする。"""
+        disabled = self._disabled_sections(expanded)
         # フォーカスを失った数値欄から古い入力が確定される前に対象を更新する
         active = {
             name: row.name_label
             for name, row in self.rows.items()
             if name not in hidden
             and self._attributes[name].group_name in expanded
+            and (
+                not disabled
+                or self._layout_key(self._attributes[name]) not in disabled
+            )
         }
         self._active_names = set(active)
-        if self.colors is not None and "overrideRGBColors" in active:
+        # 無効化でフォーカスが移る前に、対象外になった入力の下書きを破棄する
+        if disabled - self._disabled_groups:
+            for name, row in self.rows.items():
+                if self._layout_key(self._attributes[name]) in disabled:
+                    row.discard_pending_input()
+        self._disabled_groups = disabled
+        for group in LINE_GROUPS:
+            if group in expanded:
+                enabled = group not in disabled
+                self.groups[group].content_widget.setEnabled(enabled)
+                self._set_reason(group, enabled)
+        if self.colors is not None and "DrawOverride" in expanded:
+            enabled = "Color" not in disabled
+            self.sections["Color"].content_widget.setEnabled(enabled)
+            self._set_reason("Color", enabled)
             self.colors.set_rgb_mode("overrideColor" in hidden)
             self._sync_color()
         # 方式の仮反映で行が入れ替わっても、ドラッグと開始時の選択を保つ
@@ -1126,11 +1248,24 @@ class ShapeAttributes(qt.QScrollArea):
                 if attr.group_name == group
             )
             edit = GroupReset(group)
+
+        def enabled() -> bool:
+            """折りたたみ中の補助線も、メニューの表示時と操作時に確認する。"""
+            if group == "GuideLine" or group == "OffsetLine":
+                return self._explain_line(group)
+            return group not in self._disabled_groups
+
+        def reset() -> None:
+            """メニュー表示中に無効になった設定を保持する。"""
+            if enabled():
+                self.edit_requested.emit(names, edit)
+
         add_menu_section(menu, "属性")
         self._add_action(
             menu,
             "初期値に戻す",
-            partial(self.edit_requested.emit, names, edit),
+            reset,
+            enabled=enabled(),
         )
 
     def create_row_menu(self, name: str) -> qt.QMenu:

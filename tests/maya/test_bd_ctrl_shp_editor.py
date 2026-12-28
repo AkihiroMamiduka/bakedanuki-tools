@@ -3934,9 +3934,152 @@ def test_shape_groups_reset_steps_by_unit(window: CtrlShpEditorWindow) -> None:
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
 
+def _assert_disabled_reason(group: qt.QWidget, keyword: str) -> None:
+    """無効な区画の見出しは操作でき、理由をツールチップで確認できる。"""
+    layout = group.layout()
+    assert layout is not None
+    item = layout.itemAt(0)
+    assert item is not None
+    header = item.widget()
+    assert header is not None and header.isEnabled()
+    assert keyword in group.toolTip() and keyword in header.toolTip()
+
+
+@pytest.mark.parametrize(
+    "shape_type",
+    ("Line", "CrossLine", "CrossLine3Axis", "ColorCrossLine3Axis"),
+)
+def test_guide_line_requires_effective_width(
+    window: CtrlShpEditorWindow, shape_type: str
+) -> None:
+    """線形状だけはWideと有効幅に追従し、閉じた区画でも条件を読み直す。"""
+    window.editor.add_controllers("hand")
+    window.editor.set_shape("hand", shape_type=shape_type, deformable=True)
+    cmds.select("hand", replace=True)
+    window.refresh()
+    _events()
+    panel = window.shape_attributes
+    group = panel.groups["GuideLine"]
+    field = panel.rows["guideLine"].editor
+    assert isinstance(field, BoolCheckBox)
+    assert field.isVisible() and not field.isEnabled()
+    _assert_disabled_reason(group, "Wide")
+
+    # チェックはONのままでも、幅が0なら編集できない
+    _set_scalar("handBDMainShape.guideLine", True)
+    _set_scalar("handBDMainShape.wideWidth", 0.0)
+    _set_scalar("handBDMainShape.wide", True)
+    _events()
+    assert field.isChecked() and not field.isEnabled()
+    reset = _attribute_action(group.create_context_menu(), "初期値に戻す")
+    assert not reset.isEnabled()
+
+    # Wideの入力行を閉じてもGuide Lineは幅の外部変更に追従する
+    panel.groups["Wide"].set_expanded(False)
+    _set_scalar("handBDMainShape.wideWidth", 0.25)
+    _events()
+    assert panel.rows["wideWidth"].binding.is_disposed
+    assert field.isEnabled() and field.isChecked()
+    assert not group.toolTip()
+    group.set_expanded(False)
+    _set_scalar("handBDMainShape.wide", False)
+    _events()
+    assert panel.rows["guideLine"].binding.is_disposed
+    group.set_expanded(True)
+    _events()
+    assert field.isVisible() and field.isChecked() and not field.isEnabled()
+
+
+def test_offset_line_follows_center_and_selection(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """非対称なOffsetと移動量が相殺したときだけ、選択と操作から外す。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    group = panel.groups["OffsetLine"]
+    field = panel.rows["offsetLine"].editor
+    assert isinstance(field, BoolCheckBox)
+    assert not field.isEnabled()
+    _assert_disabled_reason(group, "原点")
+    assert panel.rows["guideLine"].editor.isEnabled()
+
+    # 条件側を閉じても、各軸の中点が原点から離れれば有効になる
+    panel.groups["Offset"].set_expanded(False)
+    panel.groups["Transform"].set_expanded(False)
+    window.editor.set_values(
+        "hand", values={"offset1P": 3.0, "offset1N": 1.0, "offsetLine": True}
+    )
+    _events()
+    assert field.isChecked() and field.isEnabled()
+    assert not group.toolTip()
+    assert panel.rows["offset1P"].binding.is_disposed
+    assert panel.rows["geoOffsetX"].binding.is_disposed
+    _click_attribute(window, "guideLine")
+    _click_attribute(window, "offsetLine", _CTRL)
+    menu = group.create_context_menu()
+    reset = _attribute_action(menu, "初期値に戻す")
+    assert reset.isEnabled()
+    cmds.flushUndo()
+
+    # +Xに1cmずれた中点を元に戻す。無効化前のメニューも使えない
+    _set_scalar("handBDMainShape.geoOffsetX", -1.0)
+    _events()
+    assert not field.isEnabled() and field.isChecked()
+    assert panel.selection.selected_names() == ("guideLine",)
+    reset.trigger()
+    assert cmds.getAttr("handBDMainShape.offsetLine")
+    cmds.undo()
+    _events()
+    assert field.isEnabled() and field.isChecked()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    cmds.redo()
+    _events()
+    assert not field.isEnabled()
+
+    # 非アクティブ時の変更と、同じ形状を持つ別の代表の値を読み直す
+    _show_draw_tab(window)
+    _set_scalar("handBDMainShape.axisOffset2", 0.5)
+    _events()
+    assert panel.rows["axisOffset2"].binding.is_disposed
+    window.tabs.setCurrentIndex(0)
+    _events()
+    assert field.isEnabled()
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert not field.isEnabled() and not field.isChecked()
+
+
+def test_offset_line_collapsed_reset_rechecks_center(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """折りたたみ中の補助線はメニューの表示時と実行時に判定し直す。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    group = panel.groups["OffsetLine"]
+    group.set_expanded(False)
+    _set_scalar("handBDMainShape.offsetLine", True)
+    _set_scalar("handBDMainShape.geoOffsetX", 1.0)
+    _events()
+    menu = group.create_context_menu()
+    reset = _attribute_action(menu, "初期値に戻す")
+    assert reset.isEnabled() and not group.toolTip()
+
+    # 見出しの操作だけでは入力行を再接続しない
+    _set_scalar("handBDMainShape.geoOffsetX", 0.0)
+    _events()
+    reset.trigger()
+    assert cmds.getAttr("handBDMainShape.offsetLine")
+    menu = group.create_context_menu()
+    assert not _attribute_action(menu, "初期値に戻す").isEnabled()
+    _assert_disabled_reason(group, "原点")
+    assert panel.rows["offsetLine"].binding.is_disposed
+
+
 def test_shape_groups_lines_and_layout(window: CtrlShpEditorWindow) -> None:
     """補助線の2行を一括編集し、末尾の軸名とStepが標準幅で見えることを確認する。"""
     _select_cubes(window)
+    _set_scalar("handBDMainShape.geoOffsetX", 1.0)
+    _events()
     panel = window.shape_attributes
     _click_attribute(window, "guideLine")
     _click_attribute(window, "offsetLine", _SHIFT)
@@ -6408,6 +6551,88 @@ def test_color_tab_skips_section_headers(window: CtrlShpEditorWindow) -> None:
         assert editor.spin_box.hasFocus()
 
 
+@pytest.mark.parametrize("display_type", (1, 2))
+def test_color_requires_normal_display_type(
+    window: CtrlShpEditorWindow, display_type: int
+) -> None:
+    """上書きのON/OFFによらず代表の表示タイプで色だけを無効にする。"""
+    _select_cubes(window)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    color = panel.sections["Color"]
+    colors = panel.colors
+    assert colors is not None
+    assert color.content_widget.isEnabled()
+    _click_attribute(window, "overrideEnabled")
+    _click_attribute(window, "overrideColor", _CTRL)
+    _set_scalar("handBDMainShape.overrideDisplayType", display_type)
+    _events()
+    assert not cmds.getAttr("handBDMainShape.overrideEnabled")
+    assert not color.content_widget.isEnabled()
+    assert panel.selection.selected_names() == ("overrideEnabled",)
+    _assert_disabled_reason(color, "Normal")
+    assert panel.rows["overrideDisplayType"].editor.isEnabled()
+    assert panel.rows["drawStyle"].editor.isEnabled()
+    reset = _attribute_action(color.create_context_menu(), "初期値に戻す")
+    assert not reset.isEnabled()
+
+    # パレットは外部変更に追従し、無効なボタンから書き戻さない
+    _set_scalar("handBDMainShape.overrideColor", 17)
+    _events()
+    assert colors.index_palette.current_index() == 17
+    assert not colors.index_palette.isEnabled()
+    cmds.flushUndo()
+    colors.index_palette.button(6).click()
+    assert cmds.getAttr("handBDMainShape.overrideColor") == 17
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+    # 無効な状態でもRGBへの切り替えと色見本を読み、代表が替われば有効にする
+    _set_scalar("handBDMainShape.overrideRGBColors", True)
+    _set_scalar("handBDMainShape.overrideColorB", 1.0)
+    _events()
+    assert colors.swatch.isVisible() and not colors.swatch.isEnabled()
+    assert colors.swatch.text() == "#0000FF"
+    assert not panel.rows["overrideColorB"].editor.isEnabled()
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert color.content_widget.isEnabled() and not color.toolTip()
+    assert (
+        colors.index_palette.isVisible() and colors.index_palette.isEnabled()
+    )
+    assert cmds.getAttr("handBDMainShape.overrideColorB") == 1.0
+
+
+def test_color_requires_normal_after_drag_and_reactivation(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """色のドラッグ中に無効になれば仮反映を戻し、別タブでの変更も反映する。"""
+    _select_cubes(window)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    label = panel.rows["overrideColor"].name_label
+    kind = qt.QEvent.Type
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, 20)
+    assert panel.value_drag.is_active
+    assert cmds.getAttr("handBDMainShape.overrideColor") > 0
+    _set_scalar("handBDMainShape.overrideDisplayType", 1)
+    _events()
+    _attribute_mouse(label, kind.MouseButtonRelease, 20)
+    assert not panel.value_drag.is_active
+    assert not label.isEnabled()
+    for node in ("armBDMainShape", "handBDMainShape"):
+        assert cmds.getAttr(f"{node}.overrideColor") == 0
+        assert not cmds.getAttr(f"{node}.overrideEnabled")
+
+    # 代表を替えずに表示タブへ戻ったときも、最新の状態を使用する
+    _show_draw_tab(window)
+    _set_scalar("handBDMainShape.overrideDisplayType", 0)
+    _events()
+    _show_color_tab(window)
+    assert label.isEnabled()
+    assert not panel.sections["Color"].toolTip()
+
+
 def test_display_type_links_only_enabled_and_undo(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -6441,14 +6666,17 @@ def test_display_type_links_only_enabled_and_undo(
     }
     assert editor.get_values("arm", "hand", names=names) == after
     assert display.currentText() == "Template" and enabled.isChecked()
+    assert not panel.sections["Color"].content_widget.isEnabled()
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     assert editor.get_values("arm", "hand", names=names) == before
     assert display.currentText() == "Normal" and not enabled.isChecked()
+    assert panel.sections["Color"].content_widget.isEnabled()
     cmds.redo()
     _events()
     assert editor.get_values("arm", "hand", names=names) == after
+    assert not panel.sections["Color"].content_widget.isEnabled()
 
     # 上書きを切っても表示タイプは保持し、Normalへの変更でも再度有効にする
     enabled.click()
@@ -7063,7 +7291,7 @@ def test_color_group_reset_includes_hidden_values(
         "overrideColorG": 0.25,
         "overrideColorB": 1.0,
         "overrideColorA": 0.75,
-        "overrideDisplayType": 2,
+        "overrideDisplayType": 0 if group == "Color" else 2,
         "transparency": 0.5,
     }
     window.editor.set_values("arm", "hand", values=values)
@@ -7283,7 +7511,7 @@ def test_color_numeric_fields_link_mode_and_undo(
         "hand",
         values={
             "overrideRGBColors": rgb,
-            "overrideDisplayType": 1,
+            "overrideDisplayType": 0,
             "overrideColor": 6,
             "overrideColorR": 0.5,
             "overrideColorA": 0.75,
