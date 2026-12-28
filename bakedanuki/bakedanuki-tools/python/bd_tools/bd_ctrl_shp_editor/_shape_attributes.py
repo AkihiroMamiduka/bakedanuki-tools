@@ -248,6 +248,8 @@ class ShapeAttributes(qt.QScrollArea):
         )
         self._names: tuple[str, ...] = ()
         self._shape: om.MObjectHandle | None = None
+        self._joint: om.MObjectHandle | None = None
+        self._multiple_joints = False
         self._wheel_editing = False
         self.groups: dict[str, CollapsibleGroup] = {}
         self._all_groups: dict[str, CollapsibleGroup] = {}
@@ -298,7 +300,11 @@ class ShapeAttributes(qt.QScrollArea):
             if category == "focus"
             else ctrl_shp.names.CUBE
         )
-        for name in ctrl_shp.attribute_group_names(category):
+        group_names = ctrl_shp.attribute_group_names(category)
+        if category == "color":
+            # 親がjointでないときも、後から開くJointの展開設定を復元できるようにする
+            group_names = (*group_names, "Joint")
+        for name in group_names:
             # 調整枠の表示はフォーカスタブ専用のチェックボックスで操作する
             if category == "focus" and name == "Display":
                 continue
@@ -349,12 +355,14 @@ class ShapeAttributes(qt.QScrollArea):
         target.setVisible(visible)
 
     def _set_layout(self, shape_type: str) -> None:
-        """代表の定義に切り替え、使わない行は監視と配置を外して保管する。"""
+        """形状と親の組に合わせ、使わない行は監視と配置を外して保管する。"""
         groups = tuple(
             group
             for group in ctrl_shp.attribute_groups(shape_type)
             if group.name in self._all_groups
         )
+        if self._joint is not None:
+            groups = (*groups, ctrl_shp.joint_attribute_group())
         self.groups = {
             group.name: self._all_groups[group.name] for group in groups
         }
@@ -396,6 +404,17 @@ class ShapeAttributes(qt.QScrollArea):
         """同名の属性を読み書きする際に、対象のシェイプの役割を返す。"""
         return "focus" if self._category == "focus" else "main"
 
+    def edit_targets(
+        self, attributes: tuple[str, ...]
+    ) -> tuple[tuple[ctrl_shp.AttributeRole, tuple[str, ...]], ...]:
+        """シェイプ用と親joint用に分け、描画タブの同名属性と区別する。"""
+        if self._category != "color" or "drawStyle" not in attributes:
+            return ((self.role, attributes),)
+        body = tuple(n for n in attributes if n != "drawStyle")
+        if body:
+            return (("main", body), ("joint", ("drawStyle",)))
+        return (("joint", ("drawStyle",)),)
+
     @property
     def controller_names(self) -> tuple[str, ...]:
         """表示中の行に対応する選択順の短名を返す。付け替え中は空にする。"""
@@ -419,6 +438,8 @@ class ShapeAttributes(qt.QScrollArea):
         self._drag_rows_pending = False
         self.slider_edit.finish()
         self._shape = None
+        self._joint = None
+        self._multiple_joints = False
         self._retyped = None
         self._close_menu()
         self._active_names.clear()
@@ -426,6 +447,8 @@ class ShapeAttributes(qt.QScrollArea):
         for row in self.rows.values():
             if not row.binding.is_disposed:
                 row.binding.dispose()
+        if "Joint" in self.groups:
+            self._set_layout(self._shape_type)
         self._set_groups_visible(False)
 
     def sync(
@@ -457,9 +480,20 @@ class ShapeAttributes(qt.QScrollArea):
             shape = states[-1].main_shapes[0].m_obj
             shape_type = definition.name
 
+        # 表示タブだけで親を判定し、シェイプを別のjointへ付け替えた場合も区別する
+        parent = states[-1].controller
+        joint = self._category == "color" and parent.apiType() == om.MFn.kJoint
+        same_parent = (
+            self._joint is not None
+            and self._joint.isValid()
+            and self._joint.object() == parent
+            if joint
+            else self._joint is None
+        )
         # 同じ代表のまま対象が変わったときも、未確定入力は引き継がない
         same_shape = (
-            self._shape is not None
+            same_parent
+            and self._shape is not None
             and self._shape.isValid()
             and self._shape.object() == shape
         )
@@ -472,6 +506,10 @@ class ShapeAttributes(qt.QScrollArea):
             return
         if not same_shape or names != self._names:
             self.value_drag.cancel()
+            self._multiple_joints = joint and any(
+                states[i].controller.apiType() == om.MFn.kJoint
+                for i in range(len(states) - 1)
+            )
         if same_shape:
             if names != self._names:
                 self._names = ()
@@ -489,10 +527,11 @@ class ShapeAttributes(qt.QScrollArea):
         # シェイプの入れ替えは同じ名前でも実体で区別し、共通の通知を共有する
         self._names = ()
         self._shape = om.MObjectHandle(shape)
+        self._joint = om.MObjectHandle(parent) if joint else None
         self._retyped = None
         self._close_menu()
         self.selection.clear()
-        if self._shape_type != shape_type:
+        if self._shape_type != shape_type or joint != ("Joint" in self.groups):
             self.slider_edit.finish()
             self._active_names.clear()
             self._set_layout(shape_type)
@@ -558,7 +597,11 @@ class ShapeAttributes(qt.QScrollArea):
                     if path is None:
                         node = om.MFnDagNode(shape.object())
                         path = cast(str, node.fullPathName())
-                    self._bind_row(path, attr)
+                    # 表示タブのJointだけは本体の直上のDAGパスを参照する
+                    target = (
+                        path.rpartition("|")[0] if group == "Joint" else path
+                    )
+                    self._bind_row(target, attr)
                 # 展開時は新しく接続した代表の方式で、後続の行の要否を決める
                 if name == self._visibility_driver:
                     hidden.update(self._hidden_names(name))
@@ -1176,8 +1219,10 @@ class ShapeAttributes(qt.QScrollArea):
             return
         editor = row.editor
         multiple = (
-            len(self._names) > 1 and binding.target_states[0].is_available
-        )
+            self._multiple_joints
+            if self._attributes[name].group_name == "Joint"
+            else len(self._names) > 1
+        ) and binding.target_states[0].is_available
         if isinstance(editor, (FloatSliderSpinBox, IntSliderSpinBox)):
             editor.slider.set_delegate_input_enabled(multiple)
         if binding.writable_count:

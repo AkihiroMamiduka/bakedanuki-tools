@@ -280,6 +280,26 @@ assert_type(
     editor.begin_scale_edit(group, names="offset1P", role="focus"),
     ctrl_shp.ValueScaleEdit,
 )
+assert_type(
+    editor.get_values(group, role="joint"),
+    dict[str, dict[str, ctrl_shp.AttributeValue]],
+)
+assert_type(
+    editor.attribute_editability(group, names="drawStyle", role="joint"),
+    tuple[ctrl_shp.AttributeTarget, ...],
+)
+assert_type(
+    editor.set_values(group, values={"drawStyle": 2}, role="joint"),
+    ctrl_shp.AttributeEditResult,
+)
+assert_type(
+    editor.reset_values(group, groups="Joint", role="joint"),
+    ctrl_shp.AttributeEditResult,
+)
+assert_type(
+    editor.begin_value_drag_edit(group, names="drawStyle", role="joint"),
+    ctrl_shp.ValueDragEdit,
+)
 assert_type(editor.search_controllers("hand"), tuple[str, ...])
 targets: tuple[SearchTarget, ...] = ("all", "controller", "group")
 for target in targets:

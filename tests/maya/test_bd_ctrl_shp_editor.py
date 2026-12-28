@@ -6065,6 +6065,8 @@ def test_draw_restore_groups_and_reset_shared_steps(
     width = panel.rows["drawWidth"].editor
     assert isinstance(width, FloatValueStepSpinBox)
     width.setSingleStep(0.5)
+    _show_color_tab(window)
+    window.color_attributes.groups["Joint"].set_expanded(False)
     window.color_attributes.groups["DrawOverride"].set_expanded(False)
     window.dock_closed.emit()
 
@@ -6096,7 +6098,7 @@ def test_draw_restore_groups_and_reset_shared_steps(
         _events()
         assert _offset_editor(reopened).singleStep() == 1
 
-        # 表示タブは親の開閉だけを復元し、開くと両区画を同時に表示する
+        # 代表がtransformの間はDraw Overrideの開閉だけを反映する
         _show_color_tab(reopened)
         color = reopened.color_attributes
         group = color.groups["DrawOverride"]
@@ -6104,6 +6106,14 @@ def test_draw_restore_groups_and_reset_shared_steps(
         group.set_expanded(True)
         _events()
         assert all(section.isVisible() for section in color.sections.values())
+
+        # 後から表示されるJointも、独立した前回の開閉状態を引き継ぐ
+        reopened.editor.add_controllers("hand")
+        cmds.select("hand", replace=True)
+        _events()
+        assert not color.groups["Joint"].is_expanded()
+        assert color.groups["DrawOverride"].is_expanded()
+        assert "drawStyle" not in color.rows
     finally:
         reopened.dock_closed.emit()
         reopened.deleteLater()
@@ -6117,7 +6127,7 @@ def _show_color_tab(window: CtrlShpEditorWindow) -> None:
 
 
 def _color_attribute_names() -> tuple[str, ...]:
-    """非表示の行も含め、表示タブの全属性を定義順に返す。"""
+    """親jointの属性を除き、非表示分を含むDraw Overrideの定義順を返す。"""
     return tuple(
         attr.name
         for group in ctrl_shp.attribute_groups("Cube")
@@ -6299,12 +6309,13 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     _show_color_tab(window)
     panel = window.color_attributes
     assert panel.colors is not None
-    assert tuple(panel.groups) == ("DrawOverride",)
+    assert tuple(panel.groups) == ("DrawOverride", "Joint")
     assert tuple(panel.rows) == (
         "overrideEnabled",
         "overrideRGBColors",
         "overrideColor",
         "overrideDisplayType",
+        "drawStyle",
     )
     display = panel.rows["overrideDisplayType"]
     assert display.name_label.text() == "Display Type"
@@ -6350,8 +6361,7 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     # 未作成のRGBA行にもホイール設定を反映し、元のモードへ戻すと監視を外す
     _set_scalar("handBDMainShape.overrideRGBColors", True)
     _events()
-    assert tuple(panel.rows) == _color_attribute_names()
-    assert len(panel.rows) == 8
+    assert tuple(panel.rows) == (*_color_attribute_names(), "drawStyle")
     assert display.isVisible() and not display.editor.wheel_requires_focus()
     assert display_section.y() > color.geometry().bottom()
     assert panel.rows["overrideColor"].binding.is_disposed
@@ -6521,6 +6531,240 @@ def test_display_type_drag_recreate_and_select_from_tree(
     assert cmds.getAttr("handBDMainShape.overrideDisplayType") == 1
 
 
+def test_joint_draw_style_follows_representative(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """同じ形状の選択順を替えても、表示中の代表jointだけを監視する。"""
+    _select_cubes(window)
+    _set_scalar("hand.drawStyle", 3)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    group = panel.groups["Joint"]
+    row = panel.rows["drawStyle"]
+    field = row.editor
+    assert isinstance(field, EnumComboBox)
+    assert row.name_label.text() == "Draw Style"
+    assert group.isAncestorOf(row) and row.isVisible()
+    assert group.y() > panel.groups["DrawOverride"].geometry().bottom()
+    assert field.count() == 4 and field.currentIndex() == 3
+    assert field.wheel_requires_focus()
+    window.wheel_menu.common_action.setChecked(True)
+    assert not field.wheel_requires_focus()
+
+    # Jointだけを閉じ、外部変更を再展開時に読み直す
+    binding = row.binding
+    group.set_expanded(False)
+    _events()
+    assert binding.is_disposed
+    assert "overrideEnabled" in _watched_names(panel.rows)
+    _set_scalar("hand.drawStyle", 1)
+    group.set_expanded(True)
+    _events()
+    assert field.currentIndex() == 1
+    _set_scalar("hand.drawStyle", 2)
+    _events()
+    assert field.currentIndex() == 2
+
+    # 代表がtransformの間は、古いメニューからも親に書き込めない
+    binding = row.binding
+    menu = group.create_context_menu()
+    cmds.select("hand", "arm", replace=True)
+    _events()
+    assert tuple(panel.groups) == ("DrawOverride",)
+    assert "drawStyle" not in panel.rows and binding.is_disposed
+    assert not group.isVisible()
+    _attribute_action(menu, "初期値に戻す").trigger()
+    assert cmds.getAttr("hand.drawStyle") == 2
+    cmds.select("arm", "hand", replace=True)
+    _events()
+    assert panel.groups["Joint"].isVisible()
+    assert "drawStyle" in _watched_names(panel.rows)
+
+    # 親が残っていても、代表の本体がなければ編集と監視を終える
+    binding = panel.rows["drawStyle"].binding
+    window.editor.set_shape("hand", shape_type=None)
+    window.refresh()
+    _events()
+    assert not panel.isVisible() and binding.is_disposed
+    assert "Joint" not in panel.groups and "drawStyle" not in panel.rows
+
+
+def test_joint_draw_style_edit_and_reset(window: CtrlShpEditorWindow) -> None:
+    """通常版と変形版の親だけを一括編集し、初期化も一度で取り消す。"""
+    _select_cubes(window)
+    cmds.createNode("joint", name="finger", skipSelect=True)
+    window.editor.add_controllers("finger")
+    window.editor.set_shape("finger", shape_type="Circle", deformable=True)
+    _set_scalar("finger.drawStyle", 1)
+    _set_scalar("handBDMainShape.drawStyle", 1)
+    cmds.select("arm", "hand", "finger", replace=True)
+    window.refresh()
+    _show_color_tab(window)
+    panel = window.color_attributes
+    field = panel.rows["drawStyle"].editor
+    assert isinstance(field, EnumComboBox) and field.currentIndex() == 1
+    cmds.flushUndo()
+    field.setCurrentIndex(3)
+    _events()
+    assert cmds.getAttr("hand.drawStyle") == 3
+    assert cmds.getAttr("finger.drawStyle") == 3
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.getAttr("hand.drawStyle") == 0
+    assert cmds.getAttr("finger.drawStyle") == field.currentIndex() == 1
+    cmds.redo()
+    _events()
+    assert field.currentIndex() == 3
+
+    # 本体の同名属性と上書きの有効状態は変更しない
+    menu = panel.groups["Joint"].create_context_menu()
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    assert cmds.getAttr("hand.drawStyle") == 0
+    assert cmds.getAttr("finger.drawStyle") == field.currentIndex() == 0
+    cmds.undo()
+    _events()
+    for parent in ("hand", "finger"):
+        assert cmds.getAttr(parent + ".drawStyle") == 3
+        assert not cmds.getAttr(parent + "BDMainShape.overrideEnabled")
+    assert cmds.getAttr("handBDMainShape.drawStyle") == 1
+    assert cmds.getAttr("fingerBDMainShape.drawStyle") == 0
+    _assert_synced(window, "arm", "hand", "finger")
+
+
+@pytest.mark.parametrize("connected", (False, True))
+def test_joint_draw_style_skips_protected_representative(
+    window: CtrlShpEditorWindow, connected: bool
+) -> None:
+    """他に選択したtransformを編集可能なjointに数えず、別のjointへだけ適用する。"""
+    _select_cubes(window)
+    cmds.createNode("joint", name="finger", skipSelect=True)
+    window.editor.add_controllers("finger")
+    window.editor.set_shape("finger", shape_type="Cube")
+    if connected:
+        cmds.connectAttr("arm.rotateOrder", "hand.drawStyle")
+    else:
+        cmds.setAttr("hand.drawStyle", lock=True)
+    cmds.select("arm", "hand", replace=True)
+    window.refresh()
+    _show_color_tab(window)
+    field = window.color_attributes.rows["drawStyle"].editor
+    assert isinstance(field, EnumComboBox) and not field.isEnabled()
+    cmds.select("arm", "finger", "hand", replace=True)
+    _events()
+    assert field.isEnabled()
+    cmds.flushUndo()
+    field.setCurrentIndex(2)
+    _events()
+    assert cmds.getAttr("finger.drawStyle") == 2
+    assert cmds.getAttr("hand.drawStyle") == field.currentIndex() == 0
+    cmds.undo()
+    _events()
+    assert cmds.getAttr("finger.drawStyle") == 0
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.mark.parametrize("source", ("overrideDisplayType", "drawStyle"))
+def test_joint_draw_style_and_display_type_drag(
+    window: CtrlShpEditorWindow, source: str
+) -> None:
+    """親と本体の列挙をそれぞれの定義順に動かし、上書きも同じ履歴で戻す。"""
+    _select_cubes(window)
+    _set_scalar("hand.drawStyle", 1)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    _click_attribute(window, "overrideDisplayType")
+    _click_attribute(window, "drawStyle", _CTRL)
+    label = panel.rows[source].name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, 20)
+    assert cmds.getAttr("hand.drawStyle") == 3
+    _attribute_mouse(label, kind.MouseButtonRelease, 20)
+    for shape in ("armBDMainShape", "handBDMainShape"):
+        assert cmds.getAttr(shape + ".overrideDisplayType") == 2
+        assert cmds.getAttr(shape + ".overrideEnabled")
+        assert cmds.getAttr(shape + ".drawStyle") == 0
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.getAttr("hand.drawStyle") == 1
+    for shape in ("armBDMainShape", "handBDMainShape"):
+        assert cmds.getAttr(shape + ".overrideDisplayType") == 0
+        assert not cmds.getAttr(shape + ".overrideEnabled")
+
+
+def test_joint_draw_style_mixed_drag_external_change(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """解放直前に親が外部で変わったら本体だけを先に確定しない。"""
+    _select_cubes(window)
+    _show_color_tab(window)
+    panel = window.color_attributes
+    _click_attribute(window, "overrideDisplayType")
+    _click_attribute(window, "drawStyle", _CTRL)
+    label = panel.rows["drawStyle"].name_label
+    kind = qt.QEvent.Type
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, 10)
+    assert cmds.getAttr("hand.drawStyle") == 1
+    assert cmds.getAttr("armBDMainShape.overrideDisplayType") == 1
+    _set_scalar("hand.drawStyle", 3)
+    cmds.flushUndo()
+    _attribute_mouse(label, kind.MouseButtonRelease, 10)
+    assert cmds.getAttr("hand.drawStyle") == 3
+    for shape in ("armBDMainShape", "handBDMainShape"):
+        assert cmds.getAttr(shape + ".overrideDisplayType") == 0
+        assert not cmds.getAttr(shape + ".overrideEnabled")
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_joint_draw_style_and_display_type_actions(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """親と本体の表示属性を同時に揃え、初期化も一度のUndoで戻す。"""
+    _select_cubes(window)
+    cmds.createNode("joint", name="finger", skipSelect=True)
+    window.editor.add_controllers("finger")
+    window.editor.set_shape("finger", shape_type="Cube")
+    _set_scalar("finger.drawStyle", 3)
+    _set_scalar("fingerBDMainShape.overrideDisplayType", 1)
+    cmds.select("arm", "hand", "finger", replace=True)
+    window.refresh()
+    _show_color_tab(window)
+    panel = window.color_attributes
+    _click_attribute(window, "drawStyle")
+    _click_attribute(window, "overrideDisplayType", _CTRL)
+    cmds.flushUndo()
+
+    # 代表の親と本体から別々の値を取得する
+    menu = panel.create_row_menu("drawStyle")
+    _attribute_action(menu, "表示されている値に揃える").trigger()
+    _events()
+    assert cmds.getAttr("hand.drawStyle") == 3
+    assert cmds.getAttr("armBDMainShape.overrideDisplayType") == 1
+    assert cmds.getAttr("handBDMainShape.drawStyle") == 0
+    assert not cmds.getAttr("handBDMainShape.overrideEnabled")
+
+    # 選択行の初期化だけを取り消した後、値を揃えた操作も取り消す
+    menu = panel.create_row_menu("overrideDisplayType")
+    _attribute_action(menu, "初期値に戻す").trigger()
+    _events()
+    assert cmds.getAttr("finger.drawStyle") == 0
+    assert cmds.getAttr("handBDMainShape.overrideDisplayType") == 0
+    cmds.undo()
+    _events()
+    assert cmds.getAttr("hand.drawStyle") == 3
+    assert cmds.getAttr("handBDMainShape.overrideDisplayType") == 1
+    cmds.undo()
+    _events()
+    assert cmds.getAttr("hand.drawStyle") == 0
+    assert cmds.getAttr("handBDMainShape.overrideDisplayType") == 0
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
 def test_color_first_open_rgb_and_insert_index(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -6530,14 +6774,14 @@ def test_color_first_open_rgb_and_insert_index(
     group = panel.groups["DrawOverride"]
     group.set_expanded(False)
     _show_color_tab(window)
-    assert panel.colors is None and not panel.rows
+    assert panel.colors is None and tuple(panel.rows) == ("drawStyle",)
 
     # 右側の監視がなくても、左のツリーはシェイプの色変更に追従する
     _set_scalar("handBDMainShape.overrideEnabled", True)
     _set_scalar("handBDMainShape.overrideRGBColors", True)
     _set_scalar("handBDMainShape.overrideColorG", 1.0)
     _events()
-    assert not panel.rows
+    assert _watched_names(panel.rows) == {"drawStyle"}
     hand = window.controller_tree.topLevelItem(1)
     assert qt.QColor("#00FF00") in _swatch_line(hand)
     group.set_expanded(True)
@@ -6546,6 +6790,7 @@ def test_color_first_open_rgb_and_insert_index(
     assert colors is not None and colors.swatch.isVisible()
     assert colors.swatch.text() == "#00FF00"
     rgb_names = set(_color_attribute_names()) - {"overrideColor"}
+    rgb_names.add("drawStyle")
     assert set(panel.rows) == _watched_names(panel.rows) == rgb_names
     layout = panel.sections["Color"].content_widget.layout()
     assert isinstance(layout, qt.QVBoxLayout)
@@ -6588,6 +6833,9 @@ def test_color_reset_while_folded_before_first_open(
 ) -> None:
     """監視も行もない状態で初期化とUndoを行い、初展開で復元した色を表示する。"""
     _select_cubes(window)
+    # 代表をtransformにしてJointも含めて行がない状態にする
+    cmds.select("hand", "arm", replace=True)
+    _events()
     panel = window.color_attributes
     group = panel.groups["DrawOverride"]
     group.set_expanded(False)

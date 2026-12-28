@@ -69,8 +69,15 @@ def test_separators_below_enable_checks(window: CtrlShpEditorWindow) -> None:
 
     def check_separator(check: qt.QCheckBox) -> None:
         """同じ領域でチェックの直後に表示する横線を調べる。"""
-        layout = check.parentWidget().layout()
-        line = layout.itemAt(layout.indexOf(check) + 1).widget()
+        parent = check.parentWidget()
+        assert parent is not None
+        layout = parent.layout()
+        assert layout is not None
+        index = layout.indexOf(check)
+        assert index >= 0
+        item = layout.itemAt(index + 1)
+        assert item is not None
+        line = item.widget()
         assert isinstance(line, HorizontalSeparator)
         assert check.isVisible() and line.isVisible()
         assert check.geometry().bottom() < line.y()

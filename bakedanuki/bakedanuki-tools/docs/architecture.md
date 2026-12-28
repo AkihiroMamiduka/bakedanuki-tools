@@ -582,7 +582,8 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
 [工程4-2-2](bd_ctrl_shp_editor.md#工程4-2-2-属性編集行の共通部品)で用意した共通部品を、
 形状タブの[9グループ59項目](bd_ctrl_shp_editor.md#工程4-3-形状タブの残り7区画)、
 描画タブの[2グループ11項目](bd_ctrl_shp_editor.md#工程4-4-描画タブ)、
-表示タブの[1グループ8項目](bd_ctrl_shp_editor.md#選択項目のハイライトと表示タブ)で使います。
+表示タブの[本体の Draw Override 8項目](bd_ctrl_shp_editor.md#選択項目のハイライトと表示タブ)と
+[親 joint の Draw Style](bd_ctrl_shp_editor.md#joint-の-draw-style)で使います。
 
 - **`bd_util.maya.ctrl_shp`**　`MainSettings`と編集で属性定義を共有します。
   `attribute_groups()`と`attribute_definition()`からChannel Boxのグループ順・属性順、
@@ -626,6 +627,10 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   Bool同士として連動します。
   RGBの各行に`slider_range=(0.0, 1.0)`を指定し、数値欄は属性本来の範囲を保ちます。
   `overrideColor`は0～31の整数、`overrideColorA`は0～1の実数を扱います。
+  代表に本体があり、その親が joint の場合だけ `ctrl_shp.joint_attribute_group()` を追加します。
+  Joint の属性行は本体の直上の DAG パスを使い、Draw Override と独立して開閉・監視します。
+  代表の形状が同じでも、親の種類が変われば Joint の行を追加または取り外します。
+  取り外した入力欄は監視を解除し、次に joint が選ばれたときに再利用します。
 - **パレットとRGBの色見本**　`bd_util.maya.ui.ColorIndexPalette`はMayaの色番号を表示し、
   操作時に選択した番号を通知します。tools側でパレットの選択枠と`#RRGGBB`の色見本を代表の実値に
   同期します。パレットの選択時とQtのカラーピッカーの確定時には、色と連動する設定を
@@ -1257,7 +1262,7 @@ UIを開かずに実行できるようにします。各工程の担当を以下
 
 | 工程 | bakedanuki-util | bakedanuki-tools |
 | --- | --- | --- |
-| [6-18](bd_ctrl_shp_editor.md#工程6-18-uiの整理と属性グループの改善) | 形状カテゴリ、共通の見出しと `SectionGroup`、描画と一致する有効条件の判定 | タブと属性行の配置、選択中の代表に応じた監視、親jointと本体の編集先の切り替え |
+| [6-18](bd_ctrl_shp_editor.md#工程6-18-uiの整理と属性グループの改善) | 形状カテゴリ、共通の見出しと `SectionGroup`、親 joint の属性定義と編集、描画と一致する有効条件の判定 | タブと属性行の配置、選択中の代表に応じた監視、親 joint と本体の編集先の切り替え |
 | [6-19](bd_ctrl_shp_editor.md#工程6-19-offsetのマッチ機能) | 本体・フォーカスの座標変換、各軸のOffset計算、編集可否の判定と一括適用 | `NodePicker` の配置、編集対象と指定ノードの区別、選択した属性の絞り込み |
 | [6-20](bd_ctrl_shp_editor.md#工程6-20-透明度の移行検証) | Maya標準の挙動調査、ネイティブ描画の試作と比較、採用時の定義・設定更新 | 採否に合わせて表示する属性、編集時の連動、置換と再作成を確認 |
 | [6-21](bd_ctrl_shp_editor.md#工程6-21-シェイプ設定のコピーとペースト) | 設定の取得とJSON変換、互換性と接続元の解決、適用処理、閉じずに複数項目を選べる汎用メニュー | OSのクリップボードとの受け渡し、メニュー・ショートカット・個人設定、貼り付け範囲の指定 |
@@ -1268,9 +1273,11 @@ UIを開かずに実行できるようにします。各工程の担当を以下
 初期化の範囲は Color が非表示分を含む6項目、Display が1項目です。
 親の Draw Override は `overrideEnabled` を含む8項目をまとめて初期化し、展開状態も親だけに保存します。
 
-同名の属性は役割と組み合わせて識別します。例えば、親jointと本体の `drawStyle`、
-本体とフォーカスの `offset1P` はそれぞれ別の編集対象です。表示タブの小見出しを追加しても、
-既存の Draw Override の設定を重複して保持しません。
+工程6-18-4では同名の属性を役割と組み合わせて識別します。`drawStyle` の操作先は
+「表示」タブの Joint で `role="joint"`、「描画」タブで `role="main"` です。
+親の値は本体の設定に含めず、`bdEditCtrlShpAttributes` の `-joint` 指定で親を編集します。
+Display Type と Joint の Draw Style をまとめてドラッグした場合は、役割ごとに処理を分け、
+両方の変更を1回の Undo にまとめます。
 
 コピーでは既存の `Editor.capture_settings()` を起点に、別プロセスでも解決できる情報を渡します。
 Mayaの実体ハンドルやウィジェットには依存させません。工程6-21で扱うのは1件のシェイプ設定で、

@@ -690,10 +690,11 @@ class Editor:
         self,
         *items: str | Group,
         names: Iterable[str] = (),
-        role: ctrl_shp.ShapeRole = "main",
+        role: ctrl_shp.AttributeRole = "main",
     ) -> dict[str, dict[str, ctrl_shp.AttributeValue]]:
-        """登録短名ごとに本体（`main`）またはフォーカス（`focus`）の現在値を返す。
+        """本体（`main`）、フォーカス（`focus`）、親joint（`joint`）の現在値を返す。
 
+        親jointでは `drawStyle` だけを扱い、joint以外の登録には空の辞書を返す。
         `names` は末端属性名またはその列。指定したうち、その形状にある属性を
         指定順で返す。省略時は通常版と変形版に共通する各形状の全静的属性を返す。
         距離はcm、角度は度で返す。ロック中の値も取得できる。
@@ -713,7 +714,7 @@ class Editor:
         self,
         *items: str | Group,
         names: Iterable[str],
-        role: ctrl_shp.ShapeRole = "main",
+        role: ctrl_shp.AttributeRole = "main",
     ) -> tuple[ctrl_shp.AttributeTarget, ...]:
         """指定した役割について、親と属性ごとの編集可否と除外理由を返す。
 
@@ -729,10 +730,11 @@ class Editor:
         *items: str | Group,
         values: Mapping[str, ctrl_shp.AttributeValue],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
-        role: ctrl_shp.ShapeRole = "main",
+        role: ctrl_shp.AttributeRole = "main",
     ) -> ctrl_shp.AttributeEditResult:
-        """登録名やグループから本体（`main`）またはフォーカス（`focus`）の値を揃える。
+        """登録名やグループから本体、フォーカス、親jointのいずれかの値を揃える。
 
+        `role="joint"` は親の `drawStyle` だけを変更し、本体の描画方式は保つ。
         `values`に末端属性名と値を指定する。重複と欠損を除き、ロックや入力接続などの
         除外理由は結果の`skipped`から取得できる。形状に存在しない属性や列挙項目は
         `applies=False` になる。編集可能な項目のうち
@@ -787,7 +789,7 @@ class Editor:
         *items: str | Group,
         names: Iterable[str],
         linked_values: Mapping[str, ctrl_shp.AttributeValue] | None = None,
-        role: ctrl_shp.ShapeRole = "main",
+        role: ctrl_shp.AttributeRole = "main",
     ) -> ctrl_shp.ValueDragEdit:
         """指定した役割の開始値を控え、段数や真偽値を仮反映する操作を作る。
 
@@ -869,10 +871,11 @@ class Editor:
         *items: str | Group,
         names: Iterable[str] = (),
         groups: Iterable[str] = (),
-        role: ctrl_shp.ShapeRole = "main",
+        role: ctrl_shp.AttributeRole = "main",
     ) -> ctrl_shp.AttributeEditResult:
-        """本体（`main`）またはフォーカス（`focus`）の属性を既定値に戻す。
+        """本体、フォーカス、親jointのいずれかの属性を既定値に戻す。
 
+        `role="joint"` では属性名 `drawStyle` またはグループ名 `Joint` を指定する。
         `items`の`Group`は対象のコントローラーをまとめたもの。
         `names`は末端属性名、`groups`は`Axis`などの属性グループ名で、
         それぞれ文字列か列を受け取る。各形状にある属性をその形状の既定値に戻す。

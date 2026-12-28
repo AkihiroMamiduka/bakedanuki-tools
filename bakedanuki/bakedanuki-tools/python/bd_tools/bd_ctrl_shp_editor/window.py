@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from functools import partial
@@ -140,6 +140,23 @@ class _StepLadder:
 _DragAmount = int | float | bool | None | tuple[int | float, ...]
 
 
+@contextmanager
+def _combined_edit(
+    panel: ShapeAttributes, mixed: bool
+) -> Generator[None, None, None]:
+    """本体と親jointの両方を編集する操作だけを一度のUndoにまとめる。"""
+    if not mixed:
+        yield
+        return
+    session = panel.slider_edit
+    session.begin()
+    try:
+        with session.write():
+            yield
+    finally:
+        session.finish()
+
+
 @dataclass(frozen=True, slots=True)
 class _ValueDragEdit:
     """ドラッグ中の表示更新と確定に使う対象を押下時に固定する。"""
@@ -148,25 +165,26 @@ class _ValueDragEdit:
     controllers: tuple[str, ...]
     attributes: tuple[str, ...]
     refresh_names: tuple[str, ...]
-    edit: ctrl_shp.ValueDragEdit | ctrl_shp.ValueScaleEdit
+    edits: tuple[ctrl_shp.ValueDragEdit | ctrl_shp.ValueScaleEdit, ...]
     increments: dict[str, int | float] | None
     step_ladder: _StepLadder | None
 
     def preview(self, value: _DragAmount) -> None:
         """共通部品の通知を、押下時に固定したシェイプと属性へ仮反映する。"""
-        if isinstance(self.edit, ctrl_shp.ValueScaleEdit):
-            assert isinstance(value, float)
-            self.edit.preview(value)
-        elif isinstance(value, tuple):
-            assert self.step_ladder is not None
-            self.edit.preview_deltas(
-                self.step_ladder.public_deltas(self.attributes, value)
-            )
-        elif value is None or isinstance(value, bool):
-            self.edit.preview_bool(value)
-        else:
-            assert isinstance(value, int)
-            self.edit.preview_steps(value, increments=self.increments)
+        for edit in self.edits:
+            if isinstance(edit, ctrl_shp.ValueScaleEdit):
+                assert isinstance(value, float)
+                edit.preview(value)
+            elif isinstance(value, tuple):
+                assert self.step_ladder is not None
+                edit.preview_deltas(
+                    self.step_ladder.public_deltas(self.attributes, value)
+                )
+            elif value is None or isinstance(value, bool):
+                edit.preview_bool(value)
+            else:
+                assert isinstance(value, int)
+                edit.preview_steps(value, increments=self.increments)
 
 
 def _show_icon_editor() -> None:
@@ -1006,7 +1024,13 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             panel.slider_edit.finish()
             increments = None
             step_ladder = None
-            linked = panel.linked_settings(source)
+            # Joint側から列挙をドラッグした場合も、表示タイプにだけ上書きを連動する
+            linked = panel.linked_settings(
+                "overrideDisplayType"
+                if "overrideDisplayType" in attributes
+                else source
+            )
+            edits: tuple[ctrl_shp.ValueDragEdit | ctrl_shp.ValueScaleEdit, ...]
             if mode == "multiply":
                 edit = self.editor.begin_scale_edit(
                     *names,
@@ -1019,6 +1043,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     minimum=edit.minimum, maximum=edit.maximum
                 )
                 panel.rows[source].begin_multiplier_ladder(drag)
+                edits = (edit,)
             else:
                 if mode == "step":
                     row = panel.rows[source]
@@ -1035,14 +1060,19 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                         )
                     else:
                         increments = panel.drag_increments(attributes)
-                edit = self.editor.begin_value_drag_edit(
-                    *names,
-                    names=attributes,
-                    linked_values=linked,
-                    role=panel.role,
+                edits = tuple(
+                    self.editor.begin_value_drag_edit(
+                        *names,
+                        names=fields,
+                        linked_values=linked if role != "joint" else None,
+                        role=role,
+                    )
+                    for role, fields in panel.edit_targets(attributes)
                 )
-            self._warn_skipped(edit.skipped)
-            if not edit.has_targets:
+            self._warn_skipped(
+                tuple(s for item in edits for s in item.skipped)
+            )
+            if not any(item.has_targets for item in edits):
                 drag.cancel()
                 return
             # ラダーの増減量は操作行だけに対応し、表示は連動する設定も更新する
@@ -1052,7 +1082,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 names,
                 attributes,
                 refresh_names,
-                edit,
+                edits,
                 increments,
                 step_ladder,
             )
@@ -1092,15 +1122,62 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 if commit and active.controllers == self._edit_controllers(
                     panel, active.attributes
                 ):
-                    active.edit.commit()
+                    # 親の値が外部で変わっていたら、本体だけを確定する前に取り消す
+                    if len(active.edits) > 1:
+                        for edit in active.edits:
+                            edit.validate()
+                    with _combined_edit(panel, len(active.edits) > 1):
+                        for edit in active.edits:
+                            edit.commit()
             finally:
                 # 確定済みなら取消は何もしない。失敗時も復元後の実値を表示する
-                active.edit.cancel()
+                for edit in active.edits:
+                    edit.cancel()
                 panel.refresh_values(active.refresh_names)
         except (ValueError, RuntimeError, TypeError, ArithmeticError) as error:
             om.MGlobal.displayWarning(f"[bdCtrlShpEditor] {error}")
         finally:
             panel.finish_drag_rows()
+
+    def _apply_attribute_action(
+        self,
+        panel: ShapeAttributes,
+        names: tuple[str, ...],
+        attributes: tuple[str, ...],
+        action: GroupReset | Literal["reset", "align", "negate"],
+    ) -> None:
+        """属性メニューの操作を選択された行ごとの編集先に適用する。"""
+        targets = panel.edit_targets(attributes)
+        skipped: list[ctrl_shp.AttributeTarget] = []
+        with _combined_edit(panel, len(targets) > 1):
+            for role, fields in targets:
+                if isinstance(action, GroupReset):
+                    result = self.editor.reset_values(
+                        *names, groups=action.name, role=role
+                    )
+                elif action == "negate":
+                    # 反転の対象は本体かフォーカスの数値属性に限る
+                    result = self.editor.negate_values(
+                        *names, names=fields, role=panel.role
+                    )
+                elif action == "reset":
+                    result = self.editor.reset_values(
+                        *names, names=fields, role=role
+                    )
+                else:
+                    # 表示桁数で丸めずに、各役割の代表の実値を揃える
+                    current = self.editor.get_values(
+                        names[-1], names=fields, role=role
+                    )
+                    values = current.get(names[-1])
+                    if not values:
+                        continue
+                    result = self.editor.set_values(
+                        *names, values=values, role=role
+                    )
+                skipped.extend(result.skipped)
+        self._warn_skipped(tuple(skipped))
+        panel.refresh_values(attributes)
 
     def _apply_attributes(
         self,
@@ -1114,7 +1191,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
             | dict[str, ctrl_shp.AttributeValue]
         ),
     ) -> None:
-        """同じ役割の全シェイプをEditorでまとめて検証し、一度のUndoで変更する。"""
+        """対象の本体、フォーカス、親jointをEditorで検証し、一度のUndoで変更する。"""
         names = self._edit_controllers(panel, attributes)
         if not names:
             return
@@ -1123,12 +1200,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         if not isinstance(edit, MayaAttributeEdit) or edit.kind != "slider":
             session.finish()
         try:
+            if isinstance(edit, (GroupReset, str)):
+                self._apply_attribute_action(panel, names, attributes, edit)
+                return
             # 色・表示タイプの入力に連動する。初期化や値を揃える操作は対象を広げない
-            linked = (
-                None
-                if isinstance(edit, (str, GroupReset))
-                else panel.linked_settings(attributes[0])
-            )
+            linked = panel.linked_settings(attributes[0])
             if isinstance(edit, dict):
                 result = self.editor.set_values(
                     *names, values=edit, linked_values=linked, role=panel.role
@@ -1155,45 +1231,28 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                     linked_values=linked,
                     role=panel.role,
                 )
-            elif edit == "negate":
-                result = self.editor.negate_values(
-                    *names, names=attributes, role=panel.role
-                )
-            elif isinstance(edit, GroupReset):
-                result = self.editor.reset_values(
-                    *names, groups=edit.name, role=panel.role
-                )
-            elif edit == "reset":
-                result = self.editor.reset_values(
-                    *names, names=attributes, role=panel.role
-                )
-            elif edit == "align":
-                # 桁数で丸めた入力欄を経由せず、各行を代表の実値に揃える
-                current = self.editor.get_values(
-                    names[-1], names=attributes, role=panel.role
-                )
-                values = current.get(names[-1])
-                if not values:
-                    return
-                result = self.editor.set_values(
-                    *names, values=values, role=panel.role
-                )
             else:
                 if isinstance(edit.value, str):
                     raise TypeError("文字列は形状属性に指定できません")
-                apply_values = (
-                    self.editor.add_values
-                    if edit.relative
-                    else self.editor.set_values
-                )
+                values = dict.fromkeys(attributes, edit.value)
                 # 押下だけで履歴を作らず、連続する書き込みを1回のUndoにまとめる
                 with session.write() if session.is_editing else nullcontext():
-                    result = apply_values(
-                        *names,
-                        values={name: edit.value for name in attributes},
-                        linked_values=linked,
-                        role=panel.role,
-                    )
+                    if edit.relative:
+                        result = self.editor.add_values(
+                            *names,
+                            values=values,
+                            linked_values=linked,
+                            role=panel.role,
+                        )
+                    else:
+                        # 値欄の直接入力は同じ型・列挙定義の行だけに届く
+                        ((role, _),) = panel.edit_targets(attributes)
+                        result = self.editor.set_values(
+                            *names,
+                            values=values,
+                            linked_values=linked,
+                            role=role,
+                        )
             self._warn_skipped(result.skipped, slider=session.is_editing)
             panel.refresh_values(
                 (*attributes, *linked) if linked else attributes

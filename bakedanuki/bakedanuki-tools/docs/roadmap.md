@@ -711,7 +711,7 @@ Web公開先は引き続きHello Worldの状態で、Releaseの公開とWeb集�
   - [x] **6-18-1**　形状カテゴリ「設定」を「その他」に改め、軸カラーのScale固定表示と変形・フォーカスの仕切り線を整える。
   - [x] **6-18-2**　折りたたみ機能のない `SectionGroup` を追加し、`CollapsibleGroup` と見出しの描画を共有する。
   - [x] **6-18-3**　[表示タブの Draw Override](bd_ctrl_shp_editor.md#表示タブの構成) 内を Color・Display に分け、区画ごとに初期化できるようにする。
-  - [ ] **6-18-4**　代表がjointの場合に Joint グループを追加し、親の `drawStyle` を編集する。
+  - [x] **6-18-4**　代表が本体を持つ joint の場合に [Joint グループ](bd_ctrl_shp_editor.md#joint-の-draw-style)を追加し、親の `drawStyle` を編集する。
   - [ ] **6-18-5**　Guide Line・Offset Line・Color の有効条件と無効時の説明を整える。
   - [ ] **6-18-6**　フォーカス範囲の取得操作を Offset 内へ移し、方式の選択と取得を分ける。
   - [ ] **6-18-7**　複数選択、監視範囲、Undo／Redo、操作時の応答を総合確認する。

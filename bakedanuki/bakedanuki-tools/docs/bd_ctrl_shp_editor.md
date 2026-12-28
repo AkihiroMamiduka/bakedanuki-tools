@@ -14,7 +14,8 @@ Pythonの `Editor.fit_focus()` では[全32形状の変形前の範囲](#工程6
 既存のフォーカスへまとめて反映できます。
 
 通常版・変形版ともに、[形状](#工程4-3-形状タブの残り7区画)はCubeが59項目、Circleが49項目です。
-[描画11項目](#工程4-4-描画タブ)、[表示8項目](#選択項目のハイライトと表示タブ)を含めてそれぞれ78項目、68項目を編集できます。
+[描画11項目](#工程4-4-描画タブ)、[表示8項目](#選択項目のハイライトと表示タブ)を含め、本体はそれぞれ78項目、68項目です。
+本体の親が joint のときは「表示」タブで[親の Draw Style](#joint-の-draw-style)も編集できます。
 [複数の属性行への一括入力](#工程4-2-4-属性行の複数選択と右クリックメニュー)、
 数値欄での[四則演算と右クリックでの正負反転](#4-7-3-値欄への入力と右クリック操作)、
 [属性名のドラッグによるStep加減算・BoolとEnumの切り替え・倍率編集](#4-7-6-属性名のドラッグ操作)、
@@ -65,7 +66,9 @@ Maya 2025／2026／2027のいずれでも、シーンを保存してMayaを終�
 `ShapeQuery.preview_deformable()`、`DeformInputs.states()` と `set_sources()`、
 `DeformConnection.source_plug()`、`bd_util.maya.ui.NodePicker` の `set_missing()`、
 `bd_util.maya.ui.AttributePicker`、`bd_util.ui.StatusIndicator` が必要です。
-表示タブには工程6-18-2以降の `bakedanuki-util` のPythonが必要です。
+表示タブには工程6-18-4以降の `bakedanuki-util` が必要です。
+親 joint の編集に `bdUtilCommands.py` の `bdEditCtrlShpAttributes` で新しい `-joint` フラグを使います。
+起動中の Maya は更新後に再起動してください。
 表示タイプの編集と復元に工程6-15-6の機能、[Color と Display の区分](#表示タブの構成)に
 `bd_util.ui.SectionGroup` を使います。色の操作には
 `bd_util.maya.ui.ColorIndexPalette`と`MayaAttributeRow`の`bool_labels`、`slider_range`を使います。
@@ -1235,10 +1238,12 @@ editor.reset_values(arm, names="geoScaleX", groups="Draw")
   書き込み前に`ValueError`になります。
 - `get_values()`は`{"L_arm_ctrl": {"size": 1.0}, ...}`のように登録短名をキーにします。
   `names`は文字列または名前の列で、省略時や空の列では各本体の全静的属性を読みます。
-  `role="focus"` では[フォーカスの9項目](#フォーカスの属性編集)です。
+  `role="focus"` では[フォーカスの9項目](#フォーカスの属性編集)、
+  `role="joint"` では[親 joint の Draw Style](#joint-の-draw-style)を読みます。
   いずれも通常版と変形版で同じ項目を扱います。変形タイプと接続は
   [`capture_settings()`](#工程5-5-editorから変形を操作する)で取得します。
-  ロック中の値も取得できます。本体なし、複数本体、未対応の形状は短名を残して`{}`を返します。
+  ロック中の値も取得できます。本体の照会で本体なし、複数本体、未対応の形状の場合は
+  短名を残して`{}`を返します。`role="joint"` で通常の transform を指定した場合も同様です。
   シーンに親がない欠損行は結果に含めません。
 - `attribute_editability()`の項目と、編集・初期化の結果の`changed`、`unchanged`、`skipped`は
   utilと同じ形式です。`controller_name`はネームスペースを含みます。本体なしなどの理由は
@@ -1521,7 +1526,8 @@ Channel Boxの区切り専用属性を境にグループを分け、グループ
 
 [工程6-15-6](#選択項目のハイライトと表示タブ)で「表示」タブに改名しました。
 全形状で、本体の「Draw Override」にある色関連の7項目と表示タイプを編集できます。
-親のtransformやjoint、フォーカスの設定は維持します。
+これらの操作では親やフォーカスの設定を維持します。親 joint の描画方式は
+[Joint グループ](#joint-の-draw-style)で個別に編集します。
 
 `overrideEnabled`のチェックで色の上書きを有効・無効にし、「カラーモード」のプルダウンで
 `overrideRGBColors`を切り替えます。両方の属性名を選択中でも、チェックとプルダウンは個別に操作できます。
@@ -1583,7 +1589,7 @@ R・G・BのSliderは0～1の範囲を操作します。
 色指定のない本体では、ツールチップに「色指定なし」と表示されます。
 
 色見本は本体とその直接の親（登録したtransformやjoint）のDraw Overrideを参照します。
-[「表示」タブ](#工程4-5-カラータブ)で変更するのは本体だけです。
+[「表示」タブ](#工程4-5-カラータブ)で色を変更できるのは本体だけです。
 見本には`overrideColorA`や`transparency`、Display Layer、Template、選択ハイライトの影響を含めません。
 
 **表示の更新**　形状や色を編集すると、未選択の行も含めて表示が更新されます。
@@ -1973,7 +1979,8 @@ Drawを閉じてTemplateを開いている場合、`drawStyle`の行は見えな
 両方を閉じると`drawStyle`の監視も解除します。
 
 Fin・Part・WideがすべてOFFなら、形状タブを全展開した場合の監視は46属性です。
-Draw Overrideを閉じると表示タブの監視はなくなりますが、左のツリーの色見本は引き続き更新します。
+Draw Overrideを閉じると、そのグループの監視を止めます。左のツリーの色見本と
+展開中の [Joint グループ](#joint-の-draw-style)は引き続き更新します。
 閉じている間に代表や方式を変更しても、再展開時に現在の代表の設定を読み直します。
 [監視数と再接続の検証結果](testing.md#工程4-9-7-2の検証結果)に各条件の違いを記録しています。
 
@@ -2517,7 +2524,7 @@ Pythonで明示したとき、または以前のON状態を復元するときに
 | --- | --- |
 | 形状 | 本体の選択、Geometry、Axis、Offset、Part、Finなどの調整 |
 | [描画](#工程4-4-描画タブ) | Draw Style、Draw Width、Draw On Top、Transparency、Templateなどの設定 |
-| [表示](#選択項目のハイライトと表示タブ) | 本体のDraw Override、インデックスカラー・RGBカラー、Display Typeの設定 |
+| [表示](#表示タブの構成) | 本体のDraw Override、インデックスカラー・RGBカラー、Display Type、親 joint の Draw Style |
 | [変形](#変形タブ) | 本体の「変形可能にする」、変形タイプと接続の管理 |
 | [フォーカス](#フォーカスタブ) | 範囲の指定、先頭移動、調整用の枠、Axis・Offset、フォーカス自身の変形 |
 
@@ -3915,7 +3922,7 @@ Fillに切り替えている間は線幅欄を隠し、Lineに戻すと直前の
 
 ### 工程6-18 UIの整理と属性グループの改善
 
-**進捗**　工程6-18-3まで実装しました。小工程の順序は[ロードマップ](roadmap.md#bdctrlshpeditorの開発計画)、
+**進捗**　工程6-18-4まで実装しました。小工程の順序は[ロードマップ](roadmap.md#bdctrlshpeditorの開発計画)、
 両パッケージの担当は[設計](architecture.md#工程6-18から6-21の分担)、
 確認項目は[検証計画](testing.md#工程6-18から6-21の検証計画)にまとめます。
 
@@ -3945,9 +3952,11 @@ Color と Display を配置しました。色や Display Type の編集時には
         選択中のモードに対応する色の編集欄
     Display
         Display Type
+▼ Joint（代表の本体の親が joint の場合）
+    Draw Style
 ```
 
-折りたたみと展開状態の保存は Draw Override だけで行います。Color と Display には
+Draw Override と Joint は個別に折りたため、展開状態もそれぞれ保存します。Color と Display には
 工程6-18-2で追加した `bd_util.ui.SectionGroup` を使います。見出しの背景・文字色・高さは
 親と共通で、開閉用の矢印はありません。Tab 移動では両方の見出しを飛ばします。
 
@@ -3957,14 +3966,32 @@ Color と Display を配置しました。色や Display Type の編集時には
 | --- | --- | --- |
 | Color | カラーモード、色番号、RGBA の計6項目。非表示のモードの値も含む | 上書きの ON／OFF、Display Type |
 | Display | Display Type | 上書きの ON／OFF、カラーモードと各色の値 |
-| Draw Override | 上書きの ON／OFF、Color、Display の全8項目 | 他のタブの設定 |
+| Draw Override | 上書きの ON／OFF、Color、Display の全8項目 | Joint と他のタブの設定 |
+| Joint | 親 joint の Draw Style を `Bone` に戻す | Draw Override と本体の描画設定 |
 
-**今後の計画**
+工程6-21では Color と Display をペーストの範囲にも指定できるようにします。
 
-- 工程6-18-4では最後に選択した代表の親が `joint` のときだけ、独立した Joint グループを表示します。
-  ここで操作するのは親の `joint.drawStyle` です。本体の線と塗りを切り替える
-  `drawStyle` とは区別します。複数選択時は編集可能な joint だけに適用します。
-- 工程6-21では Color と Display をペーストの範囲にも指定できるようにします。
+#### Joint の Draw Style
+
+**工程6-18-4 実装済み**　最後に選択した代表に本体があり、その親が `joint` のときだけ
+Draw Override の下に Joint グループが表示されます。Draw Style は `Bone`、`Multi-child as Box`、
+`None`、`Joint` から選べます。操作しても「描画」タブにある本体の線と塗りの設定は変わりません。
+
+通常の transform と joint をまとめて選ぶ場合は、joint を最後に選びます。値の変更や初期化は
+編集可能な joint だけに適用し、属性がロック中または入力接続のある joint は飛ばします。
+Joint を閉じると親の監視を止め、再度開くと最新の値を読み取ります。
+
+Python では同じ `drawStyle` でも、`role="joint"` は親、既定の `role="main"` は本体を指定します。
+例えば登録済みの joint `hand` で値を確認し、`None` に変更してから初期化する操作は次のとおりです。
+
+```python
+current = editor.get_values("hand", names="drawStyle", role="joint")
+editor.set_values("hand", values={"drawStyle": 2}, role="joint")
+editor.reset_values("hand", groups="Joint", role="joint")
+```
+
+編集可否を調べる `attribute_editability()` とドラッグを開始する `begin_value_drag_edit()` も
+`role="joint"` に対応します。親の属性を直接扱うため、Python からの操作には本体の有無を問いません。
 
 #### グループの有効条件
 

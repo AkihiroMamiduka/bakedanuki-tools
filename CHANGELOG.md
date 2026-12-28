@@ -9,6 +9,12 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の「表示」タブから、[親 joint の Draw Style](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#joint-の-draw-style)
+  を編集できるようになりました。複数選択時は編集可能な joint にだけ適用し、本体の線と塗りの設定を
+  維持します。Python の `Editor` では `role="joint"` を指定します。工程6-18-4の
+  `bakedanuki-util` も併せて更新してください。`bdEditCtrlShpAttributes` に `-joint` が加わるため、
+  起動中の Maya は更新後に再起動してください。シーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の[「表示」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#表示タブの構成)で
   Draw Override の中を Color と Display に分けました。各見出しを右クリックすると、色の設定だけ、
   または表示タイプだけを初期値に戻せます。工程6-18-2の `SectionGroup` を含む
