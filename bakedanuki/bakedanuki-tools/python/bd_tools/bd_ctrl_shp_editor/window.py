@@ -1083,6 +1083,7 @@ class CtrlShpEditorWindow(MayaDockableWindow):
                 return
             # ラダーの増減量は操作行だけに対応し、表示は連動する設定も更新する
             refresh_names = (*attributes, *linked) if linked else attributes
+            panel.begin_drag_rows(attributes)
             self._value_drag = _ValueDragEdit(
                 panel,
                 names,
@@ -1125,8 +1126,11 @@ class CtrlShpEditorWindow(MayaDockableWindow):
         self._value_drag = None
         try:
             try:
-                if commit and active.controllers == self._edit_controllers(
-                    panel, active.attributes
+                if (
+                    commit
+                    and active.controllers
+                    == self._edit_controllers(panel, active.attributes)
+                    and panel.can_commit_drag(active.attributes)
                 ):
                     # 親の値が外部で変わっていたら、本体だけを確定する前に取り消す
                     if len(active.edits) > 1:

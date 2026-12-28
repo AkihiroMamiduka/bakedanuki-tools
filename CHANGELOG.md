@@ -522,6 +522,12 @@
 
 ### Fixed
 
+- `bdCtrlShpEditor` で Wide と Guide Line を選び、Guide Line から両方を OFF に
+  ドラッグしたときも、1回の Undo で元に戻せるようにしました。ドラッグ中に外部から
+  編集対象の一部が無効になった場合は、まとめて仮反映を取り消します。
+- `geoOffset` を3成分まとめて変更したときにも Offset Line の編集可否を更新します。
+  また、複数の joint が同じ本体シェイプを共有している場合に、表示タブの Draw Style が
+  別の親の値を示す問題を修正しました。シーンと個人設定の移行は不要です。
 - `bdCtrlShpIconEditor` で作成直後の変形版が見本に写り込む問題を修正しました。
   工程6-16-5-10-1に対応した `bakedanuki-util` を使用してください。既存の撮影設定はそのまま使えます。
 - `bdCtrlShpIconEditor` を閉じると `cleanupModelPanelBar` で構文エラーが出る問題を修正しました。

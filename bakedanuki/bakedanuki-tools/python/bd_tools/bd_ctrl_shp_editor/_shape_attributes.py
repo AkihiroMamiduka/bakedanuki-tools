@@ -300,6 +300,7 @@ class ShapeAttributes(qt.QScrollArea):
         self.value_drag = ValueDrag(self)
         self.selection.selection_changed.connect(self.value_drag.cancel)
         self._drag_rows_pending = False
+        self._drag_wide_and_guide = False
         self.step_profile = step_profile
         self.step_profile.changed.connect(self._sync_steps)
         self.slider_edit = MayaEditSession(self, chunk_name="bdCtrlShpEditor")
@@ -658,10 +659,12 @@ class ShapeAttributes(qt.QScrollArea):
                     if path is None:
                         node = om.MFnDagNode(shape.object())
                         path = cast(str, node.fullPathName())
-                    # 表示タブのJointだけは本体の直上のDAGパスを参照する
-                    target = (
-                        path.rpartition("|")[0] if group == "Joint" else path
-                    )
+                    # 共有シェイプの最初の親と、選択中の代表は一致するとは限らない
+                    target = path
+                    if group == "Joint":
+                        assert self._joint is not None
+                        parent = om.MFnDagNode(self._joint.object())
+                        target = cast(str, parent.fullPathName())
                     self._bind_row(target, attr)
                 # 展開時は新しく接続した代表の方式で、後続の行の要否を決める
                 if name == self._visibility_driver:
@@ -908,7 +911,13 @@ class ShapeAttributes(qt.QScrollArea):
         if self._lines is not None and self._shape is not None:
             if not self._active_tab:
                 return self._disabled_groups
-            return self._lines.sync(self._shape, self._shape_type, expanded)
+            disabled = self._lines.sync(
+                self._shape, self._shape_type, expanded
+            )
+            # Wide と補助線の通知順は一定でない。中央に戻す間も操作元を維持する
+            if self._drag_wide_and_guide and self.value_drag.is_active:
+                disabled.discard("GuideLine")
+            return disabled
         if "DrawOverride" in expanded:
             display = self.rows["overrideDisplayType"].binding
             if display.view_model.value.value != 0:
@@ -1018,9 +1027,36 @@ class ShapeAttributes(qt.QScrollArea):
         self.ensureWidgetVisible(target)
         return True
 
+    def begin_drag_rows(self, names: tuple[str, ...]) -> None:
+        """Wide と Guide Line を同時に操作する間だけ区画の無効化を待つ。"""
+        self._drag_wide_and_guide = "wide" in names and "guideLine" in names
+
+    def can_commit_drag(self, names: tuple[str, ...]) -> bool:
+        """操作元以外の編集対象も含め、外部から無効になった区画を確認する。"""
+        disabled = self._disabled_groups
+        if self._lines is not None and (
+            "guideLine" in names or "offsetLine" in names
+        ):
+            # 通知をまとめるタイマーよりも先に解放された場合も実値で判定する
+            disabled = self._disabled_sections(self._expanded())
+            # Wide を同時に OFF にした結果だけは、両方を一括で確定する
+            if (
+                self._drag_wide_and_guide
+                and not self.rows["wide"].binding.view_model.value.value
+            ):
+                disabled.discard("GuideLine")
+            if disabled != self._disabled_groups:
+                self._drag_rows_pending = True
+        return not disabled or all(
+            self._layout_key(self._attributes[name]) not in disabled
+            for name in names
+        )
+
     def finish_drag_rows(self) -> None:
         """仮反映中に入れ替わった行を、確定または復元した状態で登録し直す。"""
-        if self._drag_rows_pending:
+        deferred = self._drag_wide_and_guide
+        self._drag_wide_and_guide = False
+        if self._drag_rows_pending or deferred:
             self._sync_visible_rows()
 
     def _input_names(self, source: str) -> tuple[str, ...]:

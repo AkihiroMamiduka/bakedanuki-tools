@@ -4020,6 +4020,30 @@ def test_guide_line_requires_effective_width(
     assert field.isVisible() and field.isChecked() and not field.isEnabled()
 
 
+def test_offset_line_follows_compound_offset(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """複合属性への一括設定も、Transformを閉じたまま履歴に追従する。"""
+    _select_cubes(window)
+    panel = window.shape_attributes
+    panel.groups["Transform"].set_expanded(False)
+    _events()
+    field = panel.rows["offsetLine"].editor
+    assert not field.isEnabled()
+    cmds.flushUndo()
+    set_attr = cast(Callable[..., None], cmds.setAttr)
+    set_attr("handBDMainShape.geoOffset", 2.0, 0.0, 0.0, type="double3")
+    _events()
+    assert cmds.getAttr("handBDMainShape.geoOffsetX") == 2.0
+    assert field.isEnabled()
+    cmds.undo()
+    _events()
+    assert not field.isEnabled()
+    cmds.redo()
+    _events()
+    assert field.isEnabled()
+
+
 def test_offset_line_follows_center_and_selection(
     window: CtrlShpEditorWindow,
 ) -> None:
@@ -4969,6 +4993,92 @@ def test_shape_value_drag_in_display_units(
     finally:
         cmds.currentUnit(linear=original)
         _events()
+
+
+@pytest.mark.parametrize("source", ("wide", "guideLine"))
+def test_wide_and_guide_line_drag_is_one_edit(
+    window: CtrlShpEditorWindow, source: str
+) -> None:
+    """どちらから開始しても、WideとGuide Lineの同時変更を一度で戻せる。"""
+    window.editor.add_controllers("hand")
+    window.editor.set_shape("hand", shape_type="Line")
+    window.editor.set_values(
+        "hand", values={"wide": True, "wideWidth": 0.5, "guideLine": True}
+    )
+    cmds.select("hand", replace=True)
+    window.refresh()
+    _events()
+    panel = window.shape_attributes
+    _click_attribute(window, "wide")
+    _click_attribute(window, "guideLine", _CTRL)
+    label = panel.rows[source].name_label
+    guide = panel.rows["guideLine"].editor
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+
+    # 仮反映を中央で一度戻しても、解放までは操作元を失わない
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, -20)
+    assert panel.value_drag.is_active and guide.isEnabled()
+    assert not cmds.getAttr("handBDMainShape.wide")
+    _attribute_mouse(label, kind.MouseMove)
+    assert panel.value_drag.is_active and guide.isEnabled()
+    assert cmds.getAttr("handBDMainShape.wide")
+    assert cmds.getAttr("handBDMainShape.guideLine")
+    _attribute_mouse(label, kind.MouseButtonRelease, -20)
+    assert not guide.isEnabled()
+    assert not cmds.getAttr("handBDMainShape.wide")
+    assert not cmds.getAttr("handBDMainShape.guideLine")
+    cmds.undo()
+    _events()
+    assert guide.isEnabled() and cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert cmds.getAttr("handBDMainShape.wide")
+    assert cmds.getAttr("handBDMainShape.guideLine")
+    cmds.redo()
+    _events()
+    assert not guide.isEnabled()
+    assert not cmds.getAttr("handBDMainShape.wide")
+    assert not cmds.getAttr("handBDMainShape.guideLine")
+
+
+@pytest.mark.parametrize("color", (False, True))
+def test_drag_cancel_when_other_selected_row_disabled(
+    window: CtrlShpEditorWindow, color: bool
+) -> None:
+    """外部変更で操作元以外の区画が無効になれば、両方の仮反映を戻す。"""
+    _select_cubes(window)
+    if color:
+        _show_color_tab(window)
+        panel = window.color_attributes
+        source, other = "overrideEnabled", "overrideRGBColors"
+        condition, value = "overrideDisplayType", 1
+    else:
+        panel = window.shape_attributes
+        source, other = "guideLine", "offsetLine"
+        condition, value = "geoOffsetX", 0
+        _set_scalar("handBDMainShape.geoOffsetX", 1.0)
+        _events()
+    _click_attribute(window, source)
+    _click_attribute(window, other, _CTRL)
+    label = panel.rows[source].name_label
+    kind = qt.QEvent.Type
+    cmds.flushUndo()
+    before = window.editor.capture_settings("arm", "hand")
+    _attribute_mouse(label, kind.MouseButtonPress)
+    _attribute_mouse(label, kind.MouseMove, 20)
+    assert panel.value_drag.is_active
+    assert cmds.getAttr("handBDMainShape." + other)
+    _set_scalar("handBDMainShape." + condition, value)
+    _events()
+    assert label.isEnabled() and not panel.rows[other].editor.isEnabled()
+    _attribute_mouse(label, kind.MouseButtonRelease, 20)
+
+    # 操作中に外部から変更した属性だけが履歴に残る
+    assert cmds.getAttr("handBDMainShape." + condition) == value
+    cmds.undo()
+    _events()
+    assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+    assert window.editor.capture_settings("arm", "hand") == before
 
 
 def test_shape_value_drag_bool_hides_selected_details(
@@ -6787,6 +6897,45 @@ def test_display_type_drag_recreate_and_select_from_tree(
     _events()
     assert cmds.getAttr("armBDMainShape.overrideDisplayType") == 0
     assert cmds.getAttr("handBDMainShape.overrideDisplayType") == 1
+
+
+def test_joint_draw_style_with_instanced_shape(
+    window: CtrlShpEditorWindow,
+) -> None:
+    """本体を共有する親を切り替えても、選択したjointを表示・編集する。"""
+    cmds.createNode("joint", name="finger", skipSelect=True)
+    window.editor.add_controllers("hand", "finger")
+    window.editor.set_shape("hand", shape_type="Cube")
+    cmds.parent("handBDMainShape", "finger", shape=True, addObject=True)
+    _set_scalar("hand.drawStyle", 1)
+    _set_scalar("finger.drawStyle", 2)
+    cmds.select("hand", replace=True)
+    window.refresh()
+    _show_color_tab(window)
+    panel = window.color_attributes
+    field = panel.rows["drawStyle"].editor
+    assert isinstance(field, EnumComboBox) and field.currentIndex() == 1
+
+    # 同じ本体でも、親の選択と再展開で読み出す値を取り違えない
+    cmds.select("finger", replace=True)
+    _events()
+    assert field.currentIndex() == 2
+    panel.groups["Joint"].set_expanded(False)
+    _events()
+    panel.groups["Joint"].set_expanded(True)
+    _events()
+    assert field.currentIndex() == 2
+    cmds.flushUndo()
+    field.setCurrentIndex(3)
+    _events()
+    assert cmds.getAttr("hand.drawStyle") == 1
+    assert cmds.getAttr("finger.drawStyle") == 3
+    cmds.undo()
+    _events()
+    assert field.currentIndex() == 2
+    cmds.redo()
+    _events()
+    assert field.currentIndex() == 3
 
 
 def test_joint_draw_style_follows_representative(

@@ -79,9 +79,17 @@ class LineConditions:
         """接続を持たない静的な形状属性の書き込みだけをまとめる。"""
         if not message & om.MNodeMessage.kAttributeSet:
             return
+        # geoOffset などを一括設定すると子の代わりに親だけが通知される
         name = plug.partialName(useLongNames=True)
         for group, fields in self._inputs.items():
-            if name in fields:
+            if name in fields or (
+                plug.isCompound
+                and not plug.isArray
+                and any(
+                    plug.child(i).partialName(useLongNames=True) in fields
+                    for i in range(plug.numChildren())
+                )
+            ):
                 self._pending.add(group)
         if self._pending and not self._timer.isActive():
             self._timer.start(0)
