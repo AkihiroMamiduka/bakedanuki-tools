@@ -3,6 +3,8 @@
 
 from typing import assert_type
 
+from bd_util.ui import HorizontalSeparator
+
 from bd_tools import bd_child_compensated_set, bd_rotation_preserving_pose
 from bd_tools.bd_child_compensated_set import ChildSetDockWindow
 from bd_tools.bd_child_compensated_set.window import ChildCompensatedSetWindow
@@ -28,4 +30,8 @@ assert_type(
 assert_type(bd_rotation_preserving_pose.restore(), RotationSetDockWindow)
 assert_type(
     bd_rotation_preserving_pose.show().rotation_page, RotationSetWindow
+)
+assert_type(
+    bd_rotation_preserving_pose.show().rotation_page.target_separator,
+    HorizontalSeparator,
 )

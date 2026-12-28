@@ -11,7 +11,7 @@ from maya.api import OpenMaya as om
 from bd_util import Nodes
 from bd_util.maya.node import node_display_name
 from bd_util.maya.mpx_cmd import set_rotation_preserving_pose
-from bd_util.ui import qt
+from bd_util.ui import HorizontalSeparator, qt
 
 from .._shared.live_set import LiveSetWindowBase, LiveXyzEditor
 from .types import RotationTarget
@@ -75,8 +75,7 @@ class RotationSetWindow(LiveSetWindowBase):
         attributes.setColumnStretch(1, 1)
         layout = qt.QVBoxLayout(self)
         layout.addWidget(self.target_label)
-        self.target_separator = qt.QFrame(self)
-        self.target_separator.setFrameShape(qt.QFrame.Shape.HLine)
+        self.target_separator = HorizontalSeparator(self)
         layout.addWidget(self.target_separator)
         layout.addLayout(attributes)
         layout.addWidget(self.xyz_editor)

@@ -165,6 +165,8 @@ def test_common_header_stays_aligned_across_modes_and_search_visibility(
                         <= 1
                     )
             separator = editor.header_separator
+            assert separator.objectName() == "channelBoxHeaderSeparator"
+            assert separator.parentWidget() is editor
             assert separator.isVisible()
             assert separator.frameShape() == qt.QFrame.Shape.HLine
             assert separator.y() > editor.filter_combo.geometry().bottom()

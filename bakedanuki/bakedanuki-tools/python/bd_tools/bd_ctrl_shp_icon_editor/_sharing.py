@@ -23,12 +23,12 @@ def pasted_settings() -> ctrl_shp.IconCaptureSettings:
     """ファイルの読み込みと同じ規則で貼り付け内容を検証する。"""
     text = _clipboard().text()
     if not text.strip():
-        raise ValueError("クリップボードに撮影情報がありません。")
+        raise ValueError("クリップボードに撮影設定がありません。")
     try:
         return ctrl_shp.IconCaptureSettings.from_json(text)
     except JSONDecodeError as error:
         raise ValueError(
-            f"撮影情報のJSONを読み取れません。"
+            "撮影設定のJSONを読み取れません。"
             f"（{error.lineno}行目、{error.colno}文字目）"
         ) from error
     except RecursionError as error:

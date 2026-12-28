@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Final, Literal
 
 from bd_util.maya import ctrl_shp
-from bd_util.ui import CollapsibleGroup, qt
+from bd_util.ui import CollapsibleGroup, HorizontalSeparator, qt
 
 _SIZES: Final[tuple[Literal[16, 32, 64], ...]] = (16, 32, 64)
 _CENTER = qt.Qt.AlignmentFlag.AlignCenter
@@ -33,13 +33,6 @@ def _display(labels: tuple[qt.QLabel, ...], image: qt.QImage) -> None:
         label.setPixmap(qt.QPixmap.fromImage(sample))
 
 
-def _separator(parent: qt.QWidget) -> qt.QFrame:
-    """撮影方向と比較欄、撮影情報の2行を同じ横線で区切る。"""
-    line = qt.QFrame(parent)
-    line.setFrameShape(qt.QFrame.Shape.HLine)
-    return line
-
-
 def _button_grid(group: CollapsibleGroup) -> qt.QGridLayout:
     """両グループでボタンの左右の位置と間隔を揃える。"""
     grid = qt.QGridLayout(group.content_widget)
@@ -55,7 +48,7 @@ class Preview(qt.QWidget):
     """上下の比較画像と、撮影方向または撮影できない理由を表示する。"""
 
     def __init__(self, parent: qt.QWidget) -> None:
-        """ビュー直下の撮影情報と比較画像の下に、操作を役割ごとに並べる。"""
+        """ビュー直下の撮影方向と比較画像の下に、操作を役割ごとに並べる。"""
         super().__init__(parent)
         layout = qt.QVBoxLayout(self)
         layout.setContentsMargins(8, 5, 8, 6)
@@ -68,7 +61,7 @@ class Preview(qt.QWidget):
         self.message.setTextFormat(qt.Qt.TextFormat.PlainText)
         self.message.setAlignment(_CENTER)
         layout.addWidget(self.message)
-        layout.addWidget(_separator(self))
+        layout.addWidget(HorizontalSeparator(self))
 
         # 配布中の画像と調整中の見本をサイズごとに比較する
         grid = qt.QGridLayout()
@@ -80,8 +73,8 @@ class Preview(qt.QWidget):
         self.sample = _row(self, grid, 2, "調整中の見本")
         layout.addLayout(grid)
 
-        # 撮影情報の受け渡しと、保存済みの設定の読み書きをまとめる
-        self.settings_group = CollapsibleGroup("撮影情報", self)
+        # 撮影設定の受け渡しとファイルの読み書きをまとめる
+        self.settings_group = CollapsibleGroup("撮影設定", self)
         settings = _button_grid(self.settings_group)
         content = self.settings_group.content_widget
         self.copy_button = qt.QPushButton("コピーする", content)
@@ -92,11 +85,11 @@ class Preview(qt.QWidget):
             "現在の向きと形状属性をJSONでコピーします。"
         )
         tip = "撮影対象の形状属性と persp に反映します。1回のUndoで戻せます。"
-        self.paste_button.setToolTip("クリップボードの撮影情報を" + tip)
+        self.paste_button.setToolTip("クリップボードの撮影設定を" + tip)
         self.load_button.setToolTip("保存済みの撮影設定を" + tip)
         settings.addWidget(self.copy_button, 0, 0)
         settings.addWidget(self.paste_button, 0, 1)
-        settings.addWidget(_separator(content), 1, 0, 1, 2)
+        settings.addWidget(HorizontalSeparator(content), 1, 0, 1, 2)
         settings.addWidget(self.save_button, 2, 0)
         settings.addWidget(self.load_button, 2, 1)
         layout.addWidget(self.settings_group)

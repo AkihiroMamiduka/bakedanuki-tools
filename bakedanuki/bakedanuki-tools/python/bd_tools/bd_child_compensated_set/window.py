@@ -16,7 +16,7 @@ from bd_util.maya.mpx_cmd import (
     set_rotate_compensate_children,
     set_translate_compensate_children,
 )
-from bd_util.ui import qt
+from bd_util.ui import HorizontalSeparator, qt
 
 from .._shared.live_set import LiveSetWindowBase, LiveXyzEditor
 from .types import ChildSetTarget
@@ -123,9 +123,7 @@ class ChildCompensatedSetWindow(LiveSetWindowBase):
         layout = qt.QVBoxLayout(self)
         layout.addWidget(self.target_label)
         layout.addWidget(self.child_label)
-        separator = qt.QFrame(self)
-        separator.setFrameShape(qt.QFrame.Shape.HLine)
-        layout.addWidget(separator)
+        layout.addWidget(HorizontalSeparator(self))
         selectors = qt.QGridLayout()
         rows: tuple[tuple[str, qt.QComboBox], ...]
         if self._is_translate:

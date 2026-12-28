@@ -18,6 +18,7 @@ from bd_util.ui import (
     FloatSliderSpinBox,
     FloatStepProfile,
     FloatValueStepSpinBox,
+    HorizontalSeparator,
     IntValueStepSpinBox,
     IntSliderSpinBox,
     IntStepProfile,
@@ -192,7 +193,7 @@ assert_type(
 assert_type(
     bd_channel_box.show().widget.setup_panel.new_button, qt.QToolButton
 )
-assert_type(bd_channel_box.show().widget.header_separator, qt.QFrame)
+assert_type(bd_channel_box.show().widget.header_separator, HorizontalSeparator)
 assert_type(
     bd_channel_box.show().widget.setup_panel.order_context_menu, qt.QMenu
 )

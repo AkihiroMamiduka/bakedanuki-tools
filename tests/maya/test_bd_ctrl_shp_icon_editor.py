@@ -152,6 +152,27 @@ def test_action_groups_restore_independently(
         assert preview.message.isVisible() and preview.sample[-1].isVisible()
 
 
+def test_settings_group_keeps_previous_expansion(
+    editor: CtrlShpEditorWindow,
+) -> None:
+    """旧見出しで折りたたんだ状態を「撮影設定」に引き継ぐ。"""
+    from bd_tools import bd_ctrl_shp_icon_editor as icons
+    from bd_util.maya.ui import create_ui_state_manager
+
+    action = qt.QAction("撮影情報", editor)
+    action.setCheckable(True)
+    action.setChecked(False)
+    state = create_ui_state_manager("bd_ctrl_shp_icon_editor/preferences")
+    state.register_checkable_action("settings_expanded", action)
+    assert state.save()
+
+    preview = icons.show().preview
+    qt.QApplication.processEvents()
+    assert preview.settings_group.toggle_action.text() == "撮影設定"
+    assert not preview.settings_group.is_expanded()
+    assert preview.capture_group.is_expanded()
+
+
 def test_close_and_reopen_before_deferred_delete(
     editor: CtrlShpEditorWindow,
 ) -> None:
@@ -309,10 +330,19 @@ def test_copy_and_paste_after_reopen(
     clipboard: qt.QtCore.QMimeData,
     captures: list[tuple[str, IconCaptureSettings]],
     warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """更新待ちでも最新値をコピーし、別の画面で本体とカメラを一緒に戻す。"""
     from bd_tools import bd_ctrl_shp_icon_editor as icons
 
+    notices: list[str] = []
+
+    def notify(button: qt.QPushButton, text: str) -> None:
+        """コピーしたボタンに表示する通知を記録する。"""
+        assert button is source_window.preview.copy_button
+        notices.append(text)
+
+    monkeypatch.setattr(source_window, "_notify", notify)
     _enter(source_window, "arm")
     source_window.refresh_preview()
     scalar = cast(Callable[[str, float], None], cmds.setAttr)
@@ -321,11 +351,12 @@ def test_copy_and_paste_after_reopen(
     settings = source_window.capture_settings()
     cmds.flushUndo()
     source_window.preview.copy_button.click()
+    assert notices == ["撮影設定をコピーしました"]
     assert clipboard.text() == settings.to_json()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
     icons.close()
 
-    # 変形版をコピーし、通常版に貼り付けても撮影情報は同じ
+    # 変形版をコピーし、通常版に貼り付けても撮影設定は同じ
     cmds.createNode("transform", name="other")
     cmds.createNode("bdCtrlShp_Cube", name="otherShape", parent="other")
     scalar("otherShape.rootSize", 0.5)
@@ -878,22 +909,23 @@ def test_rejected_settings_keep_scene_and_preview(
     before = source_window.capture_settings()
     cmds.flushUndo()
 
-    def unchanged() -> None:
+    def unchanged(expected: str = "") -> None:
         """各操作で警告が1回だけ出て、変更が残っていないことを確認する。"""
         assert len(warnings) == 1
-        assert warnings.pop()
+        message = warnings.pop()
+        assert message and expected in message
         assert source_window.capture_settings() == before
         assert cmds.undoInfo(query=True, undoQueueEmpty=True)
         assert preview.sample[-1].pixmap().cacheKey() == image
 
-    for text in (
-        "",
-        "{",
-        ctrl_shp.IconCaptureSettings("Circle", 30, 20).to_json(),
+    for text, expected in (
+        ("", "クリップボードに撮影設定がありません"),
+        ("{", "撮影設定のJSONを読み取れません"),
+        (ctrl_shp.IconCaptureSettings("Circle", 30, 20).to_json(), "Circle"),
     ):
         clipboard.setText(text)
         preview.paste_button.click()
-        unchanged()
+        unchanged(expected)
     monkeypatch.setattr(
         ctrl_shp.ShapeDefinition,
         "icon_capture_settings_path",
@@ -925,7 +957,7 @@ def test_pick_source_and_read_current_settings(
     assert source_window.capture_settings().shape_type == "Cube"
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
-    # 指定後の編集にも追従し、変形入力と描画の設定は撮影情報に含めない
+    # 指定後の編集にも追従し、変形入力と描画の設定は撮影設定に含めない
     set_scalar = cast(Callable[[str, float], None], cmds.setAttr)
     set_scalar("body.rootSize", 2.5)
     set_scalar("body.overrideColor", 6)
@@ -958,6 +990,8 @@ def test_preview_status_and_group_layout(
     source_window: CtrlShpIconEditorWindow,
 ) -> None:
     """ビュー直下の1行に撮影方向を示し、比較画像の下で操作を2列に揃える。"""
+    from bd_util.ui import HorizontalSeparator
+
     _enter(source_window, "arm")
     source_window.refresh_preview()
     qt.QApplication.processEvents()
@@ -968,9 +1002,7 @@ def test_preview_status_and_group_layout(
         source_window.viewport.geometry().bottom() + 1 + 5
     )
     (divider,) = (
-        w
-        for w in preview.children()
-        if isinstance(w, qt.QFrame) and w.frameShape() == qt.QFrame.Shape.HLine
+        w for w in preview.children() if isinstance(w, HorizontalSeparator)
     )
     headings = [
         w
@@ -982,7 +1014,8 @@ def test_preview_status_and_group_layout(
     assert divider.geometry().bottom() < min(label.y() for label in headings)
     assert divider.isVisible() and divider.width() == message.width()
     assert preview.sample[-1].geometry().bottom() < preview.settings_group.y()
-    assert preview.settings_group.toggle_action.text() == "撮影情報"
+    assert preview.settings_group.toggle_action.text() == "撮影設定"
+    assert "クリップボードの撮影設定" in preview.paste_button.toolTip()
     assert preview.capture_group.toggle_action.text() == "撮影"
 
     # 操作ボタンを表示順に確認し、グループ間で列の位置がずれないことを確認する
@@ -1007,7 +1040,9 @@ def test_preview_status_and_group_layout(
 
     # クリップボードとファイルの操作を2列にまたがる横線で区切る
     content = preview.settings_group.content_widget
-    (line,) = (w for w in content.children() if isinstance(w, qt.QFrame))
+    (line,) = (
+        w for w in content.children() if isinstance(w, HorizontalSeparator)
+    )
     assert line.isVisible() and line.frameShape() == qt.QFrame.Shape.HLine
     assert line.geometry().left() == preview.copy_button.geometry().left()
     assert line.geometry().right() == preview.paste_button.geometry().right()
@@ -1015,6 +1050,7 @@ def test_preview_status_and_group_layout(
     assert line.geometry().bottom() < preview.save_button.y()
     preview.settings_group.set_expanded(False)
     assert not line.isVisible() and preview.publish_button.isVisible()
+    assert divider.isVisible()
     preview.settings_group.set_expanded(True)
     qt.QApplication.processEvents()
 

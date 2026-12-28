@@ -1164,7 +1164,7 @@ utilの形状定義を一覧・カテゴリ・ツリーで共有します。
   [3サイズの比較表示](bd_ctrl_shp_editor.md#構図の調整と完成見本)を作ります。
   ビュー直下の1行では撮影中の形状名を優先します。進捗の表示中も最新の見本の
   角度やエラーを保持し、終了時に表示します。
-  [撮影情報と撮影](bd_ctrl_shp_editor.md#撮影ツールの操作エリア)には共通の
+  [撮影設定と撮影](bd_ctrl_shp_editor.md#撮影ツールの操作エリア)には共通の
   `CollapsibleGroup` を使い、各 `toggle_action` を `bd_ctrl_shp_icon_editor/preferences`
   に登録します。`MayaUiStateTracker.for_window()` で表示後に復元し、閉じるときに保存します。
   開閉は見本の更新やファイル操作の可否に影響しません。
@@ -1193,11 +1193,11 @@ utilの形状定義を一覧・カテゴリ・ツリーで共有します。
 
 #### 仕切り線の共通化
 
-工程6-16-5-6では、`bd_util.ui` の `HorizontalSeparator` と `VerticalSeparator` を
-共通の仕切り線として使います。util側の `separator.py` に向きごとの `qt.QFrame` 派生クラスを
-置き、初回は現在の外観を維持します。
+`bd_util.ui` の `HorizontalSeparator` と `VerticalSeparator` をレイアウト内の仕切り線に
+使います。どちらも `qt.QFrame` の標準の外観を保ち、向きごとにutil側の
+`bd_util/ui/separator.py` で共通の見た目を調整できます。
 
-tools側の置換対象はbdChannelBoxのヘッダー、bdChildCompensatedSetとbdRotationPreservingPoseの
+tools側の横線はbdChannelBoxのヘッダー、bdChildCompensatedSetとbdRotationPreservingPoseの
 対象欄、bdCtrlShpIconEditorの比較欄と設定欄の計5本です。util側の文字列付きメニュー見出しも
 同じ横線を使います。標準メニューの区切り、ラダーの段境界、挿入位置の線、`QSplitter` は対象外です。
 

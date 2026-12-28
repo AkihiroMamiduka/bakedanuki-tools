@@ -108,6 +108,18 @@ def _assert_step_fields_visible(
         )
 
 
+def _assert_child_separator(page: ChildCompensatedSetWindow) -> None:
+    """子を維持する両タブで説明と設定欄の間に横線があることを確かめる。"""
+    from bd_util.ui import HorizontalSeparator
+
+    (separator,) = (
+        w for w in page.children() if isinstance(w, HorizontalSeparator)
+    )
+    assert separator.isVisible()
+    assert page.child_label.geometry().bottom() < separator.y()
+    assert separator.geometry().bottom() < page.space_combo.y()
+
+
 def _xyz_vertical_gaps(
     window: ChildCompensatedSetWindow | RotationSetWindow,
 ) -> tuple[int, int]:
@@ -576,6 +588,7 @@ def test_child_set_tabs_reuse_and_restore_floating_sizes(
         dock.translate_page.space_combo.itemText(index)
         for index in range(dock.translate_page.space_combo.count())
     ] == ["World", "Local"]
+    _assert_child_separator(dock.translate_page)
     _assert_step_fields_visible(dock.translate_page)
     assert _xyz_vertical_gaps(dock.translate_page) == (2, 2)
 
@@ -592,6 +605,7 @@ def test_child_set_tabs_reuse_and_restore_floating_sizes(
     assert child_set_dock_host.size == qt.QSize(
         ROTATION_INITIAL_WIDTH, ROTATION_INITIAL_HEIGHT
     )
+    _assert_child_separator(dock.rotation_page)
     _assert_step_fields_visible(dock.rotation_page)
     assert _xyz_vertical_gaps(dock.rotation_page) == (2, 2)
     assert dock.rotation_page.space() == "local"
@@ -850,6 +864,8 @@ def test_pose_window_controller_reuses_and_disposes(
                 <= 1
             )
         separator = pose.target_separator
+        assert separator.parentWidget() is pose
+        assert separator.isVisible()
         assert separator.frameShape() == qt.QFrame.Shape.HLine
         assert pose.target_label.geometry().bottom() < (
             separator.geometry().center().y()

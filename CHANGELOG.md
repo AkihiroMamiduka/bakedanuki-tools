@@ -9,8 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpIconEditor` の「撮影情報」を「撮影設定」に変更し、通知やエラーの表記も統一しました。
+  4ツールで[共通の仕切り線](bakedanuki/bakedanuki-tools/docs/architecture.md#仕切り線の共通化)を使うため、
+  `HorizontalSeparator` を含む `bakedanuki-util` と一緒に更新してください。開閉状態は引き継がれます。
 - `bdCtrlShpIconEditor` の[操作エリア](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影ツールの操作エリア)を
-  「撮影情報」と「撮影」に分け、開閉状態を個別に保存します。撮影方向と進捗はビュー直下に表示します。
+  「撮影設定」と「撮影」に分け、開閉状態を個別に保存します。撮影方向と進捗はビュー直下に表示します。
   見本は自動更新されます。「プレビューを更新」ボタンを廃止したため、`window.preview_button`
   または `window.preview.button` をクリックしていたスクリプトは `window.refresh_preview()` を
   呼び出してください。既存の撮影設定、アイコン、シーンの移行は不要です。
@@ -528,7 +531,7 @@
 - `bdCtrlShpIconEditor` に[撮影設定を保存](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加しました。
   工程6-16-5-2対応の `bakedanuki-util` が必要です。開発環境で指定した形状のJSONだけを更新します。
   通常版と変形版は同じファイルを使用し、既存の設定はそのまま使えます。
-- `bdCtrlShpIconEditor` に[撮影情報のコピー・貼り付けと既存設定の取得](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影情報の共有と再撮影)を追加しました。
+- `bdCtrlShpIconEditor` に[撮影設定のコピー・貼り付けと既存設定の取得](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の共有と再撮影)を追加しました。
   読み込み時は同じ形状の本体と共有カメラ `persp` が変更されます。1回のUndoで両方を戻せます。
   工程6-16-5-1対応の `bakedanuki-util` と `bdUtilCommands.py` が必要です。更新前のコマンドを
   ロード済みの場合はシーンを保存してMayaを再起動してください。既存の撮影設定はそのまま使えます。

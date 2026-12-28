@@ -39,6 +39,7 @@ from bd_util.ui import (
     FloatSliderSpinBox,
     FloatUnitKind,
     FloatValueStepSpinBox,
+    HorizontalSeparator,
     IntStepProfile,
     IntStepSetting,
     IntValueStepSpinBox,
@@ -1158,9 +1159,8 @@ class ChannelBoxWidget(qt.QWidget):
             "Nice Name・属性名・正式pathを、大文字小文字を区別せず検索します。\n"
             "空白で区切った語は、すべて含む属性だけを表示します。"
         )
-        self.header_separator = qt.QFrame(self)
+        self.header_separator = HorizontalSeparator(self)
         self.header_separator.setObjectName("channelBoxHeaderSeparator")
-        self.header_separator.setFrameShape(qt.QFrame.Shape.HLine)
         search_layout = qt.QHBoxLayout()
         search_layout.setContentsMargins(0, 0, 0, 0)
         search_layout.setSpacing(6)

@@ -136,10 +136,10 @@ class CtrlShpIconEditorWindow(qt.QWidget):
             _sharing.copy_settings(self.capture_settings())
         except (ValueError, RuntimeError) as error:
             qt.QMessageBox.warning(
-                self, "撮影情報をコピーできません", str(error)
+                self, "撮影設定をコピーできません", str(error)
             )
             return
-        self._notify(self.preview.copy_button, "撮影情報をコピーしました")
+        self._notify(self.preview.copy_button, "撮影設定をコピーしました")
 
     def _notify(self, button: qt.QPushButton, text: str) -> None:
         """次の作業を妨げないよう、操作したボタンのそばに結果を短く表示する。"""
@@ -327,7 +327,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
             capture.apply_settings(source, "|persp", settings)
         except (OSError, ValueError, RuntimeError, OverflowError) as error:
             qt.QMessageBox.warning(
-                self, "撮影情報を読み込めません", str(error)
+                self, "撮影設定を読み込めません", str(error)
             )
             return
 
