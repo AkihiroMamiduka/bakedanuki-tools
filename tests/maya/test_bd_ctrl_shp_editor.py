@@ -6056,7 +6056,7 @@ def test_draw_rows_respect_target_and_tab_changes(
 def test_draw_restore_groups_and_reset_shared_steps(
     window: CtrlShpEditorWindow,
 ) -> None:
-    """再起動時に両タブの開閉状態とStepを復元し、全初期化を両方へ反映する。"""
+    """再起動時に各タブの開閉状態とStepを復元し、全初期化を反映する。"""
     _select_cubes(window)
     _offset_editor(window).setSingleStep(0.125)
     _show_draw_tab(window)
@@ -6065,6 +6065,7 @@ def test_draw_restore_groups_and_reset_shared_steps(
     width = panel.rows["drawWidth"].editor
     assert isinstance(width, FloatValueStepSpinBox)
     width.setSingleStep(0.5)
+    window.color_attributes.groups["DrawOverride"].set_expanded(False)
     window.dock_closed.emit()
 
     reopened = CtrlShpEditorWindow()
@@ -6094,6 +6095,15 @@ def test_draw_restore_groups_and_reset_shared_steps(
         reopened.tabs.setCurrentIndex(0)
         _events()
         assert _offset_editor(reopened).singleStep() == 1
+
+        # 表示タブは親の開閉だけを復元し、開くと両区画を同時に表示する
+        _show_color_tab(reopened)
+        color = reopened.color_attributes
+        group = color.groups["DrawOverride"]
+        assert not group.is_expanded() and not color.rows
+        group.set_expanded(True)
+        _events()
+        assert all(section.isVisible() for section in color.sections.values())
     finally:
         reopened.dock_closed.emit()
         reopened.deleteLater()
@@ -6180,6 +6190,20 @@ def test_highlight_menu_on_rows_and_header(
     for widget in (row.name_label, text, row.editor.slider):
         menu = _open_highlight_menu(widget)
         assert menu.actions()[-4].text() == "Step設定"
+        _assert_highlight_section(menu)
+        menu.close()
+        _events()
+        assert not qt.isValid(menu)
+
+    # 固定見出しはその区画の初期化とビュー操作に限り、開閉操作を含めない
+    for name in ("Color", "Display"):
+        label = panel.sections[name].findChild(qt.QLabel)
+        assert isinstance(label, qt.QLabel) and label.text() == name
+        menu = _open_highlight_menu(label)
+        assert [a.text() for a in menu.actions()[:-3]] == [
+            "属性",
+            "初期値に戻す",
+        ]
         _assert_highlight_section(menu)
         menu.close()
         _events()
@@ -6291,7 +6315,18 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
         "Template",
         "Reference",
     ]
-    assert display.y() >= panel.colors.geometry().bottom()
+    # 親の先頭に有効化、固定見出しの下にそれぞれの入力欄を配置する
+    outer = panel.groups["DrawOverride"].content_widget.layout()
+    assert isinstance(outer, qt.QVBoxLayout)
+    color = panel.sections["Color"]
+    display_section = panel.sections["Display"]
+    assert outer.indexOf(panel.rows["overrideEnabled"]) == 0
+    assert outer.indexOf(color) == 1 and outer.indexOf(display_section) == 2
+    assert color.isAncestorOf(panel.rows["overrideRGBColors"])
+    assert color.isAncestorOf(panel.rows["overrideColor"])
+    assert color.isAncestorOf(panel.colors)
+    assert display_section.isAncestorOf(display)
+    assert display_section.y() > color.geometry().bottom()
     assert panel.horizontalScrollBar().maximum() == 0
     enabled = panel.rows["overrideEnabled"].editor
     mode = panel.rows["overrideRGBColors"].editor
@@ -6318,11 +6353,12 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
     assert tuple(panel.rows) == _color_attribute_names()
     assert len(panel.rows) == 8
     assert display.isVisible() and not display.editor.wheel_requires_focus()
-    assert display.y() >= panel.rows["overrideColorA"].geometry().bottom()
+    assert display_section.y() > color.geometry().bottom()
     assert panel.rows["overrideColor"].binding.is_disposed
     for channel in "RGBA":
         row = panel.rows[f"overrideColor{channel}"]
-        assert row.isVisible() and isinstance(row.editor, FloatSliderSpinBox)
+        assert color.isAncestorOf(row) and row.isVisible()
+        assert isinstance(row.editor, FloatSliderSpinBox)
         assert row.editor.slider.floatRange() == (0.0, 1.0)
         assert not row.editor.spin_box.wheel_requires_focus()
     cmds.undo()
@@ -6332,6 +6368,34 @@ def test_color_layout_and_wheel_settings(window: CtrlShpEditorWindow) -> None:
         row = panel.rows[f"overrideColor{channel}"]
         assert row.isHidden() and row.binding.is_disposed
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+def test_color_tab_skips_section_headers(window: CtrlShpEditorWindow) -> None:
+    """親から色、色から表示タイプへ固定見出しと非表示行を飛ばして往復する。"""
+    _select_cubes(window)
+    _show_color_tab(window)
+    window.activateWindow()
+    panel = window.color_attributes
+    enabled = panel.rows["overrideEnabled"].editor
+    mode = panel.rows["overrideRGBColors"].editor
+    display = panel.rows["overrideDisplayType"].editor
+    enabled.setFocus()
+    _events()
+    _press(enabled, qt.Qt.Key.Key_Tab)
+    assert mode.hasFocus()
+
+    # 後から生成したRGBA欄も、生成順ではなく画面上の順で移動する
+    for rgb, name in ((False, "overrideColor"), (True, "overrideColorA")):
+        if rgb:
+            _set_scalar("handBDMainShape.overrideRGBColors", True)
+            _events()
+        editor = panel.rows[name].editor
+        assert isinstance(editor, (IntSliderSpinBox, FloatSliderSpinBox))
+        editor.spin_box.setFocus()
+        _press(editor.spin_box, qt.Qt.Key.Key_Tab)
+        assert display.hasFocus()
+        _press(display, qt.Qt.Key.Key_Backtab, _SHIFT)
+        assert editor.spin_box.hasFocus()
 
 
 def test_display_type_links_only_enabled_and_undo(
@@ -6483,14 +6547,17 @@ def test_color_first_open_rgb_and_insert_index(
     assert colors.swatch.text() == "#00FF00"
     rgb_names = set(_color_attribute_names()) - {"overrideColor"}
     assert set(panel.rows) == _watched_names(panel.rows) == rgb_names
-    layout = group.content_widget.layout()
+    layout = panel.sections["Color"].content_widget.layout()
     assert isinstance(layout, qt.QVBoxLayout)
-    assert layout.indexOf(colors) == 2
+    assert layout.indexOf(panel.rows["overrideRGBColors"]) == 0
+    assert layout.indexOf(colors) == 1
+    assert layout.indexOf(panel.rows["overrideColorR"]) == 2
 
     # 折りたたみ中に代表が変わっても、方式を含めて監視を再開しない
     previous = panel.rows["overrideRGBColors"].binding
-    group.set_expanded(False)
+    group.collapse_all()
     _events()
+    assert all(not section.isVisible() for section in panel.sections.values())
     assert not _watched_names(panel.rows)
     _set_scalar("armBDMainShape.overrideColor", 12)
     cmds.select("arm", replace=True)
@@ -6501,16 +6568,17 @@ def test_color_first_open_rgb_and_insert_index(
     assert "overrideColor" not in panel.rows
 
     # 新しい代表のインデックスカラーと表示タイプに必要な4行だけを接続する
-    group.set_expanded(True)
+    group.expand_all()
     _events()
+    assert all(section.isVisible() for section in panel.sections.values())
     assert _watched_names(panel.rows) == {
         "overrideEnabled",
         "overrideRGBColors",
         "overrideColor",
         "overrideDisplayType",
     }
-    assert layout.indexOf(panel.rows["overrideColor"]) == 2
-    assert layout.indexOf(colors) == 3
+    assert layout.indexOf(panel.rows["overrideColor"]) == 1
+    assert layout.indexOf(colors) == 2
     assert colors.index_palette.current_index() == 12
     assert tuple(panel.rows) == _color_attribute_names()
 
@@ -6725,14 +6793,23 @@ def test_color_palette_reselection_is_one_undo(
     _assert_synced(window, "arm", "hand")
 
 
-def test_color_group_reset_includes_hidden_rgba(
-    window: CtrlShpEditorWindow,
+@pytest.mark.parametrize(
+    ("group", "rgb"),
+    (
+        ("DrawOverride", False),
+        ("Color", False),
+        ("Color", True),
+        ("Display", False),
+    ),
+)
+def test_color_group_reset_includes_hidden_values(
+    window: CtrlShpEditorWindow, group: str, rgb: bool
 ) -> None:
-    """表示タイプと非表示のRGBAも初期化し、描画の透明度を維持する。"""
+    """親または指定区画だけを非表示の色も含めて初期化し、描画の透明度を保つ。"""
     _select_cubes(window)
     values = {
-        "overrideEnabled": True,
-        "overrideRGBColors": False,
+        "overrideEnabled": group == "DrawOverride" or rgb,
+        "overrideRGBColors": rgb,
         "overrideColor": 17,
         "overrideColorR": 0.5,
         "overrideColorG": 0.25,
@@ -6745,21 +6822,33 @@ def test_color_group_reset_includes_hidden_rgba(
     _show_color_tab(window)
     panel = window.color_attributes
     assert panel.colors is not None
-    assert "overrideColorR" not in panel.rows
-    menu = panel.groups["DrawOverride"].create_context_menu()
+    assert ("overrideColor" if rgb else "overrideColorR") not in panel.rows
+    _click_attribute(window, "overrideEnabled")
+    header = (
+        panel.groups[group]
+        if group == "DrawOverride"
+        else panel.sections[group]
+    )
+    menu = header.create_context_menu()
     cmds.flushUndo()
     _attribute_action(menu, "初期値に戻す").trigger()
     _events()
-    reset = {
-        name: ctrl_shp.attribute_definition("Cube", name).default_value
-        for name in values
-    }
-    reset["transparency"] = 0.5
-    assert window.editor.get_values("arm", "hand", names=values) == {
-        "arm": reset,
-        "hand": reset,
-    }
-    assert panel.colors.index_palette.current_index() == 0
+    assert panel.selection.selected_names() == ("overrideEnabled",)
+    _assert_synced(window, "arm", "hand")
+    targets = set(_color_attribute_names())
+    if group == "Display":
+        targets = {"overrideDisplayType"}
+    elif group == "Color":
+        targets -= {"overrideEnabled", "overrideDisplayType"}
+    reset = dict(values)
+    for name in targets:
+        reset[name] = ctrl_shp.attribute_definition("Cube", name).default_value
+    expected = {"arm": reset, "hand": reset}
+    assert window.editor.get_values("arm", "hand", names=values) == expected
+    assert panel.colors.index_palette.isVisible()
+    assert panel.colors.index_palette.current_index() == reset["overrideColor"]
+
+    # 区画に複数の属性があり本体が複数でも、履歴は1回分だけ作る
     cmds.undo()
     _events()
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
@@ -6767,7 +6856,13 @@ def test_color_group_reset_includes_hidden_rgba(
         "arm": values,
         "hand": values,
     }
-    assert panel.colors.index_palette.current_index() == 17
+    if rgb:
+        assert panel.colors.swatch.isVisible()
+    else:
+        assert panel.colors.index_palette.current_index() == 17
+    cmds.redo()
+    _events()
+    assert window.editor.get_values("arm", "hand", names=values) == expected
 
 
 def test_color_follows_last_cube_and_maya_changes(

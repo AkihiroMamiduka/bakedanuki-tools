@@ -9,6 +9,11 @@
 
 ### Changed
 
+- `bdCtrlShpEditor` の[「表示」タブ](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#表示タブの構成)で
+  Draw Override の中を Color と Display に分けました。各見出しを右クリックすると、色の設定だけ、
+  または表示タイプだけを初期値に戻せます。工程6-18-2の `SectionGroup` を含む
+  `bakedanuki-util` が必要です。シーンや個人設定の移行は不要です。
+
 - `bdCtrlShpEditor` の[形状・変形・フォーカスの表示](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#形状変形フォーカスの表示)を調整しました。
   Gear のカテゴリ名を「その他」に変更し、縦スクロール時にも形状一覧の8列を収めやすくしました。
   軸カラーの変形タイプは `Scale` だけを選べる状態で表示します。本体・フォーカスの有効化と

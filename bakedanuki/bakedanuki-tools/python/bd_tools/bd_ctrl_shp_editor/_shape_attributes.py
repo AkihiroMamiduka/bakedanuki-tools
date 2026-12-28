@@ -45,6 +45,7 @@ from bd_util.ui import (
     FloatValueStepSpinBox,
     IntSliderSpinBox,
     IntValueStepSpinBox,
+    SectionGroup,
     UiStateManager,
     ValueDrag,
     ValueDragField,
@@ -70,6 +71,10 @@ _DISPLAY_LABELS = {
     "overrideDisplayType": "Display Type",
 }
 _RGBA = (*RGB_NAMES, "overrideColorA")
+_OVERRIDE_SECTIONS: dict[str, tuple[str, ...]] = {
+    "Color": ("overrideRGBColors", "overrideColor", *_RGBA),
+    "Display": ("overrideDisplayType",),
+}
 _NUMERIC_EDITORS = (
     FloatValueStepSpinBox,
     FloatSliderSpinBox,
@@ -101,6 +106,14 @@ class GroupReset:
     """形状ごとの所属属性を初期化するために、見出しのグループ名を渡す。"""
 
     name: str
+
+
+def _row_layout(parent: qt.QWidget) -> qt.QVBoxLayout:
+    """見出しの下と行間の余白を、固定見出しでも開閉見出しでも揃える。"""
+    rows = qt.QVBoxLayout(parent)
+    rows.setContentsMargins(0, 4, 0, 0)
+    rows.setSpacing(2)
+    return rows
 
 
 def _fit_shape_row(row: MayaAttributeRow) -> None:
@@ -186,6 +199,29 @@ class ShapeGroup(CollapsibleGroup):
         return menu
 
 
+class _ShapeSection(SectionGroup):
+    """開閉操作を持たず、区画の操作とビューの設定を表示する見出し。"""
+
+    def __init__(
+        self,
+        name: str,
+        parent: qt.QWidget,
+        extend_menu: Callable[[qt.QMenu], None],
+    ) -> None:
+        """親グループと同じ高さで固定見出しを配置する。"""
+        super().__init__(
+            name, parent, header_height=maya_standard_control_height(parent)
+        )
+        self._extend_menu = extend_menu
+
+    def create_context_menu(self) -> qt.QMenu:
+        """区画の初期化に続けてビューの設定を加える。"""
+        menu = super().create_context_menu()
+        self._extend_menu(menu)
+        add_selection_highlighting_menu(menu)
+        return menu
+
+
 class ShapeAttributes(qt.QScrollArea):
     """指定タブの属性をチャンネルボックスの定義順で並べる。"""
 
@@ -215,6 +251,8 @@ class ShapeAttributes(qt.QScrollArea):
         self._wheel_editing = False
         self.groups: dict[str, CollapsibleGroup] = {}
         self._all_groups: dict[str, CollapsibleGroup] = {}
+        self.sections: dict[str, SectionGroup] = {}
+        self._section_by_attr: dict[str, str] = {}
         self.rows: dict[str, MayaAttributeRow] = {}
         self._spare_rows: dict[str, MayaAttributeRow] = {}
         self.colors: ColorControls | None = None
@@ -272,10 +310,10 @@ class ShapeAttributes(qt.QScrollArea):
             box.toggle_action.toggled.connect(self._sync_visible_rows)
             self.page_layout.addWidget(box)
             self._all_groups[name] = box
-            rows = qt.QVBoxLayout(box.content_widget)
-            rows.setContentsMargins(0, 4, 0, 0)
-            rows.setSpacing(2)
+            rows = _row_layout(box.content_widget)
             self._layouts[name] = rows
+            if name == "DrawOverride":
+                self._add_override_sections(box.content_widget, rows)
         # 既存のStep保存先は保ち、親パスの異なる同名属性からも参照する
         for group in ctrl_shp.attribute_groups(self._shape_type):
             if group.name not in self._all_groups:
@@ -286,6 +324,24 @@ class ShapeAttributes(qt.QScrollArea):
         self._set_layout(self._shape_type)
         self.page_layout.addStretch(1)
         self._set_groups_visible(False)
+
+    def _add_override_sections(
+        self, parent: qt.QWidget, layout: qt.QVBoxLayout
+    ) -> None:
+        """開閉と監視は親にまとめ、上書きのチェック欄の下だけを区切る。"""
+        layout.setSpacing(4)
+        for title, names in _OVERRIDE_SECTIONS.items():
+            section = _ShapeSection(
+                title, parent, partial(self._extend_group_menu, title)
+            )
+            layout.addWidget(section)
+            self.sections[title] = section
+            self._section_by_attr.update(dict.fromkeys(names, title))
+            self._layouts[title] = _row_layout(section.content_widget)
+
+    def _layout_key(self, attr: ctrl_shp.AttributeDefinition) -> str:
+        """属性定義の所属を保ったまま、行の配置先だけを区画別に分ける。"""
+        return self._section_by_attr.get(attr.name, attr.group_name)
 
     def _set_groups_visible(self, visible: bool) -> None:
         """先頭に一覧がある場合は属性欄だけ、それ以外はスクロール領域ごと切り替える。"""
@@ -313,7 +369,8 @@ class ShapeAttributes(qt.QScrollArea):
             if not row.binding.is_disposed:
                 row.discard_pending_input()
                 row.binding.dispose()
-            self._layouts[self._attributes[name].group_name].removeWidget(row)
+            key = self._layout_key(self._attributes[name])
+            self._layouts[key].removeWidget(row)
             row.hide()
             self._spare_rows[name] = self.rows.pop(name)
 
@@ -521,9 +578,9 @@ class ShapeAttributes(qt.QScrollArea):
 
     def _place_rows(self) -> None:
         """初めて作った行を定義順に挿入し、範囲選択の順も揃える。"""
-        positions = dict.fromkeys(self.groups, 0)
+        positions = dict.fromkeys(self._layouts, 0)
         for name, attr in self._attributes.items():
-            group = attr.group_name
+            group = self._layout_key(attr)
             layout = self._layouts[group]
             # 辞書への参照を保ったまま、生成済みの行だけを定義順に並べ直す
             row = self.rows.pop(name, None)
@@ -537,7 +594,7 @@ class ShapeAttributes(qt.QScrollArea):
             if name == "overrideColor" and "overrideEnabled" in self.rows:
                 if self.colors is None:
                     self.colors = ColorControls(
-                        self.groups[group].content_widget
+                        self.sections[group].content_widget
                     )
                     self.colors.color_chosen.connect(self._request_color)
                     # 各色ボタンの右クリックも色見本全体で受け取る
@@ -594,7 +651,7 @@ class ShapeAttributes(qt.QScrollArea):
         old: MayaAttributeRow | None,
     ) -> None:
         """表示タブの短縮名を優先し、指定のない属性はMayaの表示名を使う。"""
-        layout = self._layouts[attr.group_name]
+        layout = self._layouts[self._layout_key(attr)]
         mode = attr.name == "overrideRGBColors"
         label = _DISPLAY_LABELS.get(attr.name)
         if label is None:
@@ -602,7 +659,7 @@ class ShapeAttributes(qt.QScrollArea):
         row = MayaAttributeRow(
             label,
             binding,
-            self.groups[attr.group_name].content_widget,
+            layout.parentWidget(),
             bool_labels=_COLOR_MODES if mode else None,
             slider_range=(0.0, 1.0) if attr.name in RGB_NAMES else None,
             wheel_editing_without_focus=self._wheel_editing,
@@ -1011,20 +1068,26 @@ class ShapeAttributes(qt.QScrollArea):
         cast(Callable[[qt.QAction], None], getattr(menu, "addAction"))(action)
 
     def _extend_group_menu(self, group: str, menu: qt.QMenu) -> None:
-        """グループの属性全体を初期値に戻す操作を追加する。"""
+        """見出しの範囲だけを、非表示の属性も含めて初期化する。"""
         self._close_menu()
         self._menu = menu
-        # 代表の属性名は表示更新に使い、初期化する属性は本体ごとに解決する
-        names = tuple(
-            name
-            for name, attr in self._attributes.items()
-            if attr.group_name == group
-        )
+        if group in self.sections:
+            # 固定見出しでは上書きの有効状態や別の区画の値を維持する
+            names = _OVERRIDE_SECTIONS[group]
+            edit: GroupReset | Literal["reset"] = "reset"
+        else:
+            # 代表の属性名は表示更新に使い、初期化する属性は本体ごとに解決する
+            names = tuple(
+                name
+                for name, attr in self._attributes.items()
+                if attr.group_name == group
+            )
+            edit = GroupReset(group)
         add_menu_section(menu, "属性")
         self._add_action(
             menu,
             "初期値に戻す",
-            partial(self.edit_requested.emit, names, GroupReset(group)),
+            partial(self.edit_requested.emit, names, edit),
         )
 
     def create_row_menu(self, name: str) -> qt.QMenu:

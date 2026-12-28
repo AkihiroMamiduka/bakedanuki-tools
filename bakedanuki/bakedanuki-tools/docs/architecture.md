@@ -618,8 +618,9 @@ UIを開かずに利用できます。`Editor.preview_move()`と`Editor.move_ite
   表示の切り替えで属性値は変更しません。代表が`Line`なら、`Fill`の本体にも編集可能な線幅を適用します。
   `rateTmp`と`transparency`には値欄とSlider、`drawWidth`には値欄とStepを組み合わせます。
   Sliderのドラッグ中は指定値をその都度反映し、`MayaEditSession`で一連の変更を1回のUndoにまとめます。
-- **表示タブ**　既存の `category="color"` と開閉設定を維持し、`DrawOverride` の最後に
-  `overrideDisplayType` を通常の列挙行として配置します。カラーモードにかかわらず表示します。`MayaAttributeRow`の
+- **表示タブ**　既存の `category="color"` と開閉設定を維持し、`DrawOverride` の
+  `overrideEnabled` の下に [Color と Display](bd_ctrl_shp_editor.md#表示タブの構成) を配置します。
+  Display の `overrideDisplayType` はカラーモードにかかわらず表示する列挙行です。`MayaAttributeRow`の
   `bool_labels`で`overrideRGBColors`を`BoolComboBox`に表示します。`overrideEnabled`と
   `overrideRGBColors`は値欄では個別に操作し、両方の属性名を選んで左ボタンで横にドラッグした場合だけ
   Bool同士として連動します。
@@ -1262,8 +1263,10 @@ UIを開かずに実行できるようにします。各工程の担当を以下
 | [6-21](bd_ctrl_shp_editor.md#工程6-21-シェイプ設定のコピーとペースト) | 設定の取得とJSON変換、互換性と接続元の解決、適用処理、閉じずに複数項目を選べる汎用メニュー | OSのクリップボードとの受け渡し、メニュー・ショートカット・個人設定、貼り付け範囲の指定 |
 
 工程6-18-2で util に追加した `SectionGroup` は `CollapsibleGroup` と見出しの描画を共有します。
-工程6-18-3では Editor が各区画の `content_widget` に属性行を配置し、
-`create_context_menu()` を拡張して区画ごとの操作を定義します。展開状態を保存するのは親の Draw Override だけです。
+工程6-18-3で Editor は各区画の `content_widget` に属性行を配置し、
+`create_context_menu()` を拡張して区画ごとの初期化を追加しました。
+初期化の範囲は Color が非表示分を含む6項目、Display が1項目です。
+親の Draw Override は `overrideEnabled` を含む8項目をまとめて初期化し、展開状態も親だけに保存します。
 
 同名の属性は役割と組み合わせて識別します。例えば、親jointと本体の `drawStyle`、
 本体とフォーカスの `offset1P` はそれぞれ別の編集対象です。表示タブの小見出しを追加しても、

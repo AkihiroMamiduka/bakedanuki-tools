@@ -65,7 +65,9 @@ Maya 2025／2026／2027のいずれでも、シーンを保存してMayaを終�
 `ShapeQuery.preview_deformable()`、`DeformInputs.states()` と `set_sources()`、
 `DeformConnection.source_plug()`、`bd_util.maya.ui.NodePicker` の `set_missing()`、
 `bd_util.maya.ui.AttributePicker`、`bd_util.ui.StatusIndicator` が必要です。
-表示タイプの編集と復元には工程6-15-6の `bakedanuki-util` のPythonが必要です。表示タブでは
+表示タブには工程6-18-2以降の `bakedanuki-util` のPythonが必要です。
+表示タイプの編集と復元に工程6-15-6の機能、[Color と Display の区分](#表示タブの構成)に
+`bd_util.ui.SectionGroup` を使います。色の操作には
 `bd_util.maya.ui.ColorIndexPalette`と`MayaAttributeRow`の`bool_labels`、`slider_range`を使います。
 形状・描画・表示・フォーカスの属性行で`CollapsibleGroup`、`MayaAttributeRow`、
 `bd_util.ui.AttributeRowSelection`を共用します。
@@ -1555,6 +1557,7 @@ R・G・BのSliderは0～1の範囲を操作します。
 モードを切り替えても各方式の値は残るので、インデックスで赤、RGBで緑を設定した後で
 インデックスに戻すと赤を再び使えます。Draw Overrideの見出しから「初期値に戻す」を選ぶと、
 非表示のモードの値と表示タイプを含む全8項目が初期化の対象になります。
+色の設定だけを戻すときは [Color の見出し](#表示タブの構成) を右クリックします。
 
 ### 工程4-6 ツリーの形状と色見本
 
@@ -3912,7 +3915,7 @@ Fillに切り替えている間は線幅欄を隠し、Lineに戻すと直前の
 
 ### 工程6-18 UIの整理と属性グループの改善
 
-**進捗**　工程6-18-2まで実装しました。小工程の順序は[ロードマップ](roadmap.md#bdctrlshpeditorの開発計画)、
+**進捗**　工程6-18-3まで実装しました。小工程の順序は[ロードマップ](roadmap.md#bdctrlshpeditorの開発計画)、
 両パッケージの担当は[設計](architecture.md#工程6-18から6-21の分担)、
 確認項目は[検証計画](testing.md#工程6-18から6-21の検証計画)にまとめます。
 
@@ -3931,11 +3934,8 @@ Fillに切り替えている間は線幅欄を隠し、Lineに戻すと直前の
 
 #### 表示タブの構成
 
-**工程6-18-2 共通部品を実装済み**　`bd_util.ui.SectionGroup` は `CollapsibleGroup` と
-見出しの背景・文字色・高さを揃え、内容を常に展開しておく区画です。見出しはフォーカスを受け取らず、
-開閉用の矢印もありません。この工程では Editor の画面は変わりません。
-
-**工程6-18-3以降の計画**　工程6-18-3で Color と Display を配置し、工程6-18-4で Joint を追加します。
+**工程6-18-3 実装済み**　Draw Override の上書きを切り替えるチェック欄の下に
+Color と Display を配置しました。色や Display Type の編集時には[上書きの連動](#選択項目のハイライトと表示タブ)を維持します。
 
 ```text
 ▼ Draw Override
@@ -3945,20 +3945,30 @@ Fillに切り替えている間は線幅欄を隠し、Lineに戻すと直前の
         選択中のモードに対応する色の編集欄
     Display
         Display Type
-▼ Joint
-    Draw Style
 ```
 
-Draw Override は引き続き折りたためます。内部の Color と Display には `SectionGroup` を使い、
-2区画の展開状態は個別に保存しません。見出しの右クリックで
-その区画だけを初期化でき、工程6-21ではペーストの範囲にも指定できます。
-色や Display Type の編集時には[上書きの連動](#選択項目のハイライトと表示タブ)を維持します。
+折りたたみと展開状態の保存は Draw Override だけで行います。Color と Display には
+工程6-18-2で追加した `bd_util.ui.SectionGroup` を使います。見出しの背景・文字色・高さは
+親と共通で、開閉用の矢印はありません。Tab 移動では両方の見出しを飛ばします。
 
-最後に選択した代表の親が `joint` のときだけ、独立した Joint グループを表示します。
-ここで操作するのは親の `joint.drawStyle` です。本体の線と塗りを切り替える
-`drawStyle` とは区別します。複数選択時は編集可能な joint だけに適用します。
+各見出しを右クリックして「初期値に戻す」を選ぶと、次の範囲を初期化できます。
+
+| 見出し | 初期化する設定 | 維持する設定 |
+| --- | --- | --- |
+| Color | カラーモード、色番号、RGBA の計6項目。非表示のモードの値も含む | 上書きの ON／OFF、Display Type |
+| Display | Display Type | 上書きの ON／OFF、カラーモードと各色の値 |
+| Draw Override | 上書きの ON／OFF、Color、Display の全8項目 | 他のタブの設定 |
+
+**今後の計画**
+
+- 工程6-18-4では最後に選択した代表の親が `joint` のときだけ、独立した Joint グループを表示します。
+  ここで操作するのは親の `joint.drawStyle` です。本体の線と塗りを切り替える
+  `drawStyle` とは区別します。複数選択時は編集可能な joint だけに適用します。
+- 工程6-21では Color と Display をペーストの範囲にも指定できるようにします。
 
 #### グループの有効条件
+
+**工程6-18-5の計画**
 
 | 対象 | 編集を有効にする条件 |
 | --- | --- |
