@@ -9,6 +9,10 @@
 
 ### Changed
 
+- `bdCtrlShpIconEditor` の[撮影用Mayaの起動](bakedanuki/bakedanuki-tools/docs/architecture.md#工程6-17-mayaの別プロセス実行)に
+  `bakedanuki-util` の共通APIを使用します。操作中と同じインストール先のMayaで撮影し、
+  設定の保存と画像更新の手順は変わりません。工程6-17に対応したutilに更新してください。
+
 - `bdCtrlShpIconEditor` の「撮影設定」に[線幅の選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定と描画の追加計画)を
   追加しました。「ビューポートに合わせる」では表示寸法に対する線幅の割合を見本と撮影に使用し、
   読み込み時は本体のDraw Widthを復元します。従来の設定は移行不要で、自動調整を使います。
