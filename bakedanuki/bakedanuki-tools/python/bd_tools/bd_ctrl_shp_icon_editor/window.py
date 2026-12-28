@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from math import isclose
+
 from maya import cmds
 from maya.api import OpenMaya as om
 
@@ -98,6 +100,10 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._timer.setSingleShot(True)
         self._timer.setInterval(250)
         self._timer.timeout.connect(self._update_when_idle)
+        self.preview.line_width_mode.currentIndexChanged.connect(
+            self._schedule
+        )
+        self.viewport.installEventFilter(self)
         self.preview.copy_button.clicked.connect(self._copy_settings)
         self.preview.paste_button.clicked.connect(self._paste_settings)
         self.preview.load_button.clicked.connect(self._load_settings)
@@ -124,11 +130,18 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         return self.source_picker.node
 
     def capture_settings(self) -> ctrl_shp.IconCaptureSettings:
-        """形状属性、Draw Style、本体から見た標準カメラの向きを取得する。"""
+        """選択した線幅の方式で、その時点の描画設定、形状と撮影方向を取得する。"""
         source = self.source
         if source is None:
             raise ValueError("撮影対象の bdCtrlShp 本体を指定してください。")
-        return ctrl_shp.icon_capture.settings_from_camera(source, "|persp")
+        panel = (
+            self.viewport.panel
+            if self.preview.line_width_mode.currentIndex() == 1
+            else None
+        )
+        return ctrl_shp.icon_capture.settings_from_camera(
+            source, "|persp", panel=panel
+        )
 
     def _copy_settings(self) -> None:
         """見本の更新待ちでも、クリック時点の構図を取得する。"""
@@ -304,7 +317,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._read_settings(saved=True)
 
     def _read_settings(self, *, saved: bool) -> None:
-        """見本の撮影後に形状属性、Draw Style、カメラをまとめて更新する。"""
+        """見本の撮影後に形状属性、描画設定、カメラをまとめて更新する。"""
         source = self.source
         if source is None or self.is_disposed:
             return
@@ -331,10 +344,11 @@ class CtrlShpIconEditorWindow(qt.QWidget):
             )
             return
 
-        # 角度の別表現や格納精度の違いはシーンの実値に揃え、二重撮影を避ける
-        self._timer.stop()
-        self._last = self.capture_settings()
-        self.preview.set_sample(image, self._last)
+        # 成功したときだけ方式を切り替え、現在の投影寸法に合わせて見本を確定する
+        mode = self.preview.line_width_mode
+        with qt.QtCore.QSignalBlocker(mode):
+            mode.setCurrentIndex(int(settings.line_width_ratio is not None))
+        self._refresh(force=True, prepared=(settings, image))
 
     def _source_changed(self) -> None:
         """有効な本体だけを監視し、通常版と変形版を型名で区別する。"""
@@ -347,13 +361,22 @@ class CtrlShpIconEditorWindow(qt.QWidget):
             self.source_type_label.clear()
             self.preview.set_source(None)
             return
-        name = om.MFnDependencyNode(source).typeName
+        node = om.MFnDependencyNode(source)
+        name = node.typeName
         self.source_type_label.setText(name)
         self.preview.set_source(ctrl_shp.definition_for_node_type(name))
+        self.preview.show_line_width(
+            node.findPlug("drawStyle", False).asInt() == 0
+        )
 
         # 上位階層の回転も対象にする。通知内ではノードを編集しない
         path = om.MDagPath.getAPathTo(source)
-        self._watch_node(om.MSelectionList().add("|persp").getDependNode(0))
+        camera = om.MSelectionList().add("|persp").getDagPath(0)
+        self._watch_node(camera.node())
+        for i in range(camera.childCount()):
+            lens = camera.child(i)
+            if lens.hasFn(om.MFn.kCamera):
+                self._watch_node(lens)
         while path.length():
             self._watch_node(path.node())
             path.pop()
@@ -369,6 +392,17 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         """撮影条件の読み取りによる評価通知は無視する。"""
         if message & om.MNodeMessage.kAttributeSet:
             self._schedule()
+
+    def eventFilter(self, watched: qt.QObject, event: qt.QEvent) -> bool:
+        """投影寸法を使うときだけ、調整ビューのリサイズに追従する。"""
+        if (
+            event.type() == qt.QEvent.Type.Resize
+            and watched is self.viewport
+            and self.preview.line_width_mode.currentIndex() == 1
+            and self.source is not None
+        ):
+            self._schedule()
+        return super().eventFilter(watched, event)
 
     def _schedule(self, *_args: object) -> None:
         """入力中の変更通知をまとめる。"""
@@ -389,19 +423,39 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._update_file_buttons()
         self._refresh(force=True)
 
-    def _refresh(self, *, force: bool) -> ctrl_shp.IconCaptureSettings | None:
+    def _refresh(
+        self,
+        *,
+        force: bool,
+        prepared: tuple[ctrl_shp.IconCaptureSettings, qt.QImage] | None = None,
+    ) -> ctrl_shp.IconCaptureSettings | None:
         """撮影設定が同じ見本を再利用し、保存時も更新待ちの編集まで反映する。"""
         self._timer.stop()
-        if self.is_disposed or self.source is None:
+        source = self.source
+        if self.is_disposed or source is None:
             return None
         try:
+            # 投影や撮影に失敗した場合も、Line なら自動調整へ戻せるようにする
+            node = om.MFnDependencyNode(source)
+            self.preview.show_line_width(
+                node.findPlug("drawStyle", False).asInt() == 0
+            )
             settings = self.capture_settings()
-            if force or settings != self._last:
+            if not force and settings == self._last:
+                return settings
+
+            # 読み込み時は、画角や注視距離で割合が変わったときだけ撮り直す
+            if prepared is not None and isclose(
+                prepared[0].line_width_ratio or 0.0,
+                settings.line_width_ratio or 0.0,
+            ):
+                image = prepared[1]
+            else:
                 image = ctrl_shp.icon_capture.capture_preview(
                     self.viewport.panel, settings
                 )
-                self.preview.set_sample(image, settings)
-                self._last = settings
+            self.preview.set_sample(image, settings)
+            self._last = settings
             return settings
         except (RuntimeError, ValueError, OverflowError) as error:
             self._last = None
@@ -444,5 +498,6 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._state_tracker.dispose()
         self._watch.dispose()
         self.source_picker.dispose()
+        self.viewport.removeEventFilter(self)
         self.viewport.dispose()
         super().closeEvent(event)

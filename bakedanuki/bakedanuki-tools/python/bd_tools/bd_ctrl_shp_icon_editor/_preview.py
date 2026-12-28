@@ -6,7 +6,13 @@ from __future__ import annotations
 from typing import Final, Literal
 
 from bd_util.maya import ctrl_shp
-from bd_util.ui import CollapsibleGroup, HorizontalSeparator, qt
+from bd_util.maya.ui import maya_standard_control_height
+from bd_util.ui import (
+    CollapsibleGroup,
+    HorizontalSeparator,
+    apply_standard_control_style,
+    qt,
+)
 
 _SIZES: Final[tuple[Literal[16, 32, 64], ...]] = (16, 32, 64)
 _CENTER = qt.Qt.AlignmentFlag.AlignCenter
@@ -77,24 +83,43 @@ class Preview(qt.QWidget):
         self.settings_group = CollapsibleGroup("撮影設定", self)
         settings = _button_grid(self.settings_group)
         content = self.settings_group.content_widget
+        self._width_label = qt.QLabel("線幅", content)
+        self.line_width_mode = qt.QComboBox(content)
+        self.line_width_mode.addItem("自動調整")
+        self.line_width_mode.addItem("ビューポートに合わせる")
+        self._width_label.setBuddy(self.line_width_mode)
+        apply_standard_control_style(
+            self.line_width_mode, height=maya_standard_control_height(self)
+        )
+        self.line_width_mode.setToolTip(
+            "自動調整では小さなアイコンでも見やすい太さに揃えます。\n"
+            "ビューポートに合わせる場合は、本体の大きさに対する"
+            "Draw Width の割合を使います。"
+        )
+        width_row = qt.QHBoxLayout()
+        width_row.addWidget(self._width_label)
+        width_row.addWidget(self.line_width_mode, 1)
+        settings.addLayout(width_row, 0, 0, 1, 2)
+
         self.copy_button = qt.QPushButton("コピーする", content)
         self.paste_button = qt.QPushButton("貼り付ける", content)
         self.save_button = qt.QPushButton("保存する", content)
         self.load_button = qt.QPushButton("既存の設定を取得する", content)
         self.copy_button.setToolTip(
-            "現在の向き、形状属性、Draw Style をJSONでコピーします。"
+            "現在の向き、形状属性、描画スタイルと線幅の設定をJSONでコピーします。"
         )
         tip = (
-            "撮影対象の形状属性、Draw Style と persp に反映します。"
+            "撮影対象の形状属性、描画スタイルと persp に反映します。"
+            "\nビューポートに合わせた設定では元の Draw Width も復元します。"
             "\n1回のUndoで戻せます。"
         )
         self.paste_button.setToolTip("クリップボードの撮影設定を" + tip)
         self.load_button.setToolTip("保存済みの撮影設定を" + tip)
-        settings.addWidget(self.copy_button, 0, 0)
-        settings.addWidget(self.paste_button, 0, 1)
-        settings.addWidget(HorizontalSeparator(content), 1, 0, 1, 2)
-        settings.addWidget(self.save_button, 2, 0)
-        settings.addWidget(self.load_button, 2, 1)
+        settings.addWidget(self.copy_button, 1, 0)
+        settings.addWidget(self.paste_button, 1, 1)
+        settings.addWidget(HorizontalSeparator(content), 2, 0, 1, 2)
+        settings.addWidget(self.save_button, 3, 0)
+        settings.addWidget(self.load_button, 3, 1)
         layout.addWidget(self.settings_group)
 
         # 画像を更新する操作は使用する設定を選べるように横に並べる
@@ -121,6 +146,11 @@ class Preview(qt.QWidget):
         self._shape_name: str | None = None
         self.set_source(None)
 
+    def show_line_width(self, visible: bool) -> None:
+        """Fill や対象未指定の間は、選んだ線幅の方式を保ったまま欄を隠す。"""
+        self._width_label.setVisible(visible)
+        self.line_width_mode.setVisible(visible)
+
     def set_busy(self, name: str | None) -> None:
         """再撮影が終わるまで進捗を優先し、完了時は最新の構図の表示に戻す。"""
         self._busy_name = name
@@ -136,6 +166,7 @@ class Preview(qt.QWidget):
             label.clear()
         self._missing_icon = False
         if definition is None:
+            self.show_line_width(False)
             self.clear_sample("撮影対象を指定してください")
             return
         image = qt.QImage(str(definition.icon_path))

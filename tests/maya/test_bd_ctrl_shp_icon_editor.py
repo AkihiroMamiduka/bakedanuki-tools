@@ -16,6 +16,8 @@ from bd_tools._dev.reopen_targets import CTRL_SHP_ICON_EDITOR_REOPEN
 from bd_util.ui import qt
 
 if TYPE_CHECKING:
+    from maya.api import OpenMaya as om
+
     from bd_tools.bd_ctrl_shp_editor import CtrlShpEditorWindow
     from bd_tools.bd_ctrl_shp_icon_editor import CtrlShpIconEditorWindow
     from bd_util.maya.ctrl_shp import IconCaptureSettings
@@ -246,6 +248,33 @@ def captures(
 
 
 @pytest.fixture
+def set_projected_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[float], None]:
+    """実画面が必要な投影だけを代替し、ビュー上の長辺を指定できるようにする。"""
+    length = 200.0
+
+    def set_length(value: float) -> None:
+        """次の計測で使う投影長辺をピクセルで指定する。"""
+        nonlocal length
+        length = value
+
+    def ratio(
+        path: om.MDagPath, camera: om.MDagPath, panel: str, width: float
+    ) -> float:
+        """調整用ビューと撮影対象が渡されたことを確認し、線幅の割合を返す。"""
+        assert path.fullPathName() == "|rig|arm|body"
+        assert camera.fullPathName() == "|persp|perspShape"
+        assert panel == "iconPreviewPanel"
+        return width / length
+
+    monkeypatch.setattr(
+        "bd_util.maya.ctrl_shp.icon_capture._line_width.camera_ratio", ratio
+    )
+    return set_length
+
+
+@pytest.fixture
 def source_window(
     monkeypatch: pytest.MonkeyPatch,
     captures: list[tuple[str, IconCaptureSettings]],
@@ -280,6 +309,16 @@ def _enter(window: CtrlShpIconEditorWindow, text: str) -> None:
     line = window.source_picker.line_edit
     line.setText(text)
     line.editingFinished.emit()
+
+
+def _settle() -> None:
+    """撮影の予約を処理し、重複していないか確認できるまで待つ。"""
+    loop = qt.QtCore.QEventLoop()
+    stop = qt.QTimer()
+    stop.setSingleShot(True)
+    stop.timeout.connect(loop.quit)
+    stop.start(450)
+    loop.exec()
 
 
 @pytest.fixture
@@ -478,6 +517,109 @@ def test_save_current_settings(
     assert not warnings
     _enter(source_window, "")
     assert not button.isEnabled()
+
+
+def test_line_width_copy_paste_and_save(
+    source_window: CtrlShpIconEditorWindow,
+    set_projected_length: Callable[[float], None],
+    captures: list[tuple[str, IconCaptureSettings]],
+    clipboard: qt.QtCore.QMimeData,
+    saves: list[tuple[str, IconCaptureSettings]],
+    warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """読込時は元の線幅を復元し、見本と保存には現在のビューの割合を使う。"""
+    from bd_util.maya import ctrl_shp
+
+    preview = source_window.preview
+    mode = preview.line_width_mode
+    scalar = cast(Callable[[str, float], None], cmds.setAttr)
+    _enter(source_window, "arm")
+    mode.setCurrentIndex(1)
+    set_projected_length(200)
+    scalar("body.drawWidth", 57)
+    preview.copy_button.click()
+    copied = ctrl_shp.IconCaptureSettings.from_json(clipboard.text())
+    assert copied.line_width_ratio == 57 / 200
+    assert copied.attributes == {"drawWidth": 57}
+
+    # 別の表示倍率で貼り付けると保存時の割合で事前確認し、現在の割合で撮り直す
+    mode.setCurrentIndex(0)
+    scalar("body.drawWidth", 10)
+    set_projected_length(300)
+    source_window.refresh_preview()
+    captures.clear()
+    preview.paste_button.click()
+    _settle()
+    assert not warnings
+    assert mode.currentIndex() == 1 and cmds.getAttr("body.drawWidth") == 57
+    actual = source_window.capture_settings()
+    assert actual.line_width_ratio == 57 / 300
+    assert [settings for _, settings in captures] == [copied, actual]
+
+    # 自動更新待ちの線幅も新しい割合とともに保存し、従来のJSONでは変更しない
+    scalar("body.drawWidth", 12)
+    preview.save_button.click()
+    ((name, saved),) = saves
+    assert name == "Cube" and saved.line_width_ratio == 12 / 300
+    assert saved.attributes == {"drawWidth": 12}
+    path = tmp_path / "icon_capture_settings.json"
+    legacy = ctrl_shp.IconCaptureSettings("Cube", 25, 10)
+    path.write_text(legacy.to_json(), encoding="utf-8")
+    monkeypatch.setattr(
+        ctrl_shp.ShapeDefinition, "icon_capture_settings_path", path
+    )
+    preview.load_button.click()
+    assert not warnings
+    assert mode.currentIndex() == 0 and cmds.getAttr("body.drawWidth") == 12
+    assert source_window.capture_settings().line_width_ratio is None
+
+
+def test_line_width_after_failed_projection(
+    source_window: CtrlShpIconEditorWindow,
+    set_projected_length: Callable[[float], None],
+    captures: list[tuple[str, IconCaptureSettings]],
+    clipboard: qt.QtCore.QMimeData,
+    saves: list[tuple[str, IconCaptureSettings]],
+    warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """適用後に投影できない場合は保存を止め、古い見本を残さず再試行できる。"""
+    from bd_util.maya import ctrl_shp
+
+    preview = source_window.preview
+    _enter(source_window, "arm")
+    source_window.refresh_preview()
+    settings = ctrl_shp.IconCaptureSettings(
+        "Cube", 30, 20, attributes={"drawWidth": 20}, line_width_ratio=0.1
+    )
+    clipboard.setText(settings.to_json())
+
+    def invalid(*_args: object) -> float:
+        """調整カメラの前方に本体を投影できない状況を再現する。"""
+        raise ValueError("本体の境界を投影できません")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "bd_util.maya.ctrl_shp.icon_capture._line_width.camera_ratio",
+            invalid,
+        )
+        preview.paste_button.click()
+        assert cmds.getAttr("body.drawWidth") == 20
+        assert preview.line_width_mode.isVisible()
+        assert preview.sample[-1].pixmap().isNull()
+        assert "投影できません" in preview.message.text()
+        preview.save_button.click()
+        assert not saves and "投影できません" in warnings[-1]
+
+    # 同じ割合で読み直せる場合は事前撮影した見本だけで完結する
+    set_projected_length(200)
+    captures.clear()
+    preview.paste_button.click()
+    _settle()
+    assert captures == [(source_window.viewport.panel, settings)]
+    assert not preview.sample[-1].pixmap().isNull()
 
 
 def _check_file_buttons(
@@ -945,9 +1087,11 @@ def test_rejected_settings_keep_scene_and_preview(
         raise RuntimeError("形状が画面からはみ出しています。")
 
     monkeypatch.setattr(ctrl_shp.icon_capture, "capture_preview", fail)
-    clipboard.setText(ctrl_shp.IconCaptureSettings("Cube", 55, 20).to_json())
+    manual = ctrl_shp.IconCaptureSettings("Cube", 55, 20, line_width_ratio=0.1)
+    clipboard.setText(manual.to_json())
     preview.paste_button.click()
     unchanged()
+    assert preview.line_width_mode.currentIndex() == 0
 
 
 def test_pick_source_and_read_current_settings(
@@ -963,7 +1107,7 @@ def test_pick_source_and_read_current_settings(
     assert source_window.capture_settings().shape_type == "Cube"
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
 
-    # 形状の編集に追従し、変形入力、線幅、表示色は撮影設定に含めない
+    # 自動調整では形状の編集に追従し、変形入力、線幅、表示色は含めない
     set_scalar = cast(Callable[[str, float], None], cmds.setAttr)
     set_scalar("body.rootSize", 2.5)
     set_scalar("body.drawWidth", 57)
@@ -971,6 +1115,85 @@ def test_pick_source_and_read_current_settings(
     assert source_window.capture_settings().attributes == {"rootSize": 2.5}
     assert cmds.isConnected("driver.matrix", "body.deformMatrix")
     assert cmds.ls(selection=True) == ["arm"]
+
+
+def test_line_width_mode_follows_style(
+    source_window: CtrlShpIconEditorWindow,
+    set_projected_length: Callable[[float], None],
+    captures: list[tuple[str, IconCaptureSettings]],
+) -> None:
+    """Lineでだけ線幅を選択でき、Fillの間は設定を保ったまま線幅を無視する。"""
+    mode = source_window.preview.line_width_mode
+    assert not mode.isVisible()
+    _enter(source_window, "arm")
+    scalar = cast(Callable[[str, float], None], cmds.setAttr)
+    scalar("body.drawWidth", 57)
+    source_window.refresh_preview()
+    qt.QApplication.processEvents()
+    assert mode.isVisible() and mode.currentText() == "自動調整"
+    assert captures[-1][1].line_width_ratio is None
+
+    # 本体の投影長辺から求めた割合で、属性を変えずに見本を更新する
+    set_projected_length(200)
+    captures.clear()
+    mode.setCurrentIndex(1)
+    _settle()
+    assert mode.currentText() == "ビューポートに合わせる"
+    ((panel, manual),) = captures
+    assert panel == source_window.viewport.panel
+    assert manual.line_width_ratio == 57 / 200
+    assert manual.attributes == {"drawWidth": 57}
+
+    scalar("body.drawStyle", 1)
+    _settle()
+    assert not mode.isVisible()
+    fill = captures[-1][1]
+    assert fill.attributes == {"drawStyle": 1}
+    assert fill.line_width_ratio is None
+    captures.clear()
+    scalar("body.drawWidth", 12)
+    _settle()
+    assert not captures
+
+    # 再びLineにすると変更後の線幅で表示し、指定解除時には欄を隠す
+    scalar("body.drawStyle", 0)
+    _settle()
+    assert mode.isVisible() and mode.currentIndex() == 1
+    assert captures[-1][1].line_width_ratio == 12 / 200
+    _enter(source_window, "")
+    assert not mode.isVisible()
+
+
+def test_line_width_preview_follows_view(
+    source_window: CtrlShpIconEditorWindow,
+    set_projected_length: Callable[[float], None],
+    captures: list[tuple[str, IconCaptureSettings]],
+) -> None:
+    """画角・ビューの寸法・本体の線幅の各変更で現在の割合を撮り直す。"""
+    scalar = cast(Callable[[str, float], None], cmds.setAttr)
+    scalar("body.drawWidth", 10)
+    _enter(source_window, "arm")
+    set_projected_length(100)
+    source_window.preview.line_width_mode.setCurrentIndex(1)
+    source_window.refresh_preview()
+    qt.QApplication.processEvents()
+    captures.clear()
+
+    def check_ratio(expected: float) -> None:
+        """各操作で最新の条件を使った再撮影が1回だけ行われることを確認する。"""
+        _settle()
+        ((_, settings),) = captures
+        assert settings.line_width_ratio == expected
+        captures.clear()
+
+    set_projected_length(150)
+    scalar("|persp|perspShape.focalLength", 50)
+    check_ratio(10 / 150)
+    set_projected_length(200)
+    source_window.resize(source_window.width() + 100, source_window.height())
+    check_ratio(10 / 200)
+    scalar("body.drawWidth", 20)
+    check_ratio(20 / 200)
 
 
 def test_source_type_above_viewport(
@@ -1122,19 +1345,10 @@ def test_auto_preview_after_adjustments(
 ) -> None:
     """カメラ・親・属性を連続編集しても、最後の状態だけを自動撮影する。"""
 
-    def settle() -> None:
-        """撮影の予約を処理し、重複していないか確認できるまで待つ。"""
-        loop = qt.QtCore.QEventLoop()
-        stop = qt.QTimer()
-        stop.setSingleShot(True)
-        stop.timeout.connect(loop.quit)
-        stop.start(450)
-        loop.exec()
-
     # 操作グループを両方閉じたままでも自動更新は続く
     source_window.preview.settings_group.collapse_all()
     _enter(source_window, "arm")
-    settle()
+    _settle()
     assert len(captures) == 1
     scalar = cast(Callable[[str, float], None], cmds.setAttr)
     for name, value in (
@@ -1145,7 +1359,7 @@ def test_auto_preview_after_adjustments(
         captures.clear()
         scalar(name, value / 2.0)
         scalar(name, value)
-        settle()
+        _settle()
         assert captures == [
             (source_window.viewport.panel, source_window.capture_settings())
         ]
@@ -1154,20 +1368,22 @@ def test_auto_preview_after_adjustments(
     for style in (1, 0):
         captures.clear()
         scalar("body.drawStyle", style)
-        settle()
+        _settle()
         ((panel, settings),) = captures
         assert panel == source_window.viewport.panel
         assert settings.attributes.get("drawStyle") == (1 if style else None)
 
-    # 線幅とパンでは撮影条件が変わらず、解除済みの対象も再撮影しない
+    # 自動調整では線幅や画角を変えても、同じ向きなら再撮影しない
     captures.clear()
     scalar("body.drawWidth", 57)
     scalar("|persp.translateX", 10.0)
-    settle()
+    scalar("|persp|perspShape.focalLength", 50)
+    source_window.resize(source_window.width() + 100, source_window.height())
+    _settle()
     assert not captures
     scalar("body.rootSize", 0.8)
     _enter(source_window, "")
-    settle()
+    _settle()
     assert not captures
 
 

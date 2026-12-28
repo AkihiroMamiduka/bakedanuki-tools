@@ -9,9 +9,13 @@
 
 ### Changed
 
+- `bdCtrlShpIconEditor` の「撮影設定」に[線幅の選択](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定と描画の追加計画)を
+  追加しました。「ビューポートに合わせる」では表示寸法に対する線幅の割合を見本と撮影に使用し、
+  読み込み時は本体のDraw Widthを復元します。従来の設定は移行不要で、自動調整を使います。
+  `bakedanuki-util` も併せて更新してください。
 - `bdCtrlShpIconEditor` で本体の[Draw Style](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定と描画の追加計画)を
   見本、コピー、保存、読み込み、撮影に反映します。Fillを扱うには `bakedanuki-util` も更新してください。
-  既存の撮影設定は移行不要です。`drawStyle` のない設定を適用すると本体はLineに戻り、線幅は維持されます。
+  既存の撮影設定は移行不要です。`drawStyle` のない従来の設定を適用すると本体はLineに戻り、線幅は維持されます。
 
 - `bdCtrlShpIconEditor` の「撮影情報」を「撮影設定」に変更し、通知やエラーの表記も統一しました。
   4ツールで[共通の仕切り線](bakedanuki/bakedanuki-tools/docs/architecture.md#仕切り線の共通化)を使うため、
