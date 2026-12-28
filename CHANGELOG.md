@@ -513,6 +513,9 @@
 
 ### Added
 
+- `bdCtrlShpIconEditor` に[保存済みの設定で再撮影、保存してアイコンを更新](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加しました。
+  工程6-16-5-3対応の `bakedanuki-util` が必要です。操作中のMayaと同じ年版で1形状だけを
+  非同期に撮影します。既存設定の移行は不要です。開発版のファイル更新はUndoの対象外です。
 - `bdCtrlShpIconEditor` に[撮影設定を保存](bakedanuki/bakedanuki-tools/docs/bd_ctrl_shp_editor.md#撮影設定の保存とアイコンの更新)を追加しました。
   工程6-16-5-2対応の `bakedanuki-util` が必要です。開発環境で指定した形状のJSONだけを更新します。
   通常版と変形版は同じファイルを使用し、既存の設定はそのまま使えます。

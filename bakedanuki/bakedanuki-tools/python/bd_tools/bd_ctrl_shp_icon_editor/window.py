@@ -19,6 +19,7 @@ from bd_util.ui import qt
 from .._dev.reopen_targets import CTRL_SHP_ICON_EDITOR_REOPEN
 from . import _sharing
 from ._preview import Preview
+from ._publish import PublishJob, active_job
 
 __all__ = ["CtrlShpIconEditorWindow"]
 
@@ -90,7 +91,16 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self.preview.paste_button.clicked.connect(self._paste_settings)
         self.preview.load_button.clicked.connect(self._load_settings)
         self.preview.save_button.clicked.connect(self._save_settings)
+        self.preview.recapture_button.clicked.connect(self._recapture)
+        self.preview.publish_button.clicked.connect(self._publish)
         self.source_picker.changed.connect(self._source_changed)
+
+        # 開き直した場合は先の画面から始めた再撮影の完了だけを待つ
+        self._started_here = False
+        self._job = active_job()
+        if self._job is not None:
+            self._job.completed.connect(self._capture_finished)
+        self._update_file_buttons()
 
         # 親の破棄でcloseEventを経由しない場合にも再表示の登録を外す
         token = self._reopen_token = object()
@@ -133,51 +143,134 @@ class CtrlShpIconEditorWindow(qt.QWidget):
             raise ValueError("撮影対象の本体を指定してください。")
         return name
 
-    def _update_save_button(self) -> None:
-        """対象や開発環境を確認できない場合はファイル更新だけを無効にする。"""
-        button = self.preview.save_button
-        button.setEnabled(False)
+    def _update_file_buttons(self) -> None:
+        """実行中は対象を切り替えても更新操作を再開させない。"""
+        job = self._job
+        self.preview.set_busy(job.shape_type if job else None)
         source = self.source
+        if job is not None:
+            self._disable_updates(
+                f"{job.shape_type} の再撮影が終わるまでお待ちください。"
+            )
+            return
         if source is None:
-            button.setToolTip("撮影対象を指定してください。")
+            self._disable_updates("撮影対象を指定してください。")
             return
         try:
             name = self._shape_name(source)
             ctrl_shp.icon_capture.development_root(name)
         except (OSError, ValueError, RuntimeError) as error:
-            button.setToolTip(
+            self._disable_updates(
                 "開発用の bakedanuki-util を確認できないため、"
                 f"ファイルを更新できません。\n{error}"
             )
             return
-        button.setToolTip(
-            f"{name} の撮影設定を上書きします。アイコン画像は変更しません。"
-            "\nファイルの変更はMayaのUndoでは戻せません。"
+
+        tips = (
+            "撮影設定を上書きします。アイコン画像は変更しません。",
+            "保存済みの設定で画像だけを更新します。調整中の設定は保存しません。",
+            "調整中の撮影設定を保存し、その設定で画像を更新します。",
         )
-        button.setEnabled(True)
+        for button, tip in zip(self.preview.file_buttons, tips):
+            button.setToolTip(
+                f"{name} の{tip}\nファイルの変更はMayaのUndoでは戻せません。"
+            )
+            button.setEnabled(True)
+
+    def _disable_updates(self, reason: str) -> None:
+        """設定の共有や見本の調整を残し、ファイル更新だけを無効にする。"""
+        for button in self.preview.file_buttons:
+            button.setEnabled(False)
+            button.setToolTip(reason)
 
     def _save_settings(self) -> None:
-        """見本を作れる最新の条件を、選択した形状の設定ファイルに保存する。"""
+        """設定ファイルだけを保存し、結果を通知する。"""
+        name = self._save()
+        if name is not None:
+            self._notify(
+                self.preview.save_button, f"{name} の撮影設定を保存しました"
+            )
+
+    def _save(self) -> ctrl_shp.ShapeName | None:
+        """見本を作れる最新の条件を保存し、成功した形状名を返す。"""
         source = self.source
-        if source is None or self.is_disposed:
-            return
+        if source is None or self.is_disposed or self._job is not None:
+            return None
         settings = self._refresh(force=False)
         if settings is None:
             qt.QMessageBox.warning(
                 self, "撮影設定を保存できません", self.preview.message.text()
             )
-            return
+            return None
         try:
             name = self._shape_name(source)
             ctrl_shp.icon_capture.save_settings(name, settings)
         except (OSError, ValueError, RuntimeError, OverflowError) as error:
-            self._update_save_button()
+            self._update_file_buttons()
             qt.QMessageBox.warning(
                 self, "撮影設定を保存できません", str(error)
             )
+            return None
+        return name
+
+    def _recapture(self) -> None:
+        """シーンの調整内容は保存せず、配布設定を使う。"""
+        self._start_capture(save=False)
+
+    def _publish(self) -> None:
+        """現在の構図を保存できた場合だけ同じ形状を撮影する。"""
+        self._start_capture(save=True)
+
+    def _start_capture(self, *, save: bool) -> None:
+        """生成コマンドの完了を待たずに画面へ制御を戻す。"""
+        source = self.source
+        if source is None or self.is_disposed or self._job is not None:
             return
-        self._notify(
-            self.preview.save_button, f"{name} の撮影設定を保存しました"
+        name = self._save() if save else self._shape_name(source)
+        if name is None:
+            return
+        try:
+            job = PublishJob(name, saved=save)
+        except (OSError, ValueError, RuntimeError) as error:
+            self._update_file_buttons()
+            self._warn_capture(name, save, str(error))
+            return
+
+        # 起動失敗が即時に通知される場合も、先に画面を実行中の状態にする
+        self._job = job
+        self._started_here = True
+        job.completed.connect(self._capture_finished)
+        self._update_file_buttons()
+        job.launch()
+
+    def _capture_finished(self, error: str) -> None:
+        """現在の対象で更新可否を再判定し、開始した画面だけに結果を通知する。"""
+        job = self._job
+        if job is None or self.is_disposed:
+            return
+        self._job = None
+        self._update_file_buttons()
+        if not self._started_here:
+            return
+        if error:
+            self._warn_capture(job.shape_type, job.saved, error)
+            return
+        button = (
+            self.preview.publish_button
+            if job.saved
+            else self.preview.recapture_button
+        )
+        self._notify(button, f"{job.shape_type} のアイコンを更新しました")
+
+    def _warn_capture(self, name: str, saved: bool, error: str) -> None:
+        """設定保存の成否を区別して再撮影の方法を案内する。"""
+        status = "撮影設定は保存しました。" if saved else ""
+        qt.QMessageBox.warning(
+            self,
+            "アイコンを更新できません",
+            f"{name} の再撮影に失敗しました。{status}\n"
+            "「保存済みの設定で再撮影」からやり直せます。\n\n"
+            f"{error}",
         )
 
     def _paste_settings(self) -> None:
@@ -226,7 +319,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         self._timer.stop()
         self._watch.remove_many(self._watch.callback_ids)
         self._last = None
-        self._update_save_button()
+        self._update_file_buttons()
         source = self.source
         if source is None:
             self.source_type_label.clear()
@@ -271,7 +364,7 @@ class CtrlShpIconEditorWindow(qt.QWidget):
 
     def refresh_preview(self) -> None:
         """現在の構図で再撮影する。失敗した場合は見本の代わりに理由を表示する。"""
-        self._update_save_button()
+        self._update_file_buttons()
         self._refresh(force=True)
 
     def _refresh(self, *, force: bool) -> ctrl_shp.IconCaptureSettings | None:
@@ -322,6 +415,9 @@ class CtrlShpIconEditorWindow(qt.QWidget):
         """Qtの遅延破棄より先に、対象の監視と専用パネルを解放する。"""
         _unregister(self._reopen_token)
         self._timer.stop()
+        if self._job is not None:
+            self._job.completed.disconnect(self._capture_finished)
+            self._job = None
         self._watch.dispose()
         self.source_picker.dispose()
         self.viewport.dispose()

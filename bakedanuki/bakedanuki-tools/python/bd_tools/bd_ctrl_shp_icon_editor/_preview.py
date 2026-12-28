@@ -58,6 +58,10 @@ class Preview(qt.QWidget):
         self.message.setSizePolicy(policy.Ignored, policy.Preferred)
         self.message.setTextFormat(qt.Qt.TextFormat.PlainText)
         controls.addWidget(self.message, 1)
+        self._busy = qt.QLabel(self)
+        self._busy.setSizePolicy(policy.Ignored, policy.Preferred)
+        self._busy.hide()
+        controls.addWidget(self._busy, 1)
         self.button = qt.QPushButton("プレビューを更新", self)
         controls.addWidget(self.button)
         layout.addLayout(controls)
@@ -81,10 +85,26 @@ class Preview(qt.QWidget):
 
         # 配布ファイルを変更する操作は、撮影情報を共有する行と分ける
         self.save_button = qt.QPushButton("撮影設定を保存", self)
-        self.save_button.setEnabled(False)
-        layout.addWidget(self.save_button)
+        self.recapture_button = qt.QPushButton("保存済みの設定で再撮影", self)
+        self.publish_button = qt.QPushButton("保存してアイコンを更新", self)
+        self.file_buttons = (
+            self.save_button,
+            self.recapture_button,
+            self.publish_button,
+        )
+        updates = qt.QHBoxLayout()
+        for button in self.file_buttons:
+            button.setEnabled(False)
+            updates.addWidget(button)
+        layout.addLayout(updates)
         self._missing_icon = False
         self.set_source(None)
+
+    def set_busy(self, name: str | None) -> None:
+        """見本の更新中も、再撮影中の形状名を表示し続ける。"""
+        self._busy.setText(f"{name} を再撮影中…" if name else "")
+        self._busy.setVisible(name is not None)
+        self.message.setVisible(name is None)
 
     def set_source(self, definition: ctrl_shp.ShapeDefinition | None) -> None:
         """確定した対象に応じて配布画像を読み直し、以前の見本を消す。"""

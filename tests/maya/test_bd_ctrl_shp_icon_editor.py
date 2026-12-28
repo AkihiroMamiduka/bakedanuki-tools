@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Iterator
 from math import isclose
 from pathlib import Path
@@ -419,7 +420,17 @@ def test_save_current_settings(
     assert not button.isEnabled()
 
 
-def test_distribution_disables_only_save(
+def _check_file_buttons(
+    window: CtrlShpIconEditorWindow, *, enabled: bool
+) -> None:
+    """設定保存と再撮影の3操作がすべて同じ状態かを確認する。"""
+    preview = window.preview
+    assert preview.save_button.isEnabled() == enabled
+    assert preview.recapture_button.isEnabled() == enabled
+    assert preview.publish_button.isEnabled() == enabled
+
+
+def test_distribution_disables_only_file_updates(
     source_window: CtrlShpIconEditorWindow,
     saves: list[tuple[str, IconCaptureSettings]],
     clipboard: qt.QtCore.QMimeData,
@@ -437,7 +448,7 @@ def test_distribution_disables_only_save(
     with monkeypatch.context() as patch:
         patch.setattr(ctrl_shp.icon_capture, "development_root", unavailable)
         _enter(source_window, "arm")
-        assert not preview.save_button.isEnabled()
+        _check_file_buttons(source_window, enabled=False)
         assert "開発用の bakedanuki-util" in preview.save_button.toolTip()
         preview.save_button.click()
         source_window.refresh_preview()
@@ -450,7 +461,7 @@ def test_distribution_disables_only_save(
 
     # 対象を変更したら更新可否を改めて確認する
     _enter(source_window, "hand")
-    assert preview.save_button.isEnabled()
+    _check_file_buttons(source_window, enabled=True)
 
 
 def test_save_failure_preserves_scene(
@@ -484,6 +495,202 @@ def test_save_failure_preserves_scene(
     assert len(warnings) == 1 and "書き込み" in warnings.pop()
     assert source_window.capture_settings() == before
     assert cmds.undoInfo(query=True, undoQueueEmpty=True)
+
+
+@pytest.fixture
+def retakes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """初回のCircleだけ失敗する代替コマンドを使い、撮影対象を記録する。"""
+    from bd_util.maya import ctrl_shp
+
+    if Path(sys.executable).name.lower() != "mayapy.exe":
+        pytest.skip("子プロセスにはmayapyを使用します。")
+    requested: list[str] = []
+
+    def command(shape_type: str) -> tuple[str, ...]:
+        """実際の非同期起動と終了通知を通して成功・失敗を確認する。"""
+        fail = shape_type == "Circle" and shape_type not in requested
+        requested.append(shape_type)
+        script = "import time; time.sleep(0.2)"
+        if fail:
+            script += "; raise SystemExit('capture failed')"
+        return (
+            sys.executable,
+            "-I",
+            "-S",
+            "-X",
+            "utf8",
+            "-c",
+            script,
+            "--maya",
+            "2025",
+            "--publish",
+            shape_type,
+        )
+
+    monkeypatch.setattr(ctrl_shp.icon_capture, "publish_command", command)
+    return requested
+
+
+def _wait_for_retake(window: CtrlShpIconEditorWindow) -> None:
+    """再撮影中もQtのイベントを処理し、最大10秒でボタンの復帰を確認する。"""
+    _check_file_buttons(window, enabled=False)
+    loop = qt.QtCore.QEventLoop()
+    poll = qt.QTimer()
+    timeout = qt.QTimer()
+    timeout.setSingleShot(True)
+
+    def check() -> None:
+        """再撮影の完了通知が届いたら待機を終える。"""
+        if window.preview.recapture_button.isEnabled():
+            loop.quit()
+
+    poll.timeout.connect(check)
+    timeout.timeout.connect(loop.quit)
+    poll.start(20)
+    timeout.start(10000)
+    loop.exec()
+    poll.stop()
+    timeout.stop()
+    _check_file_buttons(window, enabled=True)
+
+
+def test_recapture_keeps_saved_settings_and_new_source(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    retakes: list[str],
+    warnings: list[str],
+) -> None:
+    """保存済みの構図で撮影中に別の本体を選んでも、その対象を維持する。"""
+    _check_file_buttons(source_window, enabled=False)
+    _enter(source_window, "arm")
+    _check_file_buttons(source_window, enabled=True)
+    preview = source_window.preview
+    preview.recapture_button.click()
+    _check_file_buttons(source_window, enabled=False)
+
+    # 別の対象を指定しても、撮影中はファイルを更新できない
+    _enter(source_window, "hand")
+    preview.publish_button.click()
+    _wait_for_retake(source_window)
+    assert retakes == ["Cube"] and not saves and not warnings
+    assert source_window.capture_settings().shape_type == "Circle"
+
+
+def test_publish_requires_save_and_allows_retry(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    retakes: list[str],
+    warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """保存失敗では撮影せず、撮影失敗では保存した設定で再試行できる。"""
+    from bd_util.maya import ctrl_shp
+
+    def fail(shape_type: str, settings: IconCaptureSettings) -> Path:
+        """保存先への書き込み失敗を再現する。"""
+        raise OSError("保存先が読み取り専用です。")
+
+    _enter(source_window, "hand")
+    preview = source_window.preview
+    with monkeypatch.context() as patch:
+        patch.setattr(ctrl_shp.icon_capture, "save_settings", fail)
+        preview.publish_button.click()
+        assert not saves and not retakes
+        assert len(warnings) == 1 and "読み取り専用" in warnings.pop()
+
+    # 新しい設定を保存した後の撮影失敗では、保存だけが完了している
+    settings = source_window.capture_settings()
+    preview.publish_button.click()
+    assert saves == [("Circle", settings)]
+    _wait_for_retake(source_window)
+    assert retakes == ["Circle"]
+    assert len(warnings) == 1 and "capture failed" in warnings[0]
+    assert "Circle" in warnings[0] and "保存しました" in warnings.pop()
+
+    # 再試行では同じ設定を重複して保存しない
+    preview.recapture_button.click()
+    _wait_for_retake(source_window)
+    assert retakes == ["Circle", "Circle"] and not warnings
+    assert saves == [("Circle", settings)]
+
+
+def test_failed_to_start_releases_buttons(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    retakes: list[str],
+    warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """起動失敗では終了通知を待ち続けず、同じ形状を再試行できる。"""
+    from bd_util.maya import ctrl_shp
+
+    def missing(shape_type: str) -> tuple[str, ...]:
+        """コマンド取得直後に実行ファイルが消えた状況を作る。"""
+        return (str(tmp_path / "missing.exe"), shape_type)
+
+    _enter(source_window, "arm")
+    button = source_window.preview.recapture_button
+    with monkeypatch.context() as patch:
+        patch.setattr(ctrl_shp.icon_capture, "publish_command", missing)
+        button.click()
+        if not button.isEnabled():
+            _wait_for_retake(source_window)
+    assert not saves and len(warnings) == 1 and "Cube" in warnings.pop()
+    button.click()
+    _wait_for_retake(source_window)
+    assert retakes == ["Cube"] and not warnings
+
+
+def test_close_during_retake_ignores_late_error(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    retakes: list[str],
+    warnings: list[str],
+) -> None:
+    """再撮影中に閉じた画面へのエラー通知を、新しい画面にも表示しない。"""
+    from bd_tools import bd_ctrl_shp_icon_editor as icons
+
+    _enter(source_window, "hand")
+    source_window.preview.recapture_button.click()
+    icons.close()
+    _flush()
+    assert not qt.isValid(source_window)
+    reopened = icons.show()
+    _enter(reopened, "arm")
+    _wait_for_retake(reopened)
+    assert retakes == ["Circle"] and not warnings and not saves
+    assert reopened.capture_settings().shape_type == "Cube"
+
+
+def test_reload_during_retake(
+    source_window: CtrlShpIconEditorWindow,
+    saves: list[tuple[str, IconCaptureSettings]],
+    retakes: list[str],
+    warnings: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """開発リロード後の別クラスからも実行中のコマンドを識別できる。"""
+    import bd_tools
+    from bd_util.maya import ui
+
+    # リロード後に自動で再表示される画面にも代替パネルを使う
+    monkeypatch.setattr(ui, "ModelEditorWidget", _Viewport)
+    _enter(source_window, "hand")
+    source_window.preview.recapture_button.click()
+    bd_tools.reload_package()
+    from bd_tools import bd_ctrl_shp_icon_editor as icons
+
+    try:
+        _flush()
+        assert not qt.isValid(source_window)
+        reopened = icons.show()
+        _enter(reopened, "arm")
+        _wait_for_retake(reopened)
+        assert retakes == ["Circle"] and not warnings and not saves
+    finally:
+        icons.dispose()
+        _flush()
 
 
 def test_rejected_settings_keep_scene_and_preview(
